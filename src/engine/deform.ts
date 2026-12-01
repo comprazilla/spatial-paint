@@ -252,6 +252,354 @@ function computeWalkLegAngles(phase: number): WalkLegKinematics {
   return { angHip, angKnee, angAnkle, angToe, quadLoad, calfLoad };
 }
 
+export interface JumpKinematics {
+  /** Normalized cycle progress 0..1 (2.0s full cycle at 1.0x speed) */
+  u: number;
+  /** Pelvis vertical offset in world units (-68 in deep squat .. +114 at high jump apex) */
+  pelvisY: number;
+  /** Torso forward pitch lean (rad) during squat & landing */
+  torsoLean: number;
+  /** Leg joint angles (rad) */
+  angHip: number;
+  angKnee: number;
+  angAnkle: number;
+  angToe: number;
+  /** Arm swing angles (rad) */
+  angShoulder: number;
+  angElbow: number;
+  angWrist: number;
+  /** Muscle contraction intensities (0..1) */
+  quadLoad: number;
+  calfLoad: number;
+  /** Cloth whole-garment slosh & waist-float dynamics */
+  clothSlideY: number;
+  clothWaistLiftY: number;
+  clothBillowR: number;
+  clothAirWave: number;
+}
+
+/**
+ * Biomechanical 2-stage Countermovement High Jump (Agachamento de Impulso + Salto Alto com Hang-Time):
+ * - Phase 1 (u = 0.00..0.28): Deep pre-jump squat (crouches down -68u with feet planted on floor,
+ *   arms swing back to load momentum, shirt slides up slightly as torso descends)
+ * - Phase 2 (u = 0.28..0.38): Explosive triple-extension push-off (ankles plantarflex, knees/hips
+ *   extend, arms throw upward; shirt is pulled downward by G-force inertia against the magnetic tether)
+ * - Phase 3 (u = 0.38..0.82): High parabolic flight (+114u apex) & hang-time -> free-fall descent
+ *   (because the body is heavier than the light linen tank top, air drag floats the entire tank top
+ *   upward along the torso, lifting the waist and hem well above the waistline like a real lightweight shirt!)
+ * - Phase 4 (u = 0.82..1.00): Soft impact absorption squat & recovery to standing
+ */
+export const LIE_CHOREO_PERIOD = 3.2;
+
+export function getActionCyclePeriod(action: ActionType): number {
+  if (action === 'walk') return (Math.PI * 2) / 5.2;
+  if (action === 'jump') return (Math.PI * 2) / 4.2;
+  if (action === 'lie') return LIE_CHOREO_PERIOD;
+  return 2.0; // jump2, idle, sit
+}
+
+export function getActionPhaseLabel(action: ActionType, u: number): string {
+  const pct = clamp(u, 0, 1);
+  if (action === 'lie') {
+    if (pct < 0.03) return 'Em Pé';
+    if (pct < 0.28) return 'Sentando';
+    if (pct < 0.56) return 'Apoiando Mãos';
+    if (pct < 0.86) return 'Reclinando';
+    return 'Deitada';
+  }
+  if (action === 'jump2') {
+    if (pct < 0.28) return 'Agachando';
+    if (pct < 0.37) return 'Impulso';
+    if (pct < 0.60) return 'No Alto';
+    if (pct < 0.82) return 'Descendo';
+    return 'Pouso';
+  }
+  if (action === 'jump') {
+    if (pct < 0.25) return 'Subindo';
+    if (pct < 0.50) return 'Descendo';
+    return 'Impulso';
+  }
+  if (action === 'walk') {
+    return pct < 0.5 ? 'Passo Direito' : 'Passo Esquerdo';
+  }
+  return 'Ciclo';
+}
+
+export interface LieKinematics {
+  /** Normalized progress 0..1 from standing (0) -> sitting -> reclining -> lying supine (1) */
+  u: number;
+  /** Whole-body pitch around pelvis pivot (-115, 0): 0 when standing -> -PI/2 when lying flat */
+  bodyPitch: number;
+  /** Pelvis vertical translation: 0 when standing -> -150 when lying on floor */
+  pelvisY: number;
+  /** Pelvis horizontal Z shift during the sit-back transition */
+  pelvisZ: number;
+  /** Leg joint angles (rad) */
+  angHip: number;
+  angKnee: number;
+  angAnkle: number;
+  angToe: number;
+  /** Arm joint angles (rad) */
+  angShoulder: number;
+  angElbow: number;
+  angWrist: number;
+  /** Muscle contraction intensities (0..1) */
+  quadLoad: number;
+  calfLoad: number;
+  /** Lap flexion intensity (0..1) so the tank top hem lifts over bent thighs while sitting down */
+  lapBend: number;
+  /** Cloth slide & waist float during the lying choreography */
+  clothSlideY: number;
+  clothWaistLiftY: number;
+  clothBillowR: number;
+}
+
+/**
+ * Biomechanical 4-Stage Lying-Down Choreography (`Deitar`):
+ * - Stage 1 (u = 0.00..0.28 — Sentando): From standing, she bends her knees and hips to lower her
+ *   pelvis toward the floor while reaching her arms backward behind her hips to prepare support.
+ * - Stage 2 (u = 0.28..0.56 — Apoiando Mãos): Her hips touch down onto the floor, her hands and
+ *   bent elbows prop up her torso behind her back as she begins reclining (~35°..50°) with knees bent.
+ * - Stage 3 (u = 0.56..0.86 — Reclinando e Estendendo as Pernas): She smoothly lowers her upper back,
+ *   shoulders, and head all the way down to horizontal (-90°) while sliding her legs out straight
+ *   along the floor and bringing her arms to rest alongside her torso.
+ * - Stage 4 (u = 0.86..1.00 — Deitada Relaxada): She rests comfortably on her back with natural
+ *   relaxed knees, feet, and arms while breathing alive.
+ */
+export function computeLieKinematics(t: number): LieKinematics {
+  const u = clamp(t / LIE_CHOREO_PERIOD, 0, 1);
+
+  // 1. Squat-to-sit lowering phase (0 -> 0.30) followed by supine recline (0.24 -> 0.84)
+  const sitIn = smoothstep(0.0, 0.28, u);
+  const reclineT = smoothstep(0.24, 0.84, u);
+  const legExtendT = smoothstep(0.32, 0.86, u);
+  const kneeExtendT = smoothstep(0.36, 0.88, u);
+
+  // Subtle forward balance pitch (+0.10 rad) while squatting down before reclining to -PI/2
+  const balanceForward = 0.10 * Math.sin(smoothstep(0.0, 0.30, u) * Math.PI) * (1 - reclineT);
+  const bodyPitch = balanceForward - Math.PI * 0.5 * reclineT;
+
+  // Pelvis lowers -116u during the squat-to-sit, then settles the remaining -34u to -150u as she reclines
+  const pelvisY = -116 * smoothstep(0.0, 0.32, u) - 34 * smoothstep(0.28, 0.78, u);
+  const pelvisZ = -14 * Math.sin(smoothstep(0.0, 0.78, u) * Math.PI);
+
+  // Leg articulation: bends into a seated squat (angHip = -1.36, angKnee = +1.42, angAnkle = -0.45),
+  // then smoothly unfolds along the floor as the torso reclines into a relaxed supine pose!
+  const angHip = lerp(-1.36 * sitIn, -0.05, legExtendT);
+  const angKnee = lerp(1.42 * sitIn, 0.12, kneeExtendT);
+  const angAnkle = lerp(-0.45 * sitIn, 0.26, kneeExtendT);
+  const angToe = lerp(0.24 * sitIn, -0.04, legExtendT);
+
+  // Arm choreography: reaches backward behind hips (+0.50 rad) to support torso on hands/elbows,
+  // bends elbows (-0.54 rad) while lowering upper back, then relaxes arms beside torso (-0.04 rad)
+  const reachBack = smoothstep(0.04, 0.30, u) * (1 - smoothstep(0.54, 0.86, u));
+  const elbowProp = smoothstep(0.20, 0.46, u) * (1 - smoothstep(0.56, 0.86, u));
+  const restArm = smoothstep(0.62, 0.90, u);
+
+  const angShoulder = 0.50 * reachBack - 0.04 * restArm;
+  const angElbow = -0.22 * sitIn * (1 - elbowProp * 0.5) - 0.46 * elbowProp - 0.14 * restArm;
+  const angWrist = -0.38 * reachBack + 0.05 * restArm;
+
+  const quadLoad = clamp(sitIn * (1 - legExtendT * 0.85) * 0.82, 0, 1);
+  const calfLoad = clamp(sitIn * (1 - kneeExtendT * 0.85) * 0.55, 0, 1);
+
+  // Lap flexion factor so the front hem of the tank top lifts cleanly over the thighs while sitting down
+  const lapBend = clamp(-angHip / 1.32, 0, 1);
+
+  // Gentle tank top motion as she lowers and reclines onto her back
+  const motionBell = Math.sin(smoothstep(0.05, 0.88, u) * Math.PI);
+  const clothSlideY = 4.2 * motionBell + 2.4 * reclineT;
+  const clothWaistLiftY = 5.5 * motionBell + 2.8 * reclineT;
+  const clothBillowR = 3.6 * motionBell + 1.8 * reclineT;
+
+  return {
+    u,
+    bodyPitch,
+    pelvisY,
+    pelvisZ,
+    angHip,
+    angKnee,
+    angAnkle,
+    angToe,
+    angShoulder,
+    angElbow,
+    angWrist,
+    quadLoad,
+    calfLoad,
+    lapBend,
+    clothSlideY,
+    clothWaistLiftY,
+    clothBillowR,
+  };
+}
+
+/**
+ * Computes jump kinematics for:
+ * - `'jump'` (Pular 1 — Primeiro Pulo Rítmico): Continuous rhythmic bounce with phase-lagged
+ *   lightweight tank top displacement (shirt detaches slightly, slides within the magnetic tether,
+ *   and lifts above the waistline on descent).
+ * - `'jump2'` (Pular 2 — Segundo Pulo com Agachamento + Salto Alto):
+ *   - Phase 1 (u = 0.00..0.28): Deep pre-jump squat with feet planted on the floor & arms loading back
+ *   - Phase 2 (u = 0.28..0.37): Explosive triple-extension launch
+ *   - Phase 3 (u = 0.37..0.82): High parabolic flight (+114u apex) with extended hang-time & free-fall
+ *     descent where the lightweight shirt stays up longer and lifts higher above the waistline
+ *   - Phase 4 (u = 0.82..1.00): Soft impact-absorption squat & recovery
+ */
+export function computeJumpKinematics(
+  t: number,
+  mode: 'jump' | 'jump2' = 'jump2'
+): JumpKinematics {
+  if (mode === 'jump') {
+    const period = (Math.PI * 2) / 4.2;
+    const u = ((t / period) % 1 + 1) % 1;
+    const jumpArg = u * Math.PI * 2;
+    const jumpSin = Math.sin(jumpArg);
+    const jumpCos = Math.cos(jumpArg);
+    const jumpPhase = Math.max(0, jumpSin);
+    const groundCrouch = Math.max(0, -jumpSin);
+
+    // Continuous rhythmic jump (+68u apex, -18u light rebound crouch)
+    const pelvisY = jumpPhase * 68 - groundCrouch * 18;
+    const angHip = -0.34 * jumpPhase - 0.28 * groundCrouch;
+    const angKnee = 0.64 * jumpPhase + 0.54 * groundCrouch;
+    const angAnkle = 0.30 * jumpPhase - 0.24 * groundCrouch;
+    const angToe = 0.16 * jumpPhase + 0.18 * groundCrouch;
+
+    const angShoulder = -0.44 * jumpPhase + 0.14 * groundCrouch;
+    const angElbow = -0.32 - 0.22 * jumpPhase;
+    const angWrist = 0.18 * jumpPhase;
+
+    // Phase-lagged lightweight shirt displacement (lags down on launch, floats up above the waist on descent!)
+    const descendFloat = smoothstep(0.15, 0.48, u) * smoothstep(0.68, 0.45, u);
+    const lagWave = Math.sin(jumpArg - 0.58);
+    const clothSlideY = clamp(lagWave * 9.5 + descendFloat * 6.5 - jumpCos * 3.5, -7.5, 13.5);
+    const clothWaistLiftY = clamp(
+      Math.max(0, lagWave) * 12.5 + descendFloat * 9.5 - Math.max(0, jumpCos) * 3.5,
+      -4.5,
+      20.0
+    );
+    const clothBillowR = 3.2 + Math.max(0, lagWave) * 7.5 + descendFloat * 5.5;
+
+    return {
+      u,
+      pelvisY,
+      torsoLean: 0,
+      angHip,
+      angKnee,
+      angAnkle,
+      angToe,
+      angShoulder,
+      angElbow,
+      angWrist,
+      quadLoad: clamp(0.45 * jumpPhase + 0.65 * groundCrouch, 0, 1),
+      calfLoad: clamp(0.65 * jumpPhase + 0.45 * groundCrouch, 0, 1),
+      clothSlideY,
+      clothWaistLiftY,
+      clothBillowR,
+      clothAirWave: jumpArg,
+    };
+  }
+
+  const period = 2.0; // 2.0s cycle: ~0.56s squat anticipation + ~1.10s high flight + ~0.34s landing recovery
+  const u = ((t / period) % 1 + 1) % 1;
+
+  let crouch = 0;
+  let pushExt = 0;
+  let airH = 0;
+  let airTuck = 0;
+  let clothSlideY = 0;
+  let clothWaistLiftY = 0;
+  let clothBillowR = 0;
+
+  if (u < 0.28) {
+    // 1. Pre-jump anticipation squat (feet stay planted on ground!)
+    const s = u / 0.28;
+    crouch = Math.sin(s * Math.PI * 0.5);
+    crouch = crouch * crouch * (3 - 2 * crouch);
+    // As she drops into the squat, the light shirt trails slightly upward (+5.5u)
+    clothSlideY = Math.sin(s * Math.PI) * 5.5;
+    clothWaistLiftY = Math.sin(s * Math.PI) * 5.0;
+    clothBillowR = Math.sin(s * Math.PI) * 3.8;
+  } else if (u < 0.37) {
+    // 2. Explosive upward launch from deep squat to takeoff
+    const s = (u - 0.28) / 0.09;
+    const ease = s * s * (3 - 2 * s);
+    crouch = 1 - ease;
+    pushExt = Math.sin(s * Math.PI);
+    airH = Math.pow(s, 1.7) * 26;
+    // Strong upward acceleration pulls the shirt DOWN to its lower magnetic stop (-7.8u)
+    clothSlideY = lerp(2.5, -7.8, Math.sin(s * Math.PI * 0.5));
+    clothWaistLiftY = -3.8 * Math.sin(s * Math.PI);
+    clothBillowR = 3.2 + pushExt * 3.8;
+  } else if (u < 0.82) {
+    // 3. High parabolic flight (+114u apex) + hang-time + free-fall descent
+    const s = (u - 0.37) / 0.45; // 0 = takeoff, 0.48 = high apex, 1.0 = touchdown
+    const arch = Math.sin(Math.pow(s, 0.92) * Math.PI);
+    airH = 26 + 88 * Math.pow(arch, 0.85); // Reaches +114u high!
+    airTuck = Math.sin(s * Math.PI);
+    pushExt = Math.max(0, 1 - s * 2.4) * 0.75;
+
+    // From upper climb through apex and all the way down the fall, the body is heavier than the shirt,
+    // so the entire shirt floats upward along the torso within the magnetic tether (+15.5u slide + +24.5u waist lift!)
+    const floatIn = smoothstep(0.12, 0.42, s);
+    const fallBoost = smoothstep(0.36, 0.82, s);
+    const floatEnvelope = floatIn * (0.74 + 0.36 * fallBoost) * smoothstep(1.0, 0.91, s);
+    const takeoffPull = (1 - smoothstep(0.0, 0.22, s)) * -7.8;
+
+    clothSlideY = takeoffPull + floatEnvelope * 15.5;
+    clothWaistLiftY = floatEnvelope * 24.5;
+    clothBillowR = 4.8 + floatEnvelope * 15.0;
+  } else {
+    // 4. Touchdown impact absorption squat & smooth return to standing
+    const s = (u - 0.82) / 0.18;
+    const absorb = Math.sin(s * Math.PI);
+    crouch = absorb * 0.68;
+    const whipDown = Math.sin(s * Math.PI * 1.35) * -6.8 * (1 - s * 0.45);
+    const residualFloat = Math.max(0, 1 - s * 3.2) * 9.5;
+    clothSlideY = residualFloat + whipDown;
+    clothWaistLiftY = Math.max(0, 1 - s * 2.6) * 11.5 + Math.max(0, -whipDown) * 0.5;
+    clothBillowR = Math.sin(s * Math.PI) * 8.5;
+  }
+
+  // Exact foot-planted pelvis drop so feet stay glued to the floor during the squat!
+  const squatDropY = -72.0 * Math.pow(crouch, 1.75);
+  const pelvisY = squatDropY + airH;
+
+  const angHip = -0.82 * crouch + 0.16 * pushExt - 0.44 * airTuck;
+  const angKnee = 1.48 * crouch - 0.12 * pushExt + 0.82 * airTuck;
+  const angAnkle = -0.58 * crouch + 0.52 * pushExt + 0.34 * airTuck;
+  const angToe = 0.42 * crouch - 0.25 * pushExt + 0.18 * airTuck;
+
+  // Arms swing backward during the crouch (+0.38 rad) and throw high forward/upward during the jump (-0.66 rad)
+  const armThrow = clamp(pushExt * 0.75 + airTuck * 0.95, 0, 1.15);
+  const angShoulder = 0.38 * crouch - 0.66 * armThrow;
+  const angElbow = -0.44 * crouch - 0.36 * armThrow;
+  const angWrist = -0.18 * crouch + 0.22 * armThrow;
+
+  const quadLoad = clamp(crouch * 0.95 + pushExt * 0.85 + airTuck * 0.45, 0, 1);
+  const calfLoad = clamp(pushExt * 1.0 + airTuck * 0.65 + crouch * 0.35, 0, 1);
+  const clothAirWave = u * Math.PI * 4;
+
+  return {
+    u,
+    pelvisY,
+    torsoLean: 0,
+    angHip,
+    angKnee,
+    angAnkle,
+    angToe,
+    angShoulder,
+    angElbow,
+    angWrist,
+    quadLoad,
+    calfLoad,
+    clothSlideY,
+    clothWaistLiftY,
+    clothBillowR,
+    clothAirWave,
+  };
+}
+
 const legOut: [number, number, number] = [0, 0, 0];
 
 /**
@@ -470,7 +818,9 @@ export function applyMorphsAndAction(
 
   const walkPhase = t * 5.2;
   const walkSin = Math.sin(walkPhase);
-  const jumpPhase = Math.abs(Math.sin(t * 3.4));
+  const isJump = action === 'jump' || action === 'jump2';
+  const jumpK = isJump ? computeJumpKinematics(t, action) : null;
+  const lieK = action === 'lie' ? computeLieKinematics(t) : null;
 
   const mHead = morphs.head;
   const mShoulders = morphs.shoulders;
@@ -551,16 +901,20 @@ export function applyMorphsAndAction(
       ? -0.22 - Math.max(0, -walkSin) * 0.22
       : action === 'sit'
       ? -0.36
-      : action === 'jump'
-      ? -0.28 * jumpPhase
+      : jumpK
+      ? jumpK.angElbow
+      : lieK
+      ? lieK.angElbow
       : 0;
   const sideElbowNeg =
     action === 'walk'
       ? -0.22 - Math.max(0, walkSin) * 0.22
       : action === 'sit'
       ? -0.36
-      : action === 'jump'
-      ? -0.28 * jumpPhase
+      : jumpK
+      ? jumpK.angElbow
+      : lieK
+      ? lieK.angElbow
       : 0;
 
   const sideShoulderPos =
@@ -568,22 +922,38 @@ export function applyMorphsAndAction(
       ? -walkSin * 0.28
       : action === 'sit'
       ? -0.18
-      : action === 'jump'
-      ? -0.34 * jumpPhase
+      : jumpK
+      ? jumpK.angShoulder
+      : lieK
+      ? lieK.angShoulder
       : 0;
   const sideShoulderNeg =
     action === 'walk'
       ? walkSin * 0.28
       : action === 'sit'
       ? -0.18
-      : action === 'jump'
-      ? -0.34 * jumpPhase
+      : jumpK
+      ? jumpK.angShoulder
+      : lieK
+      ? lieK.angShoulder
       : 0;
 
   const actionWristDeltaPos =
-    action === 'walk' ? -walkSin * 0.1 : action === 'jump' ? 0.14 * jumpPhase : 0;
+    action === 'walk'
+      ? -walkSin * 0.1
+      : jumpK
+      ? jumpK.angWrist
+      : lieK
+      ? lieK.angWrist
+      : 0;
   const actionWristDeltaNeg =
-    action === 'walk' ? walkSin * 0.1 : action === 'jump' ? 0.14 * jumpPhase : 0;
+    action === 'walk'
+      ? walkSin * 0.1
+      : jumpK
+      ? jumpK.angWrist
+      : lieK
+      ? lieK.angWrist
+      : 0;
 
   for (let i = 0; i < V; i++) {
     let x = rx[i];
@@ -1068,7 +1438,7 @@ export function applyMorphsAndAction(
         heat = Math.max(heat, legHeat);
       }
       y -= 108;
-    } else if (action === 'jump') {
+    } else if (isJump && jumpK) {
       if (legW > 0.002) {
         const lSide = legSideArr[i];
         const lSign = lSide >= 0 ? 1 : -1;
@@ -1084,12 +1454,12 @@ export function applyMorphsAndAction(
           toeW,
           kneeFrontSignArr[i],
           lRig,
-          -0.52 * jumpPhase,
-          0.86 * jumpPhase,
-          0.38 * jumpPhase,
-          0.22 * jumpPhase,
-          0.75 * jumpPhase,
-          0.85 * jumpPhase,
+          jumpK.angHip,
+          jumpK.angKnee,
+          jumpK.angAnkle,
+          jumpK.angToe,
+          jumpK.quadLoad,
+          jumpK.calfLoad,
           legOut
         );
         x = legOut[0];
@@ -1097,11 +1467,39 @@ export function applyMorphsAndAction(
         z = legOut[2];
         heat = Math.max(heat, legHeat);
       }
-      y += jumpPhase * 68;
-    } else if (action === 'lie') {
-      const [ny, nz] = rotAroundPivotX(y, z, -115, 0, -Math.PI * 0.5);
-      y = ny - 150;
-      z = nz;
+      y += jumpK.pelvisY;
+    } else if (action === 'lie' && lieK) {
+      if (legW > 0.002) {
+        const lSide = legSideArr[i];
+        const lSign = lSide >= 0 ? 1 : -1;
+        const lRig = lSide >= 0 ? rig.legPosX : rig.legNegX;
+        const legHeat = evalLegLBS(
+          x,
+          y,
+          z,
+          lSign,
+          legW,
+          shinW,
+          ankleW,
+          toeW,
+          kneeFrontSignArr[i],
+          lRig,
+          lieK.angHip,
+          lieK.angKnee,
+          lieK.angAnkle,
+          lieK.angToe,
+          lieK.quadLoad,
+          lieK.calfLoad,
+          legOut
+        );
+        x = legOut[0];
+        y = legOut[1];
+        z = legOut[2];
+        heat = Math.max(heat, legHeat);
+      }
+      const [ny, nz] = rotAroundPivotX(y, z, -115, 0, lieK.bodyPitch);
+      y = ny + lieK.pelvisY;
+      z = nz + lieK.pelvisZ;
     }
 
     const v = shell.verts[i];

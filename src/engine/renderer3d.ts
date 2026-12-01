@@ -25,15 +25,11 @@ const PIN_ZONE_COLORS: Record<string, number> = {
   cava: 0xfbbf24,
 };
 
-function detectSoftwareWebGL(): boolean {
+function isSoftwareWebGLContext(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
   try {
-    const probe = document.createElement('canvas');
-    const gl = probe.getContext('webgl2') || probe.getContext('webgl');
-    if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
     const gpu = String(gl.getParameter(param) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
     return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
   } catch {
     return true;
@@ -723,9 +719,30 @@ export class StudioRenderer3D {
   private disposed = false;
 
   constructor(container: HTMLElement) {
-    this.isSoftwareGl = detectSoftwareWebGL();
+    const canvas = document.createElement('canvas');
+    const attrs: WebGLContextAttributes = {
+      alpha: true,
+      antialias: true,
+      depth: true,
+      stencil: false,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true,
+    };
+    const gl =
+      (canvas.getContext('webgl2', attrs) as WebGL2RenderingContext | null) ||
+      (canvas.getContext('webgl', attrs) as WebGLRenderingContext | null) ||
+      (canvas.getContext('webgl2') as WebGL2RenderingContext | null) ||
+      (canvas.getContext('webgl') as WebGLRenderingContext | null);
+
+    if (!gl) {
+      throw new Error('WebGL indisponível neste navegador — ativando motor 2D Canvas.');
+    }
+
+    this.isSoftwareGl = isSoftwareWebGLContext(gl);
 
     this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      context: gl as WebGLRenderingContext,
       antialias: !this.isSoftwareGl,
       alpha: true,
       powerPreference: 'high-performance',

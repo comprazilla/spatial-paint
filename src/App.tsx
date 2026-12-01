@@ -11,6 +11,8 @@ import {
   Info,
   Layers,
   Magnet,
+  Pause,
+  Play,
   RotateCcw,
   RotateCw,
   Shirt,
@@ -36,7 +38,14 @@ import {
   type TankTopShell,
   updateTankTopPose,
 } from './engine/clothLayer';
-import { applyMorphsAndAction, clamp, DEFAULT_MORPHS, DEFAULT_SKIN_LAYER } from './engine/deform';
+import {
+  applyMorphsAndAction,
+  clamp,
+  DEFAULT_MORPHS,
+  DEFAULT_SKIN_LAYER,
+  getActionCyclePeriod,
+  getActionPhaseLabel,
+} from './engine/deform';
 import { StudioHair2D } from './engine/hair2d';
 import { DEFAULT_HAIR_LAYER, HAIR_PALETTES } from './engine/hairLayer';
 import {
@@ -159,7 +168,8 @@ const ACTIONS: Array<{ id: ActionType; label: string }> = [
   { id: 'idle', label: 'Parada' },
   { id: 'walk', label: 'Andar' },
   { id: 'sit', label: 'Sentar' },
-  { id: 'jump', label: 'Pular' },
+  { id: 'jump', label: 'Pular 1' },
+  { id: 'jump2', label: 'Pular 2' },
   { id: 'lie', label: 'Deitar' },
 ];
 
@@ -297,6 +307,7 @@ export default function App() {
     animTime: 0,
     breathTime: 0,
     motionSpeed: 0.65,
+    motionPaused: false,
     breathEnabled: true,
     blinkTimer: 2.2,
     blinkPhase: -1,
@@ -325,6 +336,8 @@ export default function App() {
     hairOnlyView: false,
   });
   const fpsValRef = useRef<HTMLSpanElement | null>(null);
+  const scrubInputRef = useRef<HTMLInputElement | null>(null);
+  const scrubPhaseRef = useRef<HTMLSpanElement | null>(null);
   const fpsStatsRef = useRef({
     frames: 0,
     windowStart: performance.now(),
@@ -342,6 +355,8 @@ export default function App() {
   const [paletteKey, setPaletteKeyState] = useState<PaletteKey>('fortiche');
   const [action, setActionState] = useState<ActionType>('idle');
   const [motionSpeed, setMotionSpeedState] = useState(0.65);
+  const [motionPaused, setMotionPausedState] = useState(false);
+  const [motionScrubPct, setMotionScrubPct] = useState(0);
   const [breathEnabled, setBreathEnabledState] = useState(true);
   const [lightAngleDeg, setLightAngleDegState] = useState(-34);
   const [showInk, setShowInkState] = useState(true);
@@ -879,9 +894,27 @@ export default function App() {
       const cam = camRef.current;
       const dt = Math.min(0.05, (now - st.lastTime) / 1000);
       st.lastTime = now;
-      st.animTime += dt * st.motionSpeed;
-      if (st.breathEnabled) {
-        st.breathTime += dt * (st.motionSpeed > 0.05 ? clamp(st.motionSpeed, 0.45, 1.35) : 0.72);
+      if (!st.motionPaused) {
+        const period = getActionCyclePeriod(st.action);
+        if (st.action === 'lie') {
+          st.animTime = Math.min(period, st.animTime + dt * st.motionSpeed);
+        } else {
+          st.animTime += dt * st.motionSpeed;
+        }
+        if (st.breathEnabled) {
+          st.breathTime += dt * (st.motionSpeed > 0.05 ? clamp(st.motionSpeed, 0.45, 1.35) : 0.72);
+        }
+        const u =
+          st.action === 'lie'
+            ? clamp(st.animTime / period, 0, 1)
+            : ((st.animTime / period) % 1 + 1) % 1;
+        const pct = Math.round(u * 100);
+        if (scrubInputRef.current) {
+          scrubInputRef.current.value = String(pct);
+        }
+        if (scrubPhaseRef.current) {
+          scrubPhaseRef.current.textContent = `${getActionPhaseLabel(st.action, u)} · ${pct}%`;
+        }
       }
 
       let blinkActive = false;
@@ -1274,11 +1307,67 @@ export default function App() {
   const setAction = (act: ActionType) => {
     setActionState(act);
     loopStateRef.current.action = act;
+    loopStateRef.current.animTime = 0;
+    loopStateRef.current.motionPaused = false;
+    setMotionPausedState(false);
+    setMotionScrubPct(0);
     if (act !== 'idle' && loopStateRef.current.isolationPart !== 'full') {
       selectIsolationPart('full');
     } else {
       loopStateRef.current.needsRender = true;
     }
+  };
+
+  const toggleMotionPaused = () => {
+    setMotionPausedState((prev) => {
+      const st = loopStateRef.current;
+      const period = getActionCyclePeriod(st.action);
+      const next = !prev;
+      if (!next && st.action === 'lie' && st.animTime >= period - 0.02) {
+        st.animTime = 0;
+      }
+      st.motionPaused = next;
+      const u =
+        st.action === 'lie'
+          ? clamp(st.animTime / period, 0, 1)
+          : ((st.animTime / period) % 1 + 1) % 1;
+      setMotionScrubPct(Math.round(u * 100));
+      st.needsRender = true;
+      return next;
+    });
+  };
+
+  const scrubMotionToPct = (pctRaw: number) => {
+    const pct = clamp(Math.round(pctRaw), 0, 100);
+    const st = loopStateRef.current;
+    const period = getActionCyclePeriod(st.action);
+    const u = pct / 100;
+    st.motionPaused = true;
+    st.animTime = u * period;
+    st.breathTime = st.animTime;
+    st.needsRender = true;
+    setMotionPausedState(true);
+    setMotionScrubPct(pct);
+    if (scrubInputRef.current) {
+      scrubInputRef.current.value = String(pct);
+    }
+    if (scrubPhaseRef.current) {
+      scrubPhaseRef.current.textContent = `${getActionPhaseLabel(st.action, u)} · ${pct}%`;
+    }
+  };
+
+  const stepMotionByPct = (deltaPct: number) => {
+    const st = loopStateRef.current;
+    const period = getActionCyclePeriod(st.action);
+    const curU =
+      st.action === 'lie'
+        ? clamp(st.animTime / period, 0, 1)
+        : ((st.animTime / period) % 1 + 1) % 1;
+    const nextPct =
+      st.action === 'lie'
+        ? clamp(Math.round(curU * 100) + deltaPct, 0, 100)
+        : (((Math.round(curU * 100) + deltaPct) % 100) + 100) % 100;
+    scrubMotionToPct(nextPct);
   };
 
   const setLightAngle = (val: number) => {
@@ -2898,6 +2987,70 @@ export default function App() {
                     {item.label}
                   </button>
                 ))}
+              </div>
+
+              {/* Controle de Movimento (Ir e Voltar no Ciclo) */}
+              <div className="rounded-lg bg-slate-900/[0.04] dark:bg-white/[0.05] border border-slate-900/10 dark:border-white/10 p-2 space-y-1.5">
+                <div className="flex items-center justify-between text-[10.5px]">
+                  <span className="font-semibold text-slate-700 dark:text-slate-200">
+                    Ir e Voltar (Ciclo)
+                  </span>
+                  <span
+                    ref={scrubPhaseRef}
+                    className="font-mono tabular-nums text-[10px] text-teal-600 dark:text-teal-400 font-semibold"
+                  >
+                    {`${getActionPhaseLabel(action, motionScrubPct / 100)} · ${motionScrubPct}%`}
+                  </span>
+                </div>
+
+                <input
+                  ref={scrubInputRef}
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  defaultValue={motionScrubPct}
+                  onChange={(e) => scrubMotionToPct(Number(e.target.value))}
+                  className="studio-range w-full"
+                />
+
+                <div className="grid grid-cols-3 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => stepMotionByPct(-4)}
+                    className="py-1 rounded-md bg-slate-900/[0.06] dark:bg-white/[0.08] hover:bg-slate-900/12 dark:hover:bg-white/14 text-[10px] font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                  >
+                    ◀ Voltar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleMotionPaused}
+                    className={`inline-flex items-center justify-center gap-1 py-1 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                      motionPaused
+                        ? 'bg-sky-600 text-white'
+                        : 'bg-slate-900/[0.08] dark:bg-white/[0.12] text-slate-800 dark:text-slate-100'
+                    }`}
+                  >
+                    {motionPaused ? (
+                      <>
+                        <Play className="w-3 h-3" />
+                        Play
+                      </>
+                    ) : (
+                      <>
+                        <Pause className="w-3 h-3" />
+                        Pausar
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => stepMotionByPct(4)}
+                    className="py-1 rounded-md bg-slate-900/[0.06] dark:bg-white/[0.08] hover:bg-slate-900/12 dark:hover:bg-white/14 text-[10px] font-semibold text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                  >
+                    Avançar ▶
+                  </button>
+                </div>
               </div>
 
               <div>

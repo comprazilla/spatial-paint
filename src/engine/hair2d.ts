@@ -1,3 +1,4 @@
+import { computeJumpKinematics } from './deform';
 import { HAIR_PALETTES } from './hairLayer';
 import { evalHairlineMaxPolar } from './scalpLayer';
 import type {
@@ -896,7 +897,10 @@ export class StudioHair2D {
     const isIdle = action === 'idle';
     const walkBounceY = action === 'walk' ? Math.abs(Math.sin(animTime * 5.2)) * 2.8 * motion : 0;
     const walkSwayX = action === 'walk' ? Math.sin(animTime * 5.2 - 0.7) * 3.0 * motion : 0;
-    const jumpLiftY = action === 'jump' ? Math.sin(animTime * 4.2 - 0.5) * 6.0 * motion : 0;
+    const jumpLiftY =
+      action === 'jump' || action === 'jump2'
+        ? computeJumpKinematics(animTime, action).clothSlideY * 0.42 * motion
+        : 0;
     const turnLagX = this.lagYaw * 0.42 * motion;
 
     // Live head center (around skull center y=142, z=-6) for depth splitting
@@ -1387,7 +1391,10 @@ export class StudioHair2D {
     const swayX =
       (this.lagYaw * 0.65 + (isIdle ? 0 : Math.sin(animTime * 4.4) * 3.6)) * motion;
     const bounceY = action === 'walk' ? Math.abs(Math.sin(animTime * 5.2)) * 2.4 * motion : 0;
-    const jumpY = action === 'jump' ? Math.sin(animTime * 4.2 - 0.5) * 4.5 * motion : 0;
+    const jumpY =
+      action === 'jump' || action === 'jump2'
+        ? computeJumpKinematics(animTime, action).clothSlideY * 0.35 * motion
+        : 0;
 
     const P = (lx: number, ly: number, lz: number): [number, number, number, number] => {
       const [wx, wy, wz] = this.localToWorld(frame, lx, ly, lz);

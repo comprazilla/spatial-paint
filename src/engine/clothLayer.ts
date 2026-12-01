@@ -1,4 +1,4 @@
-import { clamp, gauss, lerp, smoothstep } from './deform';
+import { clamp, computeJumpKinematics, computeLieKinematics, gauss, lerp, smoothstep } from './deform';
 import type {
   ActionType,
   ClothingColorId,
@@ -135,6 +135,12 @@ interface CachedBodyTorso {
   shoulderTris: Int32Array;
   /** Unique torso vertex indices needing local upright coordinate copy per frame */
   usedVerts: Int32Array;
+  /** Real body mesh vertex indices acting as live 3D magnetic anchors (never depend on action math!) */
+  sternumVert: number;
+  bustPosVert: number;
+  bustNegVert: number;
+  backUpperVert: number;
+  backMidVert: number;
 }
 
 export interface TankTopShell {
@@ -164,6 +170,13 @@ export interface TankTopShell {
   _surfR: Float32Array;
   _strapVertsPos: number[][];
   _strapVertsNeg: number[][];
+  /** Magnetic spring-damper elastic state tracked directly from the live bust & back anchor vertices */
+  _lastAnchorY: number;
+  _lastTime: number;
+  _elasticSlideY: number;
+  _elasticOffsetY: number;
+  _elasticVelY: number;
+  _elasticFlare: number;
 }
 
 function rotAroundPivotX(
@@ -382,7 +395,38 @@ export function createTankTopShell(): TankTopShell {
     _surfR: new Float32Array(N_ROWS * N_THETA),
     _strapVertsPos,
     _strapVertsNeg,
+    _lastAnchorY: Number.NaN,
+    _lastTime: Number.NaN,
+    _elasticSlideY: 0,
+    _elasticOffsetY: 0,
+    _elasticVelY: 0,
+    _elasticFlare: 0,
   };
+}
+
+function findClosestTorsoVert(
+  rx: Float32Array,
+  ry: Float32Array,
+  rz: Float32Array,
+  armSide: Int8Array,
+  tx: number,
+  ty: number,
+  tz: number
+): number {
+  let bestIdx = 0;
+  let bestD2 = 1e18;
+  for (let i = 0; i < rx.length; i++) {
+    if (armSide[i] !== 0) continue;
+    const dx = rx[i] - tx;
+    const dy = ry[i] - ty;
+    const dz = rz[i] - tz;
+    const d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
 }
 
 function ensureTorsoCache(cloth: TankTopShell, bodyShell: MeshShell): CachedBodyTorso {
@@ -392,6 +436,7 @@ function ensureTorsoCache(cloth: TankTopShell, bodyShell: MeshShell): CachedBody
   const legW = bodyShell.rig.legWeight;
   const rx = bodyShell.restX;
   const ry = bodyShell.restY;
+  const rz = bodyShell.restZ;
   const faces = bodyShell.faces;
 
   const torsoList: number[] = [];
@@ -430,6 +475,19 @@ function ensureTorsoCache(cloth: TankTopShell, bodyShell: MeshShell): CachedBody
     }
   }
 
+  // Locate real 3D magnetic anchor vertices directly on the bust tips, sternum, and upper back!
+  const sternumVert = findClosestTorsoVert(rx, ry, rz, armSide, 0, 56, 22);
+  const bustPosVert = findClosestTorsoVert(rx, ry, rz, armSide, 22, 27, 36);
+  const bustNegVert = findClosestTorsoVert(rx, ry, rz, armSide, -22, 27, 36);
+  const backUpperVert = findClosestTorsoVert(rx, ry, rz, armSide, 0, 52, -26);
+  const backMidVert = findClosestTorsoVert(rx, ry, rz, armSide, 0, 26, -28);
+
+  usedSet[sternumVert] = 1;
+  usedSet[bustPosVert] = 1;
+  usedSet[bustNegVert] = 1;
+  usedSet[backUpperVert] = 1;
+  usedSet[backMidVert] = 1;
+
   const usedArr: number[] = [];
   for (let i = 0; i < usedSet.length; i++) {
     if (usedSet[i]) usedArr.push(i);
@@ -440,6 +498,11 @@ function ensureTorsoCache(cloth: TankTopShell, bodyShell: MeshShell): CachedBody
     torsoTris: new Int32Array(torsoList),
     shoulderTris: new Int32Array(shoulderList),
     usedVerts: new Int32Array(usedArr),
+    sternumVert,
+    bustPosVert,
+    bustNegVert,
+    backUpperVert,
+    backMidVert,
   };
   cloth._cache = cache;
 
@@ -452,9 +515,10 @@ function ensureTorsoCache(cloth: TankTopShell, bodyShell: MeshShell): CachedBody
 }
 
 /**
- * Updates the 3D Tank Top using EXACT 3D triangle-surface magnetic snapping on the shoulders,
- * upper bust, neckline, upper back, and armholes, combined with natural waist/hem drape and
- * calm breathing-only idle motion (optional breeze + lively motion on walk/sit/jump/lie).
+ * Updates the 3D Tank Top using DIRECT 3D magnetic vertex anchors on the bust tips, sternum,
+ * and upper back with a realistic magnetic tether distance (`[-8.5u .. +16.5u]` whole-garment
+ * slosh along the torso + `+24.5u` waist/hem float above the waistline during high jump hang-time
+ * and descent), simulating that the character's body is heavier than the lightweight linen tank top!
  */
 export function updateTankTopPose(
   cloth: TankTopShell,
@@ -473,29 +537,116 @@ export function updateTankTopPose(
   const locY = cloth._locY;
   const locZ = cloth._locZ;
   const bVerts = bodyShell.verts;
+  const ry = bodyShell.restY;
 
-  // Action timing constants matching deform.ts exactly
   const walkPhase = t * 5.2;
   const walkSin = Math.sin(walkPhase);
   const walkCos = Math.cos(walkPhase);
-  const jumpPhase = Math.abs(Math.sin(t * 3.4));
-  const globalWalkY = action === 'walk' ? Math.abs(walkCos) * 5.5 - 3.5 : 0;
-  const globalSitY = action === 'sit' ? -108 : 0;
-  const globalJumpY = action === 'jump' ? jumpPhase * 68 : 0;
+  const isJump = action === 'jump' || action === 'jump2';
+  const jumpK = isJump ? computeJumpKinematics(t, action) : null;
+  const lieK = action === 'lie' ? computeLieKinematics(t) : null;
+  const jumpWave = jumpK ? jumpK.clothAirWave : t * 6.28;
   const breath = Math.sin(t * 2.05);
 
-  // 1. Copy live deformed torso vertices into upright local space (undo global vertical/lie shift)
+  // 1. Measure exact live vertical displacement directly from the magnetic anchor vertices on
+  //    the bust tips, sternum, and upper back! Zero duplicated action formulas — it is physically
+  //    impossible for the tank top to desynchronize from the body!
+  const anchorVerts = [
+    cache.sternumVert,
+    cache.bustPosVert,
+    cache.bustNegVert,
+    cache.backUpperVert,
+    cache.backMidVert,
+  ];
+  let liveShiftY = 0;
+  if (action !== 'lie') {
+    let sumDy = 0;
+    for (let k = 0; k < anchorVerts.length; k++) {
+      const vi = anchorVerts[k];
+      sumDy += bVerts[vi].y - ry[vi];
+    }
+    liveShiftY = sumDy / anchorVerts.length;
+  }
+
+  // 1b. Magnetic-Tethered Whole-Garment Slosh + Waist/Hem Air Float:
+  //     - Works deterministically for both real-time playback AND manual timeline scrubbing (ir e voltar)!
+  //     - Whole garment slides within the magnetic tether [-8.5u .. +16.0u] while the midsection,
+  //       waist, and hem float up an additional +24.5u above the waistline and billow outward during
+  //       jump hang-time and descent (simulating that her body is heavier than the light linen shirt).
+  const rawDt = Number.isFinite(cloth._lastTime) ? t - cloth._lastTime : 0;
+  const dt = clamp(Math.abs(rawDt), 0, 0.05);
+  cloth._lastTime = t;
+  if (action === 'idle' || action === 'sit') {
+    cloth._lastAnchorY = liveShiftY;
+    cloth._elasticSlideY *= 0.82;
+    cloth._elasticOffsetY *= 0.82;
+    cloth._elasticVelY *= 0.75;
+    cloth._elasticFlare *= 0.82;
+  } else {
+    const bodyVelY =
+      rawDt > 1e-4 && rawDt < 0.1 && Number.isFinite(cloth._lastAnchorY)
+        ? (liveShiftY - cloth._lastAnchorY) / rawDt
+        : 0;
+    cloth._lastAnchorY = liveShiftY;
+
+    const targetSlideY = jumpK
+      ? jumpK.clothSlideY
+      : lieK
+      ? lieK.clothSlideY
+      : action === 'walk'
+      ? Math.sin(walkPhase * 2 - 0.65) * 2.4
+      : 0;
+    const targetWaistLiftY = jumpK
+      ? jumpK.clothWaistLiftY
+      : lieK
+      ? lieK.clothWaistLiftY
+      : action === 'walk'
+      ? Math.sin(walkPhase * 2 - 0.75) * 4.2
+      : 0;
+    const targetFlare = jumpK
+      ? jumpK.clothBillowR
+      : lieK
+      ? lieK.clothBillowR
+      : action === 'walk'
+      ? (0.5 + 0.5 * Math.sin(walkPhase * 2 - 0.5)) * 3.2
+      : 0;
+
+    if (rawDt > 1e-4 && rawDt < 0.08) {
+      const velNudge = action === 'lie' ? 0 : clamp(-bodyVelY * 0.014, -2.5, 3.5);
+      const desiredSlide = clamp(targetSlideY + velNudge * 0.3, -8.5, 16.5);
+      cloth._elasticSlideY = lerp(cloth._elasticSlideY, desiredSlide, clamp(dt * 18, 0, 1));
+
+      const desiredWaist = clamp(targetWaistLiftY + velNudge * 0.4, -6.0, 26.0);
+      cloth._elasticOffsetY = lerp(cloth._elasticOffsetY, desiredWaist, clamp(dt * 16, 0, 1));
+      cloth._elasticFlare = lerp(cloth._elasticFlare, targetFlare, clamp(dt * 16, 0, 1));
+    } else {
+      // Direct deterministic evaluation when paused or scrubbing backward/forward (ir e voltar)!
+      cloth._elasticSlideY = clamp(targetSlideY, -8.5, 16.5);
+      cloth._elasticOffsetY = clamp(targetWaistLiftY, -6.0, 26.0);
+      cloth._elasticFlare = targetFlare;
+    }
+  }
+
+  // 2. Copy live deformed torso vertices into the true anatomical body frame (liveShiftY)
+  //    so raycastTorsoR and raycastShoulderDown ALWAYS hit the exact collarbone & torso triangles
+  //    with ZERO strap or neckline distortion!
   const usedVerts = cache.usedVerts;
   for (let i = 0; i < usedVerts.length; i++) {
     const vi = usedVerts[i];
     const bv = bVerts[vi];
     locX[vi] = bv.x;
-    if (action === 'lie') {
-      const [uy, uz] = rotAroundPivotX(bv.y + 150, bv.z, -115, 0, Math.PI * 0.5);
+    if (action === 'lie' && lieK) {
+      const [uy, uz] = rotAroundPivotX(
+        bv.y - lieK.pelvisY,
+        bv.z - lieK.pelvisZ,
+        -115,
+        0,
+        -lieK.bodyPitch
+      );
       locY[vi] = uy;
       locZ[vi] = uz;
     } else {
-      locY[vi] = bv.y - (globalWalkY + globalSitY + globalJumpY);
+      locY[vi] = bv.y - liveShiftY;
       locZ[vi] = bv.z;
     }
   }
@@ -668,8 +819,7 @@ export function updateTankTopPose(
       const y = lerp(yTop, yBot, vRow);
       let rad = raycastTorsoR(y, sinT, cosT);
 
-      // Local micro-convexity probe on body surface (keeps convex bust/scapula facets from poking through
-      // WITHOUT smearing bust apex upward into the neckline!)
+      // Local micro-convexity probe on body surface
       if (r >= 1 && rad > 0) {
         const isBustZone = r >= 2 && cosT > 0.35 && y >= 14 && y <= 42;
         const dyProbe = isBustZone ? 3.4 : r === 1 ? 0.9 : r === 2 ? 1.4 : 2.2;
@@ -716,7 +866,7 @@ export function updateTankTopPose(
     }
   }
 
-  // Non-mutating 1-neighbor angular chord safety (reads from row snapshot so it NEVER cascades around the ring!)
+  // Non-mutating 1-neighbor angular chord safety
   const rowSnap = new Float32Array(N_THETA);
   for (let r = 1; r < N_ROWS; r++) {
     const rowOff = r * N_THETA;
@@ -734,7 +884,7 @@ export function updateTankTopPose(
   const hemTargetR = cloth._hemTargetR;
   const skinExtra = clamp(skinLayer.thickness, 0, 1) * 0.35;
   const baseBodyClearance = lerp(2.55, 3.25, looseness) + skinExtra;
-  const magneticRimClearance = 2.15 + skinExtra * 0.4; // Flush magnetic lock on neckline, upper bust & upper back without skin poke-through!
+  const magneticRimClearance = 2.15 + skinExtra * 0.4;
 
   // Measure bust peak radius directly at y = 26..30, j = 4..6 (30..45 deg)
   const bustPeakR = Math.max(
@@ -773,11 +923,12 @@ export function updateTankTopPose(
 
   // 4. Motion physics:
   //    - When IDLE with breeze=0: ZERO artificial waving or swaying! Moves ONLY with real breathing!
-  //    - When WALK/JUMP/SIT/LIE or breeze > 0: responsive lightweight fabric sway & ripple!
+  //    - When WALK/JUMP/JUMP2/SIT/LIE or breeze > 0: responsive lightweight fabric sway & ripple!
   const isIdle = action === 'idle';
   const idleBreeze = isIdle ? breeze : Math.max(breeze, 0.45);
   const motionLooseScale = lerp(0.16, 1.0, Math.pow(looseness, 0.7));
   const swayPhase = walkPhase - 0.85;
+  const jumpAirAmt = jumpK ? clamp((jumpK.clothSlideY + 4) / 20, 0, 1) : 0;
 
   const swayX = isIdle
     ? breeze > 0.001
@@ -785,6 +936,8 @@ export function updateTankTopPose(
       : 0
     : action === 'walk'
     ? Math.sin(swayPhase) * (3.6 + looseness * 3.2) * (0.45 + breeze * 0.65) * motionLooseScale
+    : isJump
+    ? Math.sin(jumpWave * 1.2) * (2.6 + looseness * 2.8) * motionLooseScale
     : 0;
 
   const swayZ = isIdle
@@ -793,6 +946,8 @@ export function updateTankTopPose(
       : 0
     : action === 'walk'
     ? Math.cos(swayPhase * 2) * (1.8 + looseness * 1.7) * motionLooseScale
+    : isJump && jumpK
+    ? (jumpK.clothSlideY * 0.25) * (0.65 + looseness * 0.65)
     : 0;
 
   // 5. Populate Main Torso Cloth Grid (N_ROWS x N_THETA)
@@ -812,35 +967,123 @@ export function updateTankTopPose(
     for (let r = 0; r < N_ROWS; r++) {
       const vRow = ROW_T[r];
       let y = lerp(yTop, yBot, vRow);
-      const cz = spineCenterZ(y);
 
       let rBody = surfR[r * N_THETA + j];
 
       // Magnetic Surface-Anchor Lock weight:
-      // Locks neckline (r=0,1), upper bust slope, upper back & armhole rim FLUSH onto real skin!
-      const rimMag = r === 0 ? 1.0 : r === 1 ? 0.88 : r === 2 ? 0.48 : 0.0;
-      const upperBackMag = cosT < -0.25 ? smoothstep(32, 54, y) * 0.88 : 0.0;
-      const armholeMag = Math.abs(sinT) > 0.68 ? smoothstep(0.24, 0.0, vRow) * 0.92 : 0.0;
-      const magW = clamp(Math.max(rimMag, upperBackMag, armholeMag), 0, 1);
+      // Holds neckline (r=0,1), bust tips (r=2..3 on front chest), upper/mid back & armhole rim
+      // within an acceptable magnetic tether distance so the shirt visibly detaches and slides
+      // up/down over the torso without ever slipping off the bust!
+      const rimMag = r === 0 ? 1.0 : r === 1 ? 0.82 : r === 2 ? 0.42 : 0.0;
+      const bustTipMag =
+        cosT > 0.25 && y >= 18 && y <= 38
+          ? gauss(y, 27, 8.5) * gauss(absA, 0.52, 0.34) * 0.72
+          : 0.0;
+      const upperBackMag = cosT < -0.25 ? smoothstep(24, 52, y) * 0.72 : 0.0;
+      const armholeMag = Math.abs(sinT) > 0.68 ? smoothstep(0.20, 0.0, vRow) * 0.84 : 0.0;
+      const magW = clamp(Math.max(rimMag, bustTipMag, upperBackMag, armholeMag), 0, 1);
 
-      // Gentle cleavage bridge strictly BELOW the magnetic neckline rim (so neckline itself sits flush on skin!)
-      if (absA < 0.46 && y >= 4 && y <= 44 && r >= 2 && bustPeakR > 10) {
+      // Whole-shirt magnetic tether vertical slide:
+      // Even the upper neckline/chest slides by 42% of _elasticSlideY, ramping smoothly to 100%
+      // across the bust and torso so the entire tank top glides up and down as a lightweight garment!
+      const slideW = lerp(0.42, 1.0, smoothstep(0.0, 0.26, vRow));
+      const wholeGarmentSlideY = cloth._elasticSlideY * slideW;
+
+      // Whole-torso float & detachment profile:
+      // Starts right below the bust/scapula (vRow >= 0.04) so the ENTIRE mid-torso, waist, and hem
+      // lift together above the waistline during jump flight & descent (not just the bottom hem!).
+      const torsoFloatW =
+        (smoothstep(0.04, 0.40, vRow) * 0.66 + smoothstep(0.26, 1.0, vRow) * 0.34) *
+        (1 - magW * 0.78);
+
+      const waveY =
+        isJump
+          ? (Math.cos(theta * 3.0 - jumpWave * 1.6) * 2.8 +
+              (cosT > 0 ? 1.8 : 1.2) * Math.sin(jumpWave)) *
+            jumpAirAmt
+          : 0;
+      const elasticY =
+        wholeGarmentSlideY +
+        (cloth._elasticOffsetY + waveY) * torsoFloatW * lerp(0.78, 1.20, looseness);
+
+      // Seated lap drape (also active during the sitting phase of the lying-down choreography)
+      let sitLiftY = 0;
+      let sitPushZ = 0;
+      const sitScale = action === 'sit' ? 1 : lieK ? lieK.lapBend : 0;
+      if (sitScale > 0.01 && cosT > -0.1) {
+        const frontW = smoothstep(-0.1, 0.75, cosT) * sitScale;
+        const lapHemW = smoothstep(lerp(0.74, 0.66, looseness), 1.0, vRow);
+        sitLiftY = frontW * lapHemW * lerp(9.5, 12.2, looseness);
+        sitPushZ = frontW * lapHemW * lerp(6.5, 11.5, looseness);
+      }
+
+      // Walking thigh kick clearance
+      let stridePushZ = 0;
+      let strideLiftY = 0;
+      let strideRadialBoost = 0;
+      if (action === 'walk') {
+        const lowerW = smoothstep(0.56, 1.0, vRow);
+        const sideLegKick = (sinT >= 0 ? walkSin : -walkSin) * Math.abs(sinT);
+        const frontKick = Math.max(0, sideLegKick) * Math.max(0, cosT);
+        const backKick = Math.max(0, -sideLegKick) * Math.max(0, -cosT);
+        stridePushZ =
+          (frontKick * lerp(6.8, 9.5, looseness) - backKick * lerp(5.5, 8.0, looseness)) * lowerW;
+        strideLiftY = (frontKick + backKick) * lerp(2.2, 3.6, looseness) * lowerW;
+        strideRadialBoost =
+          (Math.abs(walkCos) * 0.6 + Math.abs(sideLegKick) * 1.6) *
+          lowerW *
+          lerp(0.45, 1.0, looseness);
+      }
+
+      // Hem vertical flutter (STRICTLY ZERO when idle & breeze=0!)
+      const foldGrow = Math.pow(smoothstep(0.12, 1.0, vRow), 1.12) * (1 - magW * 0.82);
+      let hemFlutterY = 0;
+      if (!isIdle || breeze > 0.001) {
+        const wavePhase1 = t * (1.85 + idleBreeze * 1.3);
+        const amp = isIdle
+          ? breeze * 1.4
+          : (0.65 + breeze * 1.3) * (action === 'walk' ? 1.5 : isJump ? 2.6 : 0.8);
+        hemFlutterY = Math.sin(theta * 3.0 - wavePhase1 * 1.25) * foldGrow * amp * motionLooseScale;
+      }
+
+      const yLifted = y + sitLiftY + strideLiftY + hemFlutterY + elasticY;
+
+      // Re-probe the torso radius at the lifted height yProbe (strictly clamped below yTop - 3.5 and <= 36.0
+      // so it checks the ribs/bust as the waist lifts up, WITHOUT ever probing the armholes or shoulders!)
+      if (r >= 2 && Math.abs(yLifted - y) > 0.8) {
+        const maxSafeProbeY = Math.min(yTop - 3.5, 36.0);
+        const yProbe = clamp(yLifted, yBot, maxSafeProbeY);
+        const rAtLifted = raycastTorsoR(yProbe, sinT, cosT);
+        if (rAtLifted > rBody) {
+          rBody = rAtLifted;
+        }
+        const rMid = raycastTorsoR(clamp(0.5 * (y + yProbe), yBot, maxSafeProbeY), sinT, cosT);
+        if (rMid > rBody) {
+          rBody = lerp(rBody, rMid, 0.85);
+        }
+      }
+
+      // Gentle cleavage bridge strictly BELOW the magnetic neckline rim
+      if (absA < 0.46 && yLifted >= 4 && yLifted <= 44 && r >= 2 && bustPeakR > 10) {
         const valleyW =
           smoothstep(0.46, 0.0, absA) *
-          smoothstep(4, 18, y) *
-          smoothstep(44, 30, y) *
+          smoothstep(4, 18, yLifted) *
+          smoothstep(44, 30, yLifted) *
           (1 - magW * 0.88);
         const bridgeAmt = lerp(0.38, 0.72, looseness);
         rBody = Math.max(rBody, lerp(rBody, bustPeakR * 0.96, valleyW * bridgeAmt));
       }
 
-      // Clearance interpolates from razor-flush 1.15 on magnetic anchors to safe body clearance below;
-      // gently lifts over shorts waistband when both garments are worn together.
-      const shortsClearance = shortsEnabled ? smoothstep(-34, -50, y) * 1.55 : 0;
-      const localClearance = lerp(baseBodyClearance, magneticRimClearance, magW) + shortsClearance;
+      // Clearance interpolates from magnetic rim to body clearance below + lifts over shorts waistband
+      const shortsClearance = shortsEnabled ? smoothstep(-24, -50, yLifted) * 1.85 : 0;
+      // During jump hang-time & free-fall descent, even the upper/mid torso unsticks visibly within the magnetic tether!
+      const tetherAirUnstick =
+        cloth._elasticFlare * (0.18 * magW + 0.65 * smoothstep(0.03, 0.45, vRow) * (1 - magW * 0.6));
+      const localClearance =
+        lerp(baseBodyClearance, magneticRimClearance, magW) + shortsClearance + tetherAirUnstick;
       const minSafeR = rBody + localClearance;
 
-      // Gravity drape envelope below bust / shoulder blades (strictly suppressed where magW > 0!)
+      // Gravity drape envelope below bust / shoulder blades
       const hangStartY = cosT > 0 ? 22 : 32;
       const hangT = smoothstep(hangStartY, yBot, y);
       const rDrape = lerp(upperSupportR[j], hemTargetR[j], Math.pow(hangT, 0.82));
@@ -848,8 +1091,14 @@ export function updateTankTopPose(
       const drapeInfluence = hangT * Math.pow(looseness, 0.85) * 0.95 * (1 - magW);
       let rCloth = Math.max(minSafeR, lerp(minSafeR, rDrape, drapeInfluence));
 
-      // Organic symmetric static drape pleats (tailored vertical folds below bust/blades, zero distortion on magnetic rim)
-      const foldGrow = Math.pow(smoothstep(0.18, 1.0, vRow), 1.25) * (1 - magW);
+      if (sitScale > 0.01 && cosT > -0.1) {
+        const frontW = smoothstep(-0.1, 0.75, cosT) * sitScale;
+        const lapHemW = smoothstep(lerp(0.74, 0.66, looseness), 1.0, vRow);
+        rCloth += frontW * Math.sin(lapHemW * Math.PI) * lerp(0.7, 1.5, looseness);
+      }
+      rCloth += strideRadialBoost;
+
+      // Organic symmetric static drape pleats
       const staticPleats =
         Math.cos(theta * 6.0) * 1.25 +
         Math.cos(theta * 4.0) * 0.72 +
@@ -862,12 +1111,12 @@ export function updateTankTopPose(
         const wavePhase2 = t * (2.7 + idleBreeze * 1.45);
         const rippleAmp = isIdle
           ? breeze * 1.05
-          : (0.28 + breeze * 0.95) * (action === 'walk' ? 1.45 : action === 'jump' ? 1.8 : 0.75);
+          : (0.35 + breeze * 0.95) * (action === 'walk' ? 1.55 : isJump ? 2.85 : 0.75);
         dynamicRipple =
-          (Math.sin(theta * 3.0 - wavePhase1 + vRow * 2.4) * 1.2 +
-            Math.cos(theta * 5.0 + wavePhase2 - vRow * 3.2) * 0.68) *
+          (Math.sin(theta * 3.0 - wavePhase1 + vRow * 2.4) * 1.25 +
+            Math.cos(theta * 5.0 + wavePhase2 - vRow * 3.2) * 0.78) *
           rippleAmp *
-          lerp(0.2, 1.0, Math.pow(looseness, 0.75));
+          lerp(0.28, 1.0, Math.pow(looseness, 0.7));
       }
 
       const waistCrease =
@@ -876,64 +1125,30 @@ export function updateTankTopPose(
       const pleatDelta = (staticPleats * pleatScale + dynamicRipple) * foldGrow + waistCrease;
       rCloth = Math.max(minSafeR, rCloth + pleatDelta);
 
-      // Subtle sympathetic settling of hanging hem in sync with real breathing (only tiny 0.25 unit settle)
+      // Subtle sympathetic settling of hanging hem in sync with real breathing
       if (isIdle && looseness > 0.15) {
         rCloth += breath * 0.22 * foldGrow * looseness;
       }
 
-      // Jump airflow flare
-      if (action === 'jump') {
-        rCloth += jumpPhase * foldGrow * lerp(1.4, 8.8, looseness);
-        y += jumpPhase * foldGrow * lerp(1.8, 4.8, looseness);
-      }
+      // Parachute air billow across the midriff, waist, and hem during jump & free-fall descent!
+      const waveBillow =
+        isJump
+          ? (0.82 + 0.34 * Math.cos(theta * 4.0 + jumpWave * 1.7)) * cloth._elasticFlare
+          : cloth._elasticFlare;
+      rCloth += waveBillow * torsoFloatW * lerp(0.68, 1.30, looseness);
 
-      // Seated lap drape
-      let sitLiftY = 0;
-      let sitPushZ = 0;
-      if (action === 'sit' && cosT > -0.1) {
-        const frontW = smoothstep(-0.1, 0.75, cosT);
-        const lapHemW = smoothstep(lerp(0.74, 0.66, looseness), 1.0, vRow);
-        sitLiftY = frontW * lapHemW * lerp(9.5, 12.2, looseness);
-        sitPushZ = frontW * lapHemW * lerp(6.5, 11.5, looseness);
-        rCloth += frontW * Math.sin(lapHemW * Math.PI) * lerp(0.7, 1.5, looseness);
-      }
+      const inertiaW = Math.pow(smoothstep(0.10, 1.0, vRow), 1.15) * (1 - magW * 0.8);
+      const czLifted = spineCenterZ(clamp(yLifted, yBot, yTop));
+      const x = sinT * rCloth + swayX * inertiaW;
+      let z = czLifted + cosT * rCloth + swayZ * inertiaW + sitPushZ + stridePushZ;
+      y = yLifted;
 
-      // Walking thigh kick clearance
-      let stridePushZ = 0;
-      let strideLiftY = 0;
-      if (action === 'walk') {
-        const lowerW = smoothstep(0.56, 1.0, vRow);
-        const sideLegKick = (sinT >= 0 ? walkSin : -walkSin) * Math.abs(sinT);
-        const frontKick = Math.max(0, sideLegKick) * Math.max(0, cosT);
-        const backKick = Math.max(0, -sideLegKick) * Math.max(0, -cosT);
-        stridePushZ =
-          (frontKick * lerp(6.8, 9.5, looseness) - backKick * lerp(5.5, 8.0, looseness)) * lowerW;
-        strideLiftY = (frontKick + backKick) * lerp(2.2, 3.6, looseness) * lowerW;
-        rCloth +=
-          (Math.abs(walkCos) * 0.6 + Math.abs(sideLegKick) * 1.6) *
-          lowerW *
-          lerp(0.45, 1.0, looseness);
-      }
-
-      // Hem vertical flutter (STRICTLY ZERO when idle & breeze=0!)
-      let hemFlutterY = 0;
-      if (!isIdle || breeze > 0.001) {
-        const wavePhase1 = t * (1.85 + idleBreeze * 1.3);
-        const amp = isIdle ? breeze * 1.4 : (0.45 + breeze * 1.2) * (action === 'walk' ? 1.4 : 0.8);
-        hemFlutterY = Math.sin(theta * 3.0 - wavePhase1 * 1.15) * foldGrow * amp * motionLooseScale;
-      }
-
-      const inertiaW = Math.pow(smoothstep(0.28, 1.0, vRow), 1.45) * (1 - magW);
-      let x = sinT * rCloth + swayX * inertiaW;
-      let z = cz + cosT * rCloth + swayZ * inertiaW + sitPushZ + stridePushZ;
-      y = y + sitLiftY + strideLiftY + hemFlutterY;
-
-      if (action === 'lie') {
-        const [ly, lz] = rotAroundPivotX(y, z, -115, 0, -Math.PI * 0.5);
-        y = ly - 150;
-        z = lz;
+      if (action === 'lie' && lieK) {
+        const [ly, lz] = rotAroundPivotX(y, z, -115, 0, lieK.bodyPitch);
+        y = ly + lieK.pelvisY;
+        z = lz + lieK.pelvisZ;
       } else {
-        y += globalWalkY + globalSitY + globalJumpY;
+        y += liveShiftY;
       }
 
       const vi = torsoIdx(r, j);
@@ -953,11 +1168,17 @@ export function updateTankTopPose(
       const vBack = verts[strapGrid[N_STRAP_S][k]];
 
       const toLocal = (v: Vertex3D): [number, number, number] => {
-        if (action === 'lie') {
-          const [uy, uz] = rotAroundPivotX(v.y + 150, v.z, -115, 0, Math.PI * 0.5);
+        if (action === 'lie' && lieK) {
+          const [uy, uz] = rotAroundPivotX(
+            v.y - lieK.pelvisY,
+            v.z - lieK.pelvisZ,
+            -115,
+            0,
+            -lieK.bodyPitch
+          );
           return [v.x, uy, uz];
         }
-        return [v.x, v.y - (globalWalkY + globalSitY + globalJumpY), v.z];
+        return [v.x, v.y - liveShiftY, v.z];
       };
 
       const [fx, fy, fz] = toLocal(vFront);
@@ -988,39 +1209,18 @@ export function updateTankTopPose(
         let sz = szBase;
 
         if (down.hit) {
-          // Sit razor-flush along exact skin surface normal (Painter zBias keeps strap 100% clean over collarbone/trapezius!)
+          // Sit razor-flush along exact skin surface normal (plus subtle upward air-float on descent,
+          // strictly clamped >= 0 so the strap NEVER sinks into the collarbone during squat or launch!)
+          const strapAirLift = clamp(cloth._elasticSlideY * 0.16, 0, 2.8) * arch;
           sx = sxBase + down.nx * 1.45;
-          sy = down.y + Math.max(1.3, down.ny * 1.65);
+          sy = down.y + Math.max(1.3, down.ny * 1.65) + strapAirLift;
           sz = szBase + down.nz * 1.45;
           minSurfaceY[s] = down.y + 1.25;
         } else {
-          // Smooth radial fallback on steep front/back shoulder transitions
+          // Smooth arch fallback
           const estY = lerp(fy, by, u) + arch * 12.0;
-          const cz = spineCenterZ(estY);
-          const ang = Math.atan2(sxBase, szBase - cz);
-          const rad = raycastTorsoR(estY, Math.sin(ang), Math.cos(ang));
-          if (rad > 4) {
-            sx = Math.sin(ang) * (rad + 1.75);
-            sz = cz + Math.cos(ang) * (rad + 1.75);
-          }
           sy = estY;
           minSurfaceY[s] = estY - 2;
-        }
-
-        // Also enforce radial skin clearance on steep front/back ends (u < 0.36 or u > 0.64)
-        if (u < 0.36 || u > 0.64) {
-          const cz = spineCenterZ(sy);
-          const dx = sx;
-          const dz = sz - cz;
-          const rCur = Math.hypot(dx, dz);
-          if (rCur > 4) {
-            const rSkin = raycastTorsoR(sy, dx / rCur, dz / rCur);
-            if (rSkin > 4 && rCur < rSkin + 1.65) {
-              const targetR = rSkin + 1.75;
-              sx = (dx / rCur) * targetR;
-              sz = cz + (dz / rCur) * targetR;
-            }
-          }
         }
 
         tmpX[s] = sx;
@@ -1043,12 +1243,12 @@ export function updateTankTopPose(
         let sy = tmpY[s];
         let sz = tmpZ[s];
 
-        if (action === 'lie') {
-          const [ly, lz] = rotAroundPivotX(sy, sz, -115, 0, -Math.PI * 0.5);
-          sy = ly - 150;
-          sz = lz;
+        if (action === 'lie' && lieK) {
+          const [ly, lz] = rotAroundPivotX(sy, sz, -115, 0, lieK.bodyPitch);
+          sy = ly + lieK.pelvisY;
+          sz = lz + lieK.pelvisZ;
         } else {
-          sy += globalWalkY + globalSitY + globalJumpY;
+          sy += liveShiftY;
         }
 
         const vi = strapGrid[s][k];
@@ -1081,10 +1281,12 @@ export function updateTankTopPose(
       zone,
     });
   };
-  // Upper-bust neckline pins (center + left/right upper bust)
+  // Upper-bust neckline + bust-tip magnetic locks (center + left/right bust apex)
   pushPin(torsoIdx(0, 0), 'busto');
   pushPin(torsoIdx(0, 3), 'busto');
   pushPin(torsoIdx(0, N_THETA - 3), 'busto');
+  pushPin(torsoIdx(3, 5), 'busto');
+  pushPin(torsoIdx(3, N_THETA - 5), 'busto');
   // Shoulder strap crest & collarbone magnetic pins
   pushPin(cloth._strapVertsPos[0][1], 'ombro');
   pushPin(cloth._strapVertsPos[Math.floor(N_STRAP_S * 0.5)][1], 'ombro');
@@ -1092,10 +1294,12 @@ export function updateTankTopPose(
   pushPin(cloth._strapVertsNeg[0][1], 'ombro');
   pushPin(cloth._strapVertsNeg[Math.floor(N_STRAP_S * 0.5)][1], 'ombro');
   pushPin(cloth._strapVertsNeg[N_STRAP_S][1], 'ombro');
-  // Upper back neckline & shoulder-blade pins
+  // Upper & mid-back magnetic pins (shoulder-blades + thoracic spine)
   pushPin(torsoIdx(0, N_THETA / 2), 'costas');
   pushPin(torsoIdx(0, N_THETA / 2 - 3), 'costas');
   pushPin(torsoIdx(0, N_THETA / 2 + 3), 'costas');
+  pushPin(torsoIdx(3, N_THETA / 2 - 2), 'costas');
+  pushPin(torsoIdx(3, N_THETA / 2 + 2), 'costas');
   // Armhole cradle pins
   pushPin(torsoIdx(0, N_THETA / 4), 'cava');
   pushPin(torsoIdx(0, (N_THETA * 3) / 4), 'cava');

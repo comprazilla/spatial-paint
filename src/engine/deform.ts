@@ -53,6 +53,107 @@ function rotAroundPivotX(
 }
 
 /**
+ * Exact invertible 3D rigid pelvis transform around pivot (0, -115, 0):
+ * Roll (Z) -> Pitch (X) -> Yaw (Y) -> Translate (tx, ty, tz).
+ * Shared 1:1 between deform.ts and clothLayer.ts so tank-top straps stay 100% locked at every 3D angle!
+ */
+export function applyPelvisTransform3D(
+  x: number,
+  y: number,
+  z: number,
+  roll: number,
+  pitch: number,
+  yaw: number,
+  tx: number,
+  ty: number,
+  tz: number,
+  out: [number, number, number]
+): void {
+  let px = x;
+  let py = y + 115;
+  let pz = z;
+
+  if (Math.abs(roll) > 1e-6) {
+    const cR = Math.cos(roll);
+    const sR = Math.sin(roll);
+    const nx = px * cR - py * sR;
+    const ny = px * sR + py * cR;
+    px = nx;
+    py = ny;
+  }
+  if (Math.abs(pitch) > 1e-6) {
+    const cP = Math.cos(pitch);
+    const sP = Math.sin(pitch);
+    const ny = py * cP - pz * sP;
+    const nz = py * sP + pz * cP;
+    py = ny;
+    pz = nz;
+  }
+  if (Math.abs(yaw) > 1e-6) {
+    const cY = Math.cos(yaw);
+    const sY = Math.sin(yaw);
+    const nx = px * cY + pz * sY;
+    const nz = -px * sY + pz * cY;
+    px = nx;
+    pz = nz;
+  }
+
+  out[0] = px + tx;
+  out[1] = py - 115 + ty;
+  out[2] = pz + tz;
+}
+
+/**
+ * Exact algebraic inverse of applyPelvisTransform3D:
+ * Subtract (tx, ty, tz) -> InvYaw (-yaw) -> InvPitch (-pitch) -> InvRoll (-roll) around (0, -115, 0).
+ */
+export function invertPelvisTransform3D(
+  x: number,
+  y: number,
+  z: number,
+  roll: number,
+  pitch: number,
+  yaw: number,
+  tx: number,
+  ty: number,
+  tz: number,
+  out: [number, number, number]
+): void {
+  let px = x - tx;
+  let py = y - ty + 115;
+  let pz = z - tz;
+
+  if (Math.abs(yaw) > 1e-6) {
+    const cY = Math.cos(yaw);
+    const sY = Math.sin(yaw);
+    const nx = px * cY - pz * sY;
+    const nz = px * sY + pz * cY;
+    px = nx;
+    pz = nz;
+  }
+  if (Math.abs(pitch) > 1e-6) {
+    const cP = Math.cos(pitch);
+    const sP = Math.sin(pitch);
+    const ny = py * cP + pz * sP;
+    const nz = -py * sP + pz * cP;
+    py = ny;
+    pz = nz;
+  }
+  if (Math.abs(roll) > 1e-6) {
+    const cR = Math.cos(roll);
+    const sR = Math.sin(roll);
+    const nx = px * cR + py * sR;
+    const ny = -px * sR + py * cR;
+    px = nx;
+    py = ny;
+  }
+
+  out[0] = px;
+  out[1] = py - 115;
+  out[2] = pz;
+}
+
+/**
  * Rodrigues rotation of point (px, py, pz) around pivot `piv` and unit axis `ax` by angle `ang`.
  * Writes result into out[0..2] to avoid per-vertex object allocations.
  */
@@ -290,11 +391,13 @@ export interface JumpKinematics {
  * - Phase 4 (u = 0.82..1.00): Soft impact absorption squat & recovery to standing
  */
 export const LIE_CHOREO_PERIOD = 3.2;
+export const LIE2_CHOREO_PERIOD = 4.6;
 
 export function getActionCyclePeriod(action: ActionType): number {
   if (action === 'walk') return (Math.PI * 2) / 5.2;
   if (action === 'jump') return (Math.PI * 2) / 4.2;
   if (action === 'lie') return LIE_CHOREO_PERIOD;
+  if (action === 'lie2') return LIE2_CHOREO_PERIOD;
   return 2.0; // jump2, idle, sit
 }
 
@@ -306,6 +409,14 @@ export function getActionPhaseLabel(action: ActionType, u: number): string {
     if (pct < 0.56) return 'Apoiando Mãos';
     if (pct < 0.86) return 'Reclinando';
     return 'Deitada';
+  }
+  if (action === 'lie2') {
+    if (pct < 0.03) return 'Em Pé';
+    if (pct < 0.26) return 'Ajoelhando';
+    if (pct < 0.48) return 'Sentando de Lado';
+    if (pct < 0.68) return 'Apoiando Cotovelo';
+    if (pct < 0.88) return 'Deitando no Chão';
+    return 'Deitada no Chão';
   }
   if (action === 'jump2') {
     if (pct < 0.28) return 'Agachando';
@@ -426,6 +537,524 @@ export function computeLieKinematics(t: number): LieKinematics {
     angWrist,
     quadLoad,
     calfLoad,
+    lapBend,
+    clothSlideY,
+    clothWaistLiftY,
+    clothBillowR,
+  };
+}
+
+export interface Lie2Kinematics {
+  u: number;
+  bodyPitch: number;
+  bodyYaw: number;
+  bodyRoll: number;
+  pelvisX: number;
+  pelvisY: number;
+  pelvisZ: number;
+  headPitch: number;
+  headYaw: number;
+  // Left leg (+X)
+  angHipL: number;
+  angHipZL: number;
+  angHipYL: number;
+  angKneeL: number;
+  angAnkleL: number;
+  angToeL: number;
+  // Right leg (-X)
+  angHipR: number;
+  angHipZR: number;
+  angHipYR: number;
+  angKneeR: number;
+  angAnkleR: number;
+  angToeR: number;
+  // Left arm (+X)
+  shoulderXL: number;
+  shoulderZL: number;
+  elbowL: number;
+  wristL: number;
+  // Right arm (-X)
+  shoulderXR: number;
+  shoulderZR: number;
+  elbowR: number;
+  wristR: number;
+  quadLoadL: number;
+  calfLoadL: number;
+  quadLoadR: number;
+  calfLoadR: number;
+  lapBend: number;
+  clothSlideY: number;
+  clothWaistLiftY: number;
+  clothBillowR: number;
+}
+
+interface Lie2Keyframe {
+  u: number;
+  bodyPitch: number;
+  bodyYaw: number;
+  bodyRoll: number;
+  pelvisX: number;
+  pelvisZ: number;
+  headPitch: number;
+  headYaw: number;
+  angHipL: number;
+  angHipZL: number;
+  angHipYL: number;
+  angKneeL: number;
+  angAnkleL: number;
+  angToeL: number;
+  angHipR: number;
+  angHipZR: number;
+  angHipYR: number;
+  angKneeR: number;
+  angAnkleR: number;
+  angToeR: number;
+  shoulderXL: number;
+  shoulderZL: number;
+  elbowL: number;
+  wristL: number;
+  shoulderXR: number;
+  shoulderZR: number;
+  elbowR: number;
+  wristR: number;
+}
+
+/**
+ * 6 biomechanically sculpted asymmetric keyframes for lying down directly onto the studio floor
+ * (Y_FLOOR = -412.0) without robotic symmetry:
+ *   0.00 Em Pé -> 0.22 Ajoelhando (half-kneel on right knee, left foot planted) ->
+ *   0.42 Sentando de Lado (shifting onto right hip with right hand planted on floor) ->
+ *   0.62 Apoiando Cotovelo (reclining onto right forearm, staggered legs sliding out) ->
+ *   0.84 Deitando no Chão (upper back & shoulders settling, chin still gently tucked) ->
+ *   1.00 Deitada no Chão (flat supine rest with relaxed turnout & soft arms on floor)
+ */
+const LIE2_KEYFRAMES: readonly Lie2Keyframe[] = [
+  {
+    // KF0: Em Pé (Standing natural on floor)
+    u: 0.0,
+    bodyPitch: 0.0,
+    bodyYaw: 0.0,
+    bodyRoll: 0.0,
+    pelvisX: 0.0,
+    pelvisZ: 0.0,
+    headPitch: 0.0,
+    headYaw: 0.0,
+    angHipL: 0.0,
+    angHipZL: 0.0,
+    angHipYL: 0.0,
+    angKneeL: 0.0,
+    angAnkleL: 0.0,
+    angToeL: 0.0,
+    angHipR: 0.0,
+    angHipZR: 0.0,
+    angHipYR: 0.0,
+    angKneeR: 0.0,
+    angAnkleR: 0.0,
+    angToeR: 0.0,
+    shoulderXL: 0.0,
+    shoulderZL: 0.0,
+    elbowL: 0.0,
+    wristL: 0.0,
+    shoulderXR: 0.0,
+    shoulderZR: 0.0,
+    elbowR: 0.0,
+    wristR: 0.0,
+  },
+  {
+    // KF1: Ajoelhando (Asymmetric half-kneel: right knee drops to floor, left foot planted forward)
+    u: 0.22,
+    bodyPitch: 0.20,
+    bodyYaw: -0.14,
+    bodyRoll: 0.08,
+    pelvisX: -4.0,
+    pelvisZ: -8.0,
+    headPitch: 0.22,
+    headYaw: -0.16,
+    angHipL: -1.78,
+    angHipZL: 0.14,
+    angHipYL: 0.12,
+    angKneeL: 1.72,
+    angAnkleL: -0.16,
+    angToeL: 0.14,
+    angHipR: 0.12,
+    angHipZR: 0.08,
+    angHipYR: -0.06,
+    angKneeR: 1.48,
+    angAnkleR: -0.22,
+    angToeR: -0.42,
+    shoulderXL: -0.46,
+    shoulderZL: -0.24,
+    elbowL: -0.48,
+    wristL: -0.10,
+    shoulderXR: -0.22,
+    shoulderZR: -0.22,
+    elbowR: -0.18,
+    wristR: -0.34,
+  },
+  {
+    // KF2: Sentando de Lado no Chão (Weight shifts onto right hip, right hand props on floor)
+    u: 0.42,
+    bodyPitch: -0.34,
+    bodyYaw: -0.32,
+    bodyRoll: 0.26,
+    pelvisX: -14.0,
+    pelvisZ: -14.0,
+    headPitch: 0.28,
+    headYaw: -0.20,
+    angHipL: -1.46,
+    angHipZL: 0.18,
+    angHipYL: 0.16,
+    angKneeL: 1.54,
+    angAnkleL: -0.18,
+    angToeL: 0.08,
+    angHipR: -0.98,
+    angHipZR: 0.26,
+    angHipYR: -0.26,
+    angKneeR: 1.38,
+    angAnkleR: 0.24,
+    angToeR: -0.06,
+    shoulderXL: -0.42,
+    shoulderZL: -0.26,
+    elbowL: -0.52,
+    wristL: 0.06,
+    shoulderXR: 0.44,
+    shoulderZR: -0.16,
+    elbowR: -0.32,
+    wristR: -0.58,
+  },
+  {
+    // KF3: Apoiando Cotovelo (Easing onto right elbow/shoulder blade, right leg sliding out first)
+    u: 0.62,
+    bodyPitch: -1.10,
+    bodyYaw: -0.14,
+    bodyRoll: 0.12,
+    pelvisX: -6.0,
+    pelvisZ: -6.0,
+    headPitch: 0.34,
+    headYaw: -0.08,
+    angHipL: -0.68,
+    angHipZL: 0.14,
+    angHipYL: 0.12,
+    angKneeL: 0.92,
+    angAnkleL: 0.04,
+    angToeL: 0.0,
+    angHipR: -0.30,
+    angHipZR: 0.08,
+    angHipYR: -0.10,
+    angKneeR: 0.40,
+    angAnkleR: 0.22,
+    angToeR: -0.04,
+    shoulderXL: 0.10,
+    shoulderZL: -0.16,
+    elbowL: -0.42,
+    wristL: 0.04,
+    shoulderXR: 0.34,
+    shoulderZR: -0.12,
+    elbowR: -0.82,
+    wristR: -0.26,
+  },
+  {
+    // KF4: Deitando no Chão (Shoulders touch floor, head lowers gently, left leg finishes sliding)
+    u: 0.84,
+    bodyPitch: -1.55,
+    bodyYaw: -0.02,
+    bodyRoll: 0.02,
+    pelvisX: 0.0,
+    pelvisZ: 0.0,
+    headPitch: 0.06,
+    headYaw: 0.08,
+    angHipL: -0.08,
+    angHipZL: 0.07,
+    angHipYL: 0.11,
+    angKneeL: 0.16,
+    angAnkleL: 0.26,
+    angToeL: -0.04,
+    angHipR: -0.04,
+    angHipZR: 0.05,
+    angHipYR: -0.09,
+    angKneeR: 0.09,
+    angAnkleR: 0.28,
+    angToeR: -0.04,
+    shoulderXL: -0.04,
+    shoulderZL: -0.22,
+    elbowL: -0.20,
+    wristL: 0.06,
+    shoulderXR: -0.02,
+    shoulderZR: -0.18,
+    elbowR: -0.16,
+    wristR: 0.08,
+  },
+  {
+    // KF5: Deitada no Chão (Settled flat supine rest on floor, relaxed arms & legs, natural turnout)
+    u: 1.0,
+    bodyPitch: -Math.PI * 0.5,
+    bodyYaw: 0.0,
+    bodyRoll: 0.0,
+    pelvisX: 0.0,
+    pelvisZ: 0.0,
+    headPitch: 0.0,
+    headYaw: 0.10,
+    angHipL: -0.05,
+    angHipZL: 0.06,
+    angHipYL: 0.12,
+    angKneeL: 0.11,
+    angAnkleL: 0.28,
+    angToeL: -0.04,
+    angHipR: -0.03,
+    angHipZR: 0.05,
+    angHipYR: -0.10,
+    angKneeR: 0.08,
+    angAnkleR: 0.30,
+    angToeR: -0.04,
+    shoulderXL: -0.04,
+    shoulderZL: -0.24,
+    elbowL: -0.18,
+    wristL: 0.06,
+    shoulderXR: -0.03,
+    shoulderZR: -0.20,
+    elbowR: -0.14,
+    wristR: 0.08,
+  },
+];
+
+/**
+ * Monotone Fritsch-Carlson cubic Hermite interpolation across keyframes (C1-smooth, zero overshoot!).
+ */
+function sampleLie2Track(u: number, key: keyof Omit<Lie2Keyframe, 'u'>): number {
+  const kfs = LIE2_KEYFRAMES;
+  const n = kfs.length;
+  if (u <= kfs[0].u) return kfs[0][key];
+  if (u >= kfs[n - 1].u) return kfs[n - 1][key];
+
+  let seg = 0;
+  for (let i = 0; i < n - 1; i++) {
+    if (u >= kfs[i].u && u <= kfs[i + 1].u) {
+      seg = i;
+      break;
+    }
+  }
+
+  const h = kfs[seg + 1].u - kfs[seg].u;
+  const s = (u - kfs[seg].u) / h;
+
+  const slope = (i: number) => (kfs[i + 1][key] - kfs[i][key]) / (kfs[i + 1].u - kfs[i].u);
+  const dSeg = slope(seg);
+
+  let m0 = 0;
+  if (seg > 0) {
+    const dPrev = slope(seg - 1);
+    if (dPrev * dSeg > 0) {
+      m0 = (2 * dPrev * dSeg) / (dPrev + dSeg);
+    }
+  }
+  let m1 = 0;
+  if (seg + 1 < n - 1) {
+    const dNext = slope(seg + 1);
+    if (dSeg * dNext > 0) {
+      m1 = (2 * dSeg * dNext) / (dSeg + dNext);
+    }
+  }
+
+  const s2 = s * s;
+  const s3 = s2 * s;
+  const h00 = 2 * s3 - 3 * s2 + 1;
+  const h10 = s3 - 2 * s2 + s;
+  const h01 = -2 * s3 + 3 * s2;
+  const h11 = s3 - s2;
+  return h00 * kfs[seg][key] + h10 * h * m0 + h01 * kfs[seg + 1][key] + h11 * h * m1;
+}
+
+const _probePt: [number, number, number] = [0, 0, 0];
+
+/**
+ * Analytical forward-kinematics probe for one leg landmark (knee or foot sole) in local body space.
+ */
+function evalLegContactLandmark(
+  px: number,
+  py: number,
+  pz: number,
+  sideSign: 1 | -1,
+  isFoot: boolean,
+  angHip: number,
+  angHipZ: number,
+  angHipY: number,
+  angKnee: number,
+  angAnkle: number,
+  out: [number, number, number]
+): void {
+  const hipX = sideSign * 28;
+  const hipY = -102;
+  const hipZ = -6;
+  const kneeY = -230;
+  const kneeZ = -10;
+  const ankleY = -376;
+  const ankleZ = -24;
+
+  let ry = py;
+  let rz = pz;
+  if (isFoot) {
+    const [ya, za] = rotAroundPivotX(ry, rz, ankleY, ankleZ, angAnkle);
+    const [yk, zk] = rotAroundPivotX(ya, za, kneeY, kneeZ, angKnee);
+    const [yh, zh] = rotAroundPivotX(yk, zk, hipY, hipZ, angHip);
+    ry = yh;
+    rz = zh;
+  } else {
+    const [yh, zh] = rotAroundPivotX(ry, rz, hipY, hipZ, angHip);
+    ry = yh;
+    rz = zh;
+  }
+
+  let dx = px - hipX;
+  let dy = ry - hipY;
+  let dz = rz - hipZ;
+  if (Math.abs(angHipY) > 1e-5) {
+    const cy = Math.cos(angHipY);
+    const sy = Math.sin(angHipY);
+    const nx = dx * cy + dz * sy;
+    const nz = -dx * sy + dz * cy;
+    dx = nx;
+    dz = nz;
+  }
+  if (Math.abs(angHipZ) > 1e-5) {
+    const az = sideSign * angHipZ;
+    const cz = Math.cos(az);
+    const sz = Math.sin(az);
+    const nx = dx * cz - dy * sz;
+    const ny = dx * sz + dy * cz;
+    dx = nx;
+    dy = ny;
+  }
+  out[0] = hipX + dx;
+  out[1] = hipY + dy;
+  out[2] = hipZ + dz;
+}
+
+const FLOOR_PLANE_Y = -412.0;
+
+/**
+ * Computes Deitar 2 (No Chão) natural asymmetric floor choreography with automatic exact floor-contact
+ * height solving so her feet, knees, hips, back, and head stay continuously grounded on Y = -412.0
+ * with ZERO mid-air floating and ZERO floor clipping.
+ */
+export function computeLie2Kinematics(t: number): Lie2Kinematics {
+  const u = clamp(t / LIE2_CHOREO_PERIOD, 0, 1);
+
+  const bodyPitch = sampleLie2Track(u, 'bodyPitch');
+  const bodyYaw = sampleLie2Track(u, 'bodyYaw');
+  const bodyRoll = sampleLie2Track(u, 'bodyRoll');
+  const pelvisX = sampleLie2Track(u, 'pelvisX');
+  const pelvisZ = sampleLie2Track(u, 'pelvisZ');
+  const headPitch = sampleLie2Track(u, 'headPitch');
+  const headYaw = sampleLie2Track(u, 'headYaw');
+
+  const angHipL = sampleLie2Track(u, 'angHipL');
+  const angHipZL = sampleLie2Track(u, 'angHipZL');
+  const angHipYL = sampleLie2Track(u, 'angHipYL');
+  const angKneeL = sampleLie2Track(u, 'angKneeL');
+  const angAnkleL = sampleLie2Track(u, 'angAnkleL');
+  const angToeL = sampleLie2Track(u, 'angToeL');
+
+  const angHipR = sampleLie2Track(u, 'angHipR');
+  const angHipZR = sampleLie2Track(u, 'angHipZR');
+  const angHipYR = sampleLie2Track(u, 'angHipYR');
+  const angKneeR = sampleLie2Track(u, 'angKneeR');
+  const angAnkleR = sampleLie2Track(u, 'angAnkleR');
+  const angToeR = sampleLie2Track(u, 'angToeR');
+
+  const shoulderXL = sampleLie2Track(u, 'shoulderXL');
+  const shoulderZL = sampleLie2Track(u, 'shoulderZL');
+  const elbowL = sampleLie2Track(u, 'elbowL');
+  const wristL = sampleLie2Track(u, 'wristL');
+
+  const shoulderXR = sampleLie2Track(u, 'shoulderXR');
+  const shoulderZR = sampleLie2Track(u, 'shoulderZR');
+  const elbowR = sampleLie2Track(u, 'elbowR');
+  const wristR = sampleLie2Track(u, 'wristR');
+
+  // Exact analytical floor-contact solver: compute world Y of 11 anatomical contact landmarks
+  // with ty=0, then shift pelvisY so the lowest supporting surface sits flush on Y_FLOOR = -412.0!
+  let minY = 1e9;
+  const probeWorld = (lx: number, ly: number, lz: number, pad = 0) => {
+    applyPelvisTransform3D(lx, ly, lz, bodyRoll, bodyPitch, bodyYaw, pelvisX, 0, pelvisZ, _probePt);
+    const yPad = _probePt[1] - pad;
+    if (yPad < minY) minY = yPad;
+  };
+
+  // Left foot heel & ball
+  evalLegContactLandmark(30, -412, -22, 1, true, angHipL, angHipZL, angHipYL, angKneeL, angAnkleL, _probePt);
+  probeWorld(_probePt[0], _probePt[1], _probePt[2]);
+  evalLegContactLandmark(30, -412, 16, 1, true, angHipL, angHipZL, angHipYL, angKneeL, angAnkleL, _probePt);
+  probeWorld(_probePt[0], _probePt[1], _probePt[2]);
+
+  // Right foot heel & ball
+  evalLegContactLandmark(-30, -412, -22, -1, true, angHipR, angHipZR, angHipYR, angKneeR, angAnkleR, _probePt);
+  probeWorld(_probePt[0], _probePt[1], _probePt[2]);
+  evalLegContactLandmark(-30, -412, 16, -1, true, angHipR, angHipZR, angHipYR, angKneeR, angAnkleR, _probePt);
+  probeWorld(_probePt[0], _probePt[1], _probePt[2]);
+
+  // Left & Right knees (kneecap radius ~17u)
+  evalLegContactLandmark(28, -230, 8, 1, false, angHipL, angHipZL, angHipYL, angKneeL, angAnkleL, _probePt);
+  probeWorld(_probePt[0], _probePt[1], _probePt[2], 16);
+  evalLegContactLandmark(-28, -230, 8, -1, false, angHipR, angHipZR, angHipYR, angKneeR, angAnkleR, _probePt);
+  probeWorld(_probePt[0], _probePt[1], _probePt[2], 16);
+
+  // Pelvis / glutes, mid-back, upper back & back of head (occiput)
+  probeWorld(-28, -108, -28, 6);
+  probeWorld(0, -108, -32, 2);
+  probeWorld(0, -12, -28, 2);
+  probeWorld(0, 42, -30, 2);
+  probeWorld(0, 148, -36, 2);
+
+  const pelvisY = FLOOR_PLANE_Y - minY;
+
+  const quadLoadL = clamp(Math.max(0, -angHipL) * 0.45 * (1 - smoothstep(0.65, 0.92, u)), 0, 1);
+  const calfLoadL = clamp(Math.abs(angAnkleL) * 0.8 * (1 - smoothstep(0.65, 0.92, u)), 0, 1);
+  const quadLoadR = clamp(Math.max(0, angKneeR - 0.3) * 0.42 * (1 - smoothstep(0.55, 0.88, u)), 0, 1);
+  const calfLoadR = clamp(Math.abs(angAnkleR) * 0.75 * (1 - smoothstep(0.55, 0.88, u)), 0, 1);
+
+  const maxHipFlex = Math.max(0, -angHipL, -angHipR);
+  const lapBend = clamp(maxHipFlex / 1.42, 0, 1);
+
+  const reclineFactor = clamp(-bodyPitch / (Math.PI * 0.5), 0, 1);
+  const motionBell = Math.sin(smoothstep(0.04, 0.88, u) * Math.PI);
+  const clothSlideY = 3.8 * motionBell + 2.2 * reclineFactor;
+  const clothWaistLiftY = 4.8 * motionBell + 2.6 * reclineFactor;
+  const clothBillowR = 3.2 * motionBell + 1.6 * reclineFactor;
+
+  return {
+    u,
+    bodyPitch,
+    bodyYaw,
+    bodyRoll,
+    pelvisX,
+    pelvisY,
+    pelvisZ,
+    headPitch,
+    headYaw,
+    angHipL,
+    angHipZL,
+    angHipYL,
+    angKneeL,
+    angAnkleL,
+    angToeL,
+    angHipR,
+    angHipZR,
+    angHipYR,
+    angKneeR,
+    angAnkleR,
+    angToeR,
+    shoulderXL,
+    shoulderZL,
+    elbowL,
+    wristL,
+    shoulderXR,
+    shoulderZR,
+    elbowR,
+    wristR,
+    quadLoadL,
+    calfLoadL,
+    quadLoadR,
+    calfLoadR,
     lapBend,
     clothSlideY,
     clothWaistLiftY,
@@ -625,7 +1254,9 @@ function evalLegLBS(
   angToe: number,
   quadLoad: number,
   calfLoad: number,
-  out: [number, number, number]
+  out: [number, number, number],
+  angHipZ = 0,
+  angHipY = 0
 ): number {
   const ax = Math.abs(x0);
   const hipY = lRig.hip[1];
@@ -769,9 +1400,42 @@ function evalLegLBS(
     rz += z4 * b4;
   }
 
-  out[0] = px;
-  out[1] = ry;
-  out[2] = rz;
+  let rxOut = px;
+  let ryOut = ry;
+  let rzOut = rz;
+  if (wHip > 1e-4 && (Math.abs(angHipZ) > 1e-4 || Math.abs(angHipY) > 1e-4)) {
+    const hx = lRig.hip[0];
+    const hy = lRig.hip[1];
+    const hz = lRig.hip[2];
+    let dx = rxOut - hx;
+    let dy = ryOut - hy;
+    let dz = rzOut - hz;
+    if (Math.abs(angHipY) > 1e-4) {
+      const ay = angHipY * wHip;
+      const cy = Math.cos(ay);
+      const sy = Math.sin(ay);
+      const nx = dx * cy + dz * sy;
+      const nz = -dx * sy + dz * cy;
+      dx = nx;
+      dz = nz;
+    }
+    if (Math.abs(angHipZ) > 1e-4) {
+      const az = sideSign * angHipZ * wHip;
+      const cz = Math.cos(az);
+      const sz = Math.sin(az);
+      const nx = dx * cz - dy * sz;
+      const ny = dx * sz + dy * cz;
+      dx = nx;
+      dy = ny;
+    }
+    rxOut = hx + dx;
+    ryOut = hy + dy;
+    rzOut = hz + dz;
+  }
+
+  out[0] = rxOut;
+  out[1] = ryOut;
+  out[2] = rzOut;
   return heat;
 }
 
@@ -821,6 +1485,7 @@ export function applyMorphsAndAction(
   const isJump = action === 'jump' || action === 'jump2';
   const jumpK = isJump ? computeJumpKinematics(t, action) : null;
   const lieK = action === 'lie' ? computeLieKinematics(t) : null;
+  const lie2K = action === 'lie2' ? computeLie2Kinematics(t) : null;
 
   const mHead = morphs.head;
   const mShoulders = morphs.shoulders;
@@ -834,8 +1499,10 @@ export function applyMorphsAndAction(
   const effMouthOpen = clamp(facePose.mouthOpen + Math.max(0, smile - 0.35) * 0.24, 0, 1);
   const brow = clamp(facePose.brow, -1, 1);
   const effBlink = clamp(facePose.blink + (runtimeOpts?.autoBlinkAmount ?? 0), 0, 1);
-  const headYawRad = (clamp(facePose.headYaw, -35, 35) * Math.PI) / 180;
+  const headYawRad = (clamp(facePose.headYaw, -35, 35) * Math.PI) / 180 + (lie2K ? lie2K.headYaw : 0);
+  const headPitchRad = lie2K ? lie2K.headPitch : 0;
   const hasHeadYaw = Math.abs(headYawRad) > 1e-4;
+  const hasHeadPitch = Math.abs(headPitchRad) > 1e-4;
   const hasFaceExpr = smile > 0.005 || effMouthOpen > 0.005 || Math.abs(brow) > 0.005 || effBlink > 0.005;
 
   // Live finger curls & wrist angles
@@ -905,6 +1572,8 @@ export function applyMorphsAndAction(
       ? jumpK.angElbow
       : lieK
       ? lieK.angElbow
+      : lie2K
+      ? lie2K.elbowL
       : 0;
   const sideElbowNeg =
     action === 'walk'
@@ -915,6 +1584,8 @@ export function applyMorphsAndAction(
       ? jumpK.angElbow
       : lieK
       ? lieK.angElbow
+      : lie2K
+      ? lie2K.elbowR
       : 0;
 
   const sideShoulderPos =
@@ -926,6 +1597,8 @@ export function applyMorphsAndAction(
       ? jumpK.angShoulder
       : lieK
       ? lieK.angShoulder
+      : lie2K
+      ? lie2K.shoulderXL
       : 0;
   const sideShoulderNeg =
     action === 'walk'
@@ -936,7 +1609,12 @@ export function applyMorphsAndAction(
       ? jumpK.angShoulder
       : lieK
       ? lieK.angShoulder
+      : lie2K
+      ? lie2K.shoulderXR
       : 0;
+
+  const sideShoulderZPos = lie2K ? lie2K.shoulderZL : 0;
+  const sideShoulderZNeg = lie2K ? lie2K.shoulderZR : 0;
 
   const actionWristDeltaPos =
     action === 'walk'
@@ -945,6 +1623,8 @@ export function applyMorphsAndAction(
       ? jumpK.angWrist
       : lieK
       ? lieK.angWrist
+      : lie2K
+      ? lie2K.wristL
       : 0;
   const actionWristDeltaNeg =
     action === 'walk'
@@ -953,6 +1633,8 @@ export function applyMorphsAndAction(
       ? jumpK.angWrist
       : lieK
       ? lieK.angWrist
+      : lie2K
+      ? lie2K.wristR
       : 0;
 
   for (let i = 0; i < V; i++) {
@@ -1240,6 +1922,16 @@ export function applyMorphsAndAction(
         }
       }
 
+      // Smooth Neck / Head Pitch (chin tuck during kneeling & floor recline, strictly above tank straps!)
+      if (hasHeadPitch) {
+        const neckW = smoothstep(78, 104, fY);
+        if (neckW > 0.002) {
+          const [py, pz] = rotAroundPivotX(y, z, 88.0, -10.5, headPitchRad * neckW);
+          y = py;
+          z = pz;
+        }
+      }
+
       // Smooth Neck / Head Yaw rotation (-35°..+35°)
       if (hasHeadYaw) {
         const neckW = smoothstep(75, 102, fY);
@@ -1355,7 +2047,19 @@ export function applyMorphsAndAction(
         z = nz;
       }
 
-      // 3e. Shoulder Swing
+      // 3e. Shoulder Swing (Pitch X + Abduction/Adduction Z)
+      const shAngZ = side > 0 ? sideShoulderZPos : sideShoulderZNeg;
+      if (armW > 0.002 && Math.abs(shAngZ) > 1e-4) {
+        const az = side * shAngZ * armW;
+        const cz = Math.cos(az);
+        const sz = Math.sin(az);
+        const sx0 = sideRig.shoulder[0];
+        const sy0 = sideRig.shoulder[1];
+        const dx = x - sx0;
+        const dy = y - sy0;
+        x = sx0 + dx * cz - dy * sz;
+        y = sy0 + dx * sz + dy * cz;
+      }
       const shAng = side > 0 ? sideShoulderPos : sideShoulderNeg;
       if (armW > 0.002 && Math.abs(shAng) > 1e-4) {
         const [ny, nz] = rotAroundPivotX(
@@ -1500,6 +2204,53 @@ export function applyMorphsAndAction(
       const [ny, nz] = rotAroundPivotX(y, z, -115, 0, lieK.bodyPitch);
       y = ny + lieK.pelvisY;
       z = nz + lieK.pelvisZ;
+    } else if (action === 'lie2' && lie2K) {
+      if (legW > 0.002) {
+        const lSide = legSideArr[i];
+        const isPos = lSide >= 0;
+        const lSign = isPos ? 1 : -1;
+        const lRig = isPos ? rig.legPosX : rig.legNegX;
+        const legHeat = evalLegLBS(
+          x,
+          y,
+          z,
+          lSign,
+          legW,
+          shinW,
+          ankleW,
+          toeW,
+          kneeFrontSignArr[i],
+          lRig,
+          isPos ? lie2K.angHipL : lie2K.angHipR,
+          isPos ? lie2K.angKneeL : lie2K.angKneeR,
+          isPos ? lie2K.angAnkleL : lie2K.angAnkleR,
+          isPos ? lie2K.angToeL : lie2K.angToeR,
+          isPos ? lie2K.quadLoadL : lie2K.quadLoadR,
+          isPos ? lie2K.calfLoadL : lie2K.calfLoadR,
+          legOut,
+          isPos ? lie2K.angHipZL : lie2K.angHipZR,
+          isPos ? lie2K.angHipYL : lie2K.angHipYR
+        );
+        x = legOut[0];
+        y = legOut[1];
+        z = legOut[2];
+        heat = Math.max(heat, legHeat);
+      }
+      applyPelvisTransform3D(
+        x,
+        y,
+        z,
+        lie2K.bodyRoll,
+        lie2K.bodyPitch,
+        lie2K.bodyYaw,
+        lie2K.pelvisX,
+        lie2K.pelvisY,
+        lie2K.pelvisZ,
+        tmpA
+      );
+      x = tmpA[0];
+      y = tmpA[1];
+      z = tmpA[2];
     }
 
     const v = shell.verts[i];

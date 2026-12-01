@@ -782,11 +782,11 @@ export class StudioRenderer3D {
     this.keyLight.castShadow = !this.isSoftwareGl;
     this.keyLight.shadow.mapSize.set(1024, 1024);
     this.keyLight.shadow.camera.near = 80;
-    this.keyLight.shadow.camera.far = 1600;
-    this.keyLight.shadow.camera.left = -240;
-    this.keyLight.shadow.camera.right = 240;
-    this.keyLight.shadow.camera.top = 280;
-    this.keyLight.shadow.camera.bottom = -360;
+    this.keyLight.shadow.camera.far = 1800;
+    this.keyLight.shadow.camera.left = -380;
+    this.keyLight.shadow.camera.right = 380;
+    this.keyLight.shadow.camera.top = 340;
+    this.keyLight.shadow.camera.bottom = -420;
     this.keyLight.shadow.bias = -0.0005;
     this.keyLight.shadow.normalBias = 0.9;
     this.scene.add(this.keyLight);
@@ -813,7 +813,7 @@ export class StudioRenderer3D {
     this.scene.add(this.contactShadowMesh);
 
     this.shadowReceiverMat = new THREE.ShadowMaterial({ opacity: 0.24 });
-    this.shadowReceiverMesh = new THREE.Mesh(new THREE.PlaneGeometry(520, 520), this.shadowReceiverMat);
+    this.shadowReceiverMesh = new THREE.Mesh(new THREE.PlaneGeometry(860, 860), this.shadowReceiverMat);
     this.shadowReceiverMesh.rotation.x = -Math.PI / 2;
     this.shadowReceiverMesh.position.set(0, -412.0, 0);
     this.shadowReceiverMesh.receiveShadow = true;

@@ -284,6 +284,9 @@ export class StudioHair2D {
   private parentShell: MeshShell | null = null;
   private anchorIdx: [number, number, number, number, number] = [0, 0, 0, 0, 0];
   private anchorCenterRest: [number, number, number] = [0, 158, -6];
+  private restBasisR: [number, number, number] = [1, 0, 0];
+  private restBasisU: [number, number, number] = [0, 1, 0];
+  private restBasisF: [number, number, number] = [0, 0, 1];
   private anchorSpanRest = 50;
 
   private cachedAfroVol = -1;
@@ -294,6 +297,95 @@ export class StudioHair2D {
   private prevHeadYaw = 0;
   private lagYaw = 0;
   private lagVel = 0;
+
+  /**
+   * Builds a strictly right-handed orthonormal cranium basis (c, R, U, F) from 5 rigid skull vertices
+   * (crown, left temple, right temple, high forehead, occiput) with ZERO dependence on world +Y.
+   * Sign of U is locked directly to the physical crown vertex (vTop - c), so the hair NEVER flips
+   * or detaches when lying flat on the floor, tilting sideways, or rotating to any 3D angle!
+   */
+  private buildCraniumBasis(
+    tx: number,
+    ty: number,
+    tz: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    rx: number,
+    ry: number,
+    rz: number,
+    fx: number,
+    fy: number,
+    fz: number,
+    bx: number,
+    by: number,
+    bz: number
+  ): {
+    cx: number;
+    cy: number;
+    cz: number;
+    rX: number;
+    rY: number;
+    rZ: number;
+    uX: number;
+    uY: number;
+    uZ: number;
+    fX: number;
+    fY: number;
+    fZ: number;
+    span: number;
+  } {
+    const cx = (tx + lx + rx + fx + bx) / 5;
+    const cy = (ty + ly + ry + fy + by) / 5;
+    const cz = (tz + lz + rz + fz + bz) / 5;
+
+    let rX = lx - rx;
+    let rY = ly - ry;
+    let rZ = lz - rz;
+    const span = Math.hypot(rX, rY, rZ) || 50;
+    rX /= span;
+    rY /= span;
+    rZ /= span;
+
+    let fX = fx - bx;
+    let fY = fy - by;
+    let fZ = fz - bz;
+    const fDotR = fX * rX + fY * rY + fZ * rZ;
+    fX -= rX * fDotR;
+    fY -= rY * fDotR;
+    fZ -= rZ * fDotR;
+    const fLen = Math.hypot(fX, fY, fZ) || 1;
+    fX /= fLen;
+    fY /= fLen;
+    fZ /= fLen;
+
+    // Right-handed Up = F × R, verified strictly against physical crown vector (top - center)
+    let uX = fY * rZ - fZ * rY;
+    let uY = fZ * rX - fX * rZ;
+    let uZ = fX * rY - fY * rX;
+    const uLen = Math.hypot(uX, uY, uZ) || 1;
+    uX /= uLen;
+    uY /= uLen;
+    uZ /= uLen;
+
+    const crownDotU = (tx - cx) * uX + (ty - cy) * uY + (tz - cz) * uZ;
+    if (crownDotU < 0) {
+      uX = -uX;
+      uY = -uY;
+      uZ = -uZ;
+    }
+
+    // Re-orthogonalize F = R × U so (R, U, F) is guaranteed orthonormal to machine precision
+    fX = rY * uZ - rZ * uY;
+    fY = rZ * uX - rX * uZ;
+    fZ = rX * uY - rY * uX;
+    const fLen2 = Math.hypot(fX, fY, fZ) || 1;
+    fX /= fLen2;
+    fY /= fLen2;
+    fZ /= fLen2;
+
+    return { cx, cy, cz, rX, rY, rZ, uX, uY, uZ, fX, fY, fZ, span };
+  }
 
   private ensureSkullAnchors(shell: MeshShell) {
     if (this.parentShell === shell) return;
@@ -315,31 +407,36 @@ export class StudioHair2D {
       return best;
     };
 
+    // 5 rigid cranial vertices far from jaw/lips/eyelids/brows (magnetic skull lock!)
     const topIdx = findNearest(0, 180, -6);
-    const leftIdx = findNearest(27, 152, -6);
-    const rightIdx = findNearest(-27, 152, -6);
-    const frontIdx = findNearest(0, 158, 28);
-    const backIdx = findNearest(0, 152, -40);
+    const leftIdx = findNearest(26, 156, -6);
+    const rightIdx = findNearest(-26, 156, -6);
+    const frontIdx = findNearest(0, 163, 25);
+    const backIdx = findNearest(0, 154, -40);
     this.anchorIdx = [topIdx, leftIdx, rightIdx, frontIdx, backIdx];
 
-    const idxs = this.anchorIdx;
-    let cx = 0;
-    let cy = 0;
-    let cz = 0;
-    for (let k = 0; k < 5; k++) {
-      cx += shell.restX[idxs[k]];
-      cy += shell.restY[idxs[k]];
-      cz += shell.restZ[idxs[k]];
-    }
-    this.anchorCenterRest = [cx / 5, cy / 5, cz / 5];
-    this.anchorSpanRest = Math.max(
-      18,
-      Math.hypot(
-        shell.restX[leftIdx] - shell.restX[rightIdx],
-        shell.restY[leftIdx] - shell.restY[rightIdx],
-        shell.restZ[leftIdx] - shell.restZ[rightIdx]
-      )
+    const b0 = this.buildCraniumBasis(
+      shell.restX[topIdx],
+      shell.restY[topIdx],
+      shell.restZ[topIdx],
+      shell.restX[leftIdx],
+      shell.restY[leftIdx],
+      shell.restZ[leftIdx],
+      shell.restX[rightIdx],
+      shell.restY[rightIdx],
+      shell.restZ[rightIdx],
+      shell.restX[frontIdx],
+      shell.restY[frontIdx],
+      shell.restZ[frontIdx],
+      shell.restX[backIdx],
+      shell.restY[backIdx],
+      shell.restZ[backIdx]
     );
+    this.anchorCenterRest = [b0.cx, b0.cy, b0.cz];
+    this.restBasisR = [b0.rX, b0.rY, b0.rZ];
+    this.restBasisU = [b0.uX, b0.uY, b0.uZ];
+    this.restBasisF = [b0.fX, b0.fY, b0.fZ];
+    this.anchorSpanRest = Math.max(18, b0.span);
   }
 
   private computeHeadFrame(shell: MeshShell): HeadFrame {
@@ -351,77 +448,64 @@ export class StudioHair2D {
     const vFront = shell.verts[frontIdx];
     const vBack = shell.verts[backIdx];
 
-    const cx = (vTop.x + vLeft.x + vRight.x + vFront.x + vBack.x) / 5;
-    const cy = (vTop.y + vLeft.y + vRight.y + vFront.y + vBack.y) / 5;
-    const cz = (vTop.z + vLeft.z + vRight.z + vFront.z + vBack.z) / 5;
-
-    let rX = vLeft.x - vRight.x;
-    let rY = vLeft.y - vRight.y;
-    let rZ = vLeft.z - vRight.z;
-    const liveSpan = Math.hypot(rX, rY, rZ) || this.anchorSpanRest;
-    rX /= liveSpan;
-    rY /= liveSpan;
-    rZ /= liveSpan;
-
-    let fX = vFront.x - vBack.x;
-    let fY = vFront.y - vBack.y;
-    let fZ = vFront.z - vBack.z;
-    const fDotR = fX * rX + fY * rY + fZ * rZ;
-    fX -= rX * fDotR;
-    fY -= rY * fDotR;
-    fZ -= rZ * fDotR;
-    const fLen = Math.hypot(fX, fY, fZ) || 1;
-    fX /= fLen;
-    fY /= fLen;
-    fZ /= fLen;
-
-    // Up = F × R (ensures +Y points upward in our right-handed world space)
-    let uX = fY * rZ - fZ * rY;
-    let uY = fZ * rX - fX * rZ;
-    let uZ = fX * rY - fY * rX;
-    const uLen = Math.hypot(uX, uY, uZ) || 1;
-    uX /= uLen;
-    uY /= uLen;
-    uZ /= uLen;
-    if (uY < 0) {
-      uX = -uX;
-      uY = -uY;
-      uZ = -uZ;
-    }
+    const live = this.buildCraniumBasis(
+      vTop.x,
+      vTop.y,
+      vTop.z,
+      vLeft.x,
+      vLeft.y,
+      vLeft.z,
+      vRight.x,
+      vRight.y,
+      vRight.z,
+      vFront.x,
+      vFront.y,
+      vFront.z,
+      vBack.x,
+      vBack.y,
+      vBack.z
+    );
 
     return {
-      cx,
-      cy,
-      cz,
-      rX,
-      rY,
-      rZ,
-      uX,
-      uY,
-      uZ,
-      fX,
-      fY,
-      fZ,
-      scale: clamp(liveSpan / this.anchorSpanRest, 0.72, 1.38),
+      cx: live.cx,
+      cy: live.cy,
+      cz: live.cz,
+      rX: live.rX,
+      rY: live.rY,
+      rZ: live.rZ,
+      uX: live.uX,
+      uY: live.uY,
+      uZ: live.uZ,
+      fX: live.fX,
+      fY: live.fY,
+      fZ: live.fZ,
+      scale: clamp(live.span / this.anchorSpanRest, 0.72, 1.38),
     };
   }
 
   private localToWorld(frame: HeadFrame, lx: number, ly: number, lz: number): [number, number, number] {
-    const dx = (lx - this.anchorCenterRest[0]) * frame.scale;
-    const dy = (ly - this.anchorCenterRest[1]) * frame.scale;
-    const dz = (lz - this.anchorCenterRest[2]) * frame.scale;
+    const rx0 = lx - this.anchorCenterRest[0];
+    const ry0 = ly - this.anchorCenterRest[1];
+    const rz0 = lz - this.anchorCenterRest[2];
+    // Express rest-space offset in exact rest cranium basis (R0, U0, F0), then reconstruct in live basis!
+    const aR = (rx0 * this.restBasisR[0] + ry0 * this.restBasisR[1] + rz0 * this.restBasisR[2]) * frame.scale;
+    const aU = (rx0 * this.restBasisU[0] + ry0 * this.restBasisU[1] + rz0 * this.restBasisU[2]) * frame.scale;
+    const aF = (rx0 * this.restBasisF[0] + ry0 * this.restBasisF[1] + rz0 * this.restBasisF[2]) * frame.scale;
     return [
-      frame.cx + frame.rX * dx + frame.uX * dy + frame.fX * dz,
-      frame.cy + frame.rY * dx + frame.uY * dy + frame.fY * dz,
-      frame.cz + frame.rZ * dx + frame.uZ * dy + frame.fZ * dz,
+      frame.cx + frame.rX * aR + frame.uX * aU + frame.fX * aF,
+      frame.cy + frame.rY * aR + frame.uY * aU + frame.fY * aF,
+      frame.cz + frame.rZ * aR + frame.uZ * aU + frame.fZ * aF,
     ];
   }
 
   private dirToWorld(frame: HeadFrame, nx: number, ny: number, nz: number): [number, number, number] {
+    const aR = nx * this.restBasisR[0] + ny * this.restBasisR[1] + nz * this.restBasisR[2];
+    const aU = nx * this.restBasisU[0] + ny * this.restBasisU[1] + nz * this.restBasisU[2];
+    const aF = nx * this.restBasisF[0] + ny * this.restBasisF[1] + nz * this.restBasisF[2];
     return [
-      frame.rX * nx + frame.uX * ny + frame.fX * nz,
-      frame.rY * nx + frame.uY * ny + frame.fY * nz,
-      frame.rZ * nx + frame.uZ * ny + frame.fZ * nz,
+      frame.rX * aR + frame.uX * aU + frame.fX * aF,
+      frame.rY * aR + frame.uY * aU + frame.fY * aF,
+      frame.rZ * aR + frame.uZ * aU + frame.fZ * aF,
     ];
   }
 
@@ -892,16 +976,16 @@ export class StudioHair2D {
     const ll = Math.hypot(lx0, ly0, lz0) || 1;
     const lightDir: [number, number, number] = [lx0 / ll, ly0 / ll, lz0 / ll];
 
-    // Subtle motion offset (strictly zero wind on idle!)
+    // Subtle motion offset (strictly zero wind on idle or lying — magnetically locked!)
     const motion = clamp(hairState.motion, 0, 1);
-    const isIdle = action === 'idle';
+    const isCalm = action === 'idle' || action === 'sit' || action === 'lie' || action === 'lie2';
     const walkBounceY = action === 'walk' ? Math.abs(Math.sin(animTime * 5.2)) * 2.8 * motion : 0;
     const walkSwayX = action === 'walk' ? Math.sin(animTime * 5.2 - 0.7) * 3.0 * motion : 0;
     const jumpLiftY =
       action === 'jump' || action === 'jump2'
         ? computeJumpKinematics(animTime, action).clothSlideY * 0.42 * motion
         : 0;
-    const turnLagX = this.lagYaw * 0.42 * motion;
+    const turnLagX = isCalm ? 0 : this.lagYaw * 0.42 * motion;
 
     // Live head center (around skull center y=142, z=-6) for depth splitting
     const [hcX, hcY, hcZ] = this.localToWorld(frame, 0, 142.5, -6.0);
@@ -913,8 +997,8 @@ export class StudioHair2D {
       let nlx = node.lx;
       let nly = node.ly;
       let nlz = node.lz;
-      if (node.swayW > 0.01 && motion > 0.01) {
-        const rip = isIdle ? 0 : Math.sin(animTime * 4.2 + node.phase) * 0.8 * motion;
+      if (!isCalm && node.swayW > 0.01 && motion > 0.01) {
+        const rip = Math.sin(animTime * 4.2 + node.phase) * 0.8 * motion;
         nlx += (walkSwayX + turnLagX + rip) * node.swayW;
         nly += (walkBounceY + jumpLiftY) * node.swayW;
       }
@@ -1004,17 +1088,23 @@ export class StudioHair2D {
       ctx.arc(sx, sy, washR, 0, Math.PI * 2);
       ctx.fill();
 
-      // Delicate hand-drawn artist pencil baby-hair curl wisps (Afro hairline only!)
+      // Delicate hand-drawn artist pencil baby-hair curl wisps (oriented strictly along head-local down!)
       if (drawBabyCurls && !h.isNape && washR > 4.0) {
         const [wtx, wty, wtz] = this.dirToWorld(frame, h.tx, h.ty, h.tz);
+        const [wdx, wdy, wdz] = this.dirToWorld(frame, 0, -1, 0);
         const [sx2, sy2] = project3D(cam, wx + wtx * 5.0, wy + wty * 5.0, wz + wtz * 5.0);
+        const [sxDown, syDown] = project3D(cam, wx + wdx * 5.0, wy + wdy * 5.0, wz + wdz * 5.0);
         const dx = sx2 - sx;
         const dy = sy2 - sy;
         const dLen = Math.hypot(dx, dy) || 1;
         const dirX = dx / dLen;
         const dirY = dy / dLen;
-        const skinX = -dirY * (h.lx >= 0 ? 1 : -1) * 0.35;
-        const skinY = Math.abs(dirX) * 0.85 + 0.35;
+
+        const ddx = sxDown - sx;
+        const ddy = syDown - sy;
+        const ddLen = Math.hypot(ddx, ddy) || 1;
+        const skinX = ddx / ddLen;
+        const skinY = ddy / ddLen;
 
         const wispLen = washR * (0.58 + hash01(h.seed * 7.1) * 0.36);
         const curlSign = h.lx >= 0 ? 1 : -1;
@@ -1025,10 +1115,10 @@ export class StudioHair2D {
         ctx.beginPath();
         ctx.moveTo(sx - dirX * wispLen * 0.25, sy - dirY * wispLen * 0.25);
         ctx.quadraticCurveTo(
-          sx + skinX * wispLen * 0.75 + curlSign * wispLen * 0.28,
-          sy + skinY * wispLen * 0.62,
-          sx + dirX * wispLen * 0.55 + skinX * wispLen * 0.38,
-          sy + dirY * wispLen * 0.45 + skinY * wispLen * 0.52
+          sx + skinX * wispLen * 0.62 + dirX * curlSign * wispLen * 0.28,
+          sy + skinY * wispLen * 0.62 + dirY * curlSign * wispLen * 0.28,
+          sx + dirX * wispLen * 0.52 + skinX * wispLen * 0.45,
+          sy + dirY * wispLen * 0.52 + skinY * wispLen * 0.45
         );
         ctx.stroke();
       }
@@ -1387,17 +1477,21 @@ export class StudioHair2D {
 
     this.ensureAfroNodes(hairState.volume);
 
-    const isIdle = action === 'idle';
-    const swayX =
-      (this.lagYaw * 0.65 + (isIdle ? 0 : Math.sin(animTime * 4.4) * 3.6)) * motion;
+    const isCalm = action === 'idle' || action === 'sit' || action === 'lie' || action === 'lie2';
+    const swayX = isCalm
+      ? 0
+      : (this.lagYaw * 0.65 + Math.sin(animTime * 4.4) * 3.6) * motion;
     const bounceY = action === 'walk' ? Math.abs(Math.sin(animTime * 5.2)) * 2.4 * motion : 0;
     const jumpY =
       action === 'jump' || action === 'jump2'
         ? computeJumpKinematics(animTime, action).clothSlideY * 0.35 * motion
         : 0;
 
+    // Project head-local coordinates rigidly locked to live skull, with gentle floor-plane rest clamp
+    // so long hanging tips never poke underneath the studio floor (Y = -412) when lying on the ground!
     const P = (lx: number, ly: number, lz: number): [number, number, number, number] => {
-      const [wx, wy, wz] = this.localToWorld(frame, lx, ly, lz);
+      const [wx, wyRaw, wz] = this.localToWorld(frame, lx, ly, lz);
+      const wy = action === 'lie2' && wyRaw < -410.5 ? -410.5 : wyRaw;
       return project3D(cam, wx, wy, wz);
     };
 
@@ -1531,11 +1625,16 @@ export class StudioHair2D {
       }
 
       ctx.save();
-      // Pass 1: Single buttery-smooth upper-dome silhouette arch ONLY (outer dome radius, never forehead!)
+      // Pass 1: Single buttery-smooth upper-dome silhouette arch aligned with live projected crown direction!
       if (showInk || (showRim && paletteKey !== 'paper')) {
-        const yCut = hcSy - 16 * hcSc * frame.scale;
-        const angMin = -Math.PI + 0.16;
-        const angMax = -0.28;
+        const cUx = crownProj[0] - hcSx;
+        const cUy = crownProj[1] - hcSy;
+        const cULen = Math.hypot(cUx, cUy) || 1;
+        const upX = cUx / cULen;
+        const upY = cUy / cULen;
+        const crownAng = Math.atan2(upY, upX);
+        const relMin = -Math.PI * 0.5 + 0.16;
+        const relMax = Math.PI * 0.5 - 0.28;
         const rimRing: Array<{ x: number; y: number; ang: number; d: number }> = [];
         let maxCrownR = 1;
         for (let i = 0; i < nSlices; i++) {
@@ -1544,20 +1643,24 @@ export class StudioHair2D {
           const maxR = absT < 1.2 ? 1 : absT < 1.65 ? 2 : 3;
           for (let r = 1; r <= maxR; r++) {
             const p = grid[i][r];
-            if (p[1] > yCut) continue;
-            const ang = Math.atan2(p[1] - hcSy, p[0] - hcSx);
-            if (ang <= angMin || ang >= angMax) continue;
-            const d = Math.hypot(p[0] - hcSx, p[1] - hcSy);
+            const dxC = p[0] - hcSx;
+            const dyC = p[1] - hcSy;
+            if (dxC * upX + dyC * upY < 16 * hcSc * frame.scale) continue;
+            let relAng = Math.atan2(dyC, dxC) - crownAng;
+            while (relAng > Math.PI) relAng -= Math.PI * 2;
+            while (relAng < -Math.PI) relAng += Math.PI * 2;
+            if (relAng <= relMin || relAng >= relMax) continue;
+            const d = Math.hypot(dxC, dyC);
             if (d > maxCrownR) maxCrownR = d;
-            rimRing.push({ x: p[0], y: p[1], ang, d });
+            rimRing.push({ x: p[0], y: p[1], ang: relAng, d });
           }
         }
         const nBins = 24;
         const minRimR = maxCrownR * 0.88;
         const outerPts: Array<[number, number]> = [];
         for (let b = 0; b < nBins; b++) {
-          const aLo = lerp(angMin, angMax, b / nBins);
-          const aHi = lerp(angMin, angMax, (b + 1) / nBins);
+          const aLo = lerp(relMin, relMax, b / nBins);
+          const aHi = lerp(relMin, relMax, (b + 1) / nBins);
           let bestD = -1;
           let bestPt: [number, number] | null = null;
           for (let k = 0; k < rimRing.length; k++) {

@@ -261,7 +261,7 @@ export interface MeshAnalysisReport {
 
 export type LayoutMode = 'single' | 'sheet';
 export type PaletteKey = 'paper' | 'fortiche' | 'zaun';
-export type ActionType = 'idle' | 'walk' | 'sit' | 'jump' | 'jump2' | 'lie';
+export type ActionType = 'idle' | 'walk' | 'sit' | 'jump' | 'jump2' | 'lie' | 'lie2';
 export type CameraPresetId = 'front' | 'threeq' | 'profile' | 'back' | 'top' | 'bottom';
 export type CameraFocusId = 'body' | 'handR' | 'handL' | 'knees' | 'feet' | 'face';
 export type HandPresetId = 'relaxada' | 'aberta' | 'punho' | 'apontar' | 'pinca' | 'personalizada';

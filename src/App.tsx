@@ -170,7 +170,8 @@ const ACTIONS: Array<{ id: ActionType; label: string }> = [
   { id: 'sit', label: 'Sentar' },
   { id: 'jump', label: 'Pular 1' },
   { id: 'jump2', label: 'Pular 2' },
-  { id: 'lie', label: 'Deitar' },
+  { id: 'lie', label: 'Deitar 1' },
+  { id: 'lie2', label: 'Deitar 2' },
 ];
 
 const PART_LABEL: Record<IsolationPart, string> = {
@@ -896,7 +897,8 @@ export default function App() {
       st.lastTime = now;
       if (!st.motionPaused) {
         const period = getActionCyclePeriod(st.action);
-        if (st.action === 'lie') {
+        const isOneShot = st.action === 'lie' || st.action === 'lie2';
+        if (isOneShot) {
           st.animTime = Math.min(period, st.animTime + dt * st.motionSpeed);
         } else {
           st.animTime += dt * st.motionSpeed;
@@ -904,10 +906,9 @@ export default function App() {
         if (st.breathEnabled) {
           st.breathTime += dt * (st.motionSpeed > 0.05 ? clamp(st.motionSpeed, 0.45, 1.35) : 0.72);
         }
-        const u =
-          st.action === 'lie'
-            ? clamp(st.animTime / period, 0, 1)
-            : ((st.animTime / period) % 1 + 1) % 1;
+        const u = isOneShot
+          ? clamp(st.animTime / period, 0, 1)
+          : ((st.animTime / period) % 1 + 1) % 1;
         const pct = Math.round(u * 100);
         if (scrubInputRef.current) {
           scrubInputRef.current.value = String(pct);
@@ -1314,6 +1315,17 @@ export default function App() {
     if (act !== 'idle' && loopStateRef.current.isolationPart !== 'full') {
       selectIsolationPart('full');
     } else {
+      if (loopStateRef.current.isolationPart === 'full') {
+        const cam = camRef.current;
+        if (act === 'lie2') {
+          cam.goalTargetY = -195;
+          cam.goalZoom = Math.min(cam.goalZoom, 0.92);
+        } else if (act === 'lie') {
+          cam.goalTargetY = -155;
+        } else if (cam.goalTargetY < -130) {
+          cam.goalTargetY = -102;
+        }
+      }
       loopStateRef.current.needsRender = true;
     }
   };
@@ -1322,15 +1334,15 @@ export default function App() {
     setMotionPausedState((prev) => {
       const st = loopStateRef.current;
       const period = getActionCyclePeriod(st.action);
+      const isOneShot = st.action === 'lie' || st.action === 'lie2';
       const next = !prev;
-      if (!next && st.action === 'lie' && st.animTime >= period - 0.02) {
+      if (!next && isOneShot && st.animTime >= period - 0.02) {
         st.animTime = 0;
       }
       st.motionPaused = next;
-      const u =
-        st.action === 'lie'
-          ? clamp(st.animTime / period, 0, 1)
-          : ((st.animTime / period) % 1 + 1) % 1;
+      const u = isOneShot
+        ? clamp(st.animTime / period, 0, 1)
+        : ((st.animTime / period) % 1 + 1) % 1;
       setMotionScrubPct(Math.round(u * 100));
       st.needsRender = true;
       return next;
@@ -1359,14 +1371,13 @@ export default function App() {
   const stepMotionByPct = (deltaPct: number) => {
     const st = loopStateRef.current;
     const period = getActionCyclePeriod(st.action);
-    const curU =
-      st.action === 'lie'
-        ? clamp(st.animTime / period, 0, 1)
-        : ((st.animTime / period) % 1 + 1) % 1;
-    const nextPct =
-      st.action === 'lie'
-        ? clamp(Math.round(curU * 100) + deltaPct, 0, 100)
-        : (((Math.round(curU * 100) + deltaPct) % 100) + 100) % 100;
+    const isOneShot = st.action === 'lie' || st.action === 'lie2';
+    const curU = isOneShot
+      ? clamp(st.animTime / period, 0, 1)
+      : ((st.animTime / period) % 1 + 1) % 1;
+    const nextPct = isOneShot
+      ? clamp(Math.round(curU * 100) + deltaPct, 0, 100)
+      : (((Math.round(curU * 100) + deltaPct) % 100) + 100) % 100;
     scrubMotionToPct(nextPct);
   };
 

@@ -1,4 +1,14 @@
-import { clamp, computeJumpKinematics, computeLieKinematics, gauss, lerp, smoothstep } from './deform';
+import {
+  applyPelvisTransform3D,
+  clamp,
+  computeJumpKinematics,
+  computeLie2Kinematics,
+  computeLieKinematics,
+  gauss,
+  invertPelvisTransform3D,
+  lerp,
+  smoothstep,
+} from './deform';
 import type {
   ActionType,
   ClothingColorId,
@@ -545,8 +555,11 @@ export function updateTankTopPose(
   const isJump = action === 'jump' || action === 'jump2';
   const jumpK = isJump ? computeJumpKinematics(t, action) : null;
   const lieK = action === 'lie' ? computeLieKinematics(t) : null;
+  const lie2K = action === 'lie2' ? computeLie2Kinematics(t) : null;
+  const isLieAny = action === 'lie' || action === 'lie2';
   const jumpWave = jumpK ? jumpK.clothAirWave : t * 6.28;
   const breath = Math.sin(t * 2.05);
+  const tmpCloth3: [number, number, number] = [0, 0, 0];
 
   // 1. Measure exact live vertical displacement directly from the magnetic anchor vertices on
   //    the bust tips, sternum, and upper back! Zero duplicated action formulas — it is physically
@@ -559,7 +572,7 @@ export function updateTankTopPose(
     cache.backMidVert,
   ];
   let liveShiftY = 0;
-  if (action !== 'lie') {
+  if (!isLieAny) {
     let sumDy = 0;
     for (let k = 0; k < anchorVerts.length; k++) {
       const vi = anchorVerts[k];
@@ -593,6 +606,8 @@ export function updateTankTopPose(
       ? jumpK.clothSlideY
       : lieK
       ? lieK.clothSlideY
+      : lie2K
+      ? lie2K.clothSlideY
       : action === 'walk'
       ? Math.sin(walkPhase * 2 - 0.65) * 2.4
       : 0;
@@ -600,6 +615,8 @@ export function updateTankTopPose(
       ? jumpK.clothWaistLiftY
       : lieK
       ? lieK.clothWaistLiftY
+      : lie2K
+      ? lie2K.clothWaistLiftY
       : action === 'walk'
       ? Math.sin(walkPhase * 2 - 0.75) * 4.2
       : 0;
@@ -607,12 +624,14 @@ export function updateTankTopPose(
       ? jumpK.clothBillowR
       : lieK
       ? lieK.clothBillowR
+      : lie2K
+      ? lie2K.clothBillowR
       : action === 'walk'
       ? (0.5 + 0.5 * Math.sin(walkPhase * 2 - 0.5)) * 3.2
       : 0;
 
     if (rawDt > 1e-4 && rawDt < 0.08) {
-      const velNudge = action === 'lie' ? 0 : clamp(-bodyVelY * 0.014, -2.5, 3.5);
+      const velNudge = isLieAny ? 0 : clamp(-bodyVelY * 0.014, -2.5, 3.5);
       const desiredSlide = clamp(targetSlideY + velNudge * 0.3, -8.5, 16.5);
       cloth._elasticSlideY = lerp(cloth._elasticSlideY, desiredSlide, clamp(dt * 18, 0, 1));
 
@@ -627,15 +646,30 @@ export function updateTankTopPose(
     }
   }
 
-  // 2. Copy live deformed torso vertices into the true anatomical body frame (liveShiftY)
+  // 2. Copy live deformed torso vertices into the true anatomical body frame
   //    so raycastTorsoR and raycastShoulderDown ALWAYS hit the exact collarbone & torso triangles
   //    with ZERO strap or neckline distortion!
   const usedVerts = cache.usedVerts;
   for (let i = 0; i < usedVerts.length; i++) {
     const vi = usedVerts[i];
     const bv = bVerts[vi];
-    locX[vi] = bv.x;
-    if (action === 'lie' && lieK) {
+    if (action === 'lie2' && lie2K) {
+      invertPelvisTransform3D(
+        bv.x,
+        bv.y,
+        bv.z,
+        lie2K.bodyRoll,
+        lie2K.bodyPitch,
+        lie2K.bodyYaw,
+        lie2K.pelvisX,
+        lie2K.pelvisY,
+        lie2K.pelvisZ,
+        tmpCloth3
+      );
+      locX[vi] = tmpCloth3[0];
+      locY[vi] = tmpCloth3[1];
+      locZ[vi] = tmpCloth3[2];
+    } else if (action === 'lie' && lieK) {
       const [uy, uz] = rotAroundPivotX(
         bv.y - lieK.pelvisY,
         bv.z - lieK.pelvisZ,
@@ -643,9 +677,11 @@ export function updateTankTopPose(
         0,
         -lieK.bodyPitch
       );
+      locX[vi] = bv.x;
       locY[vi] = uy;
       locZ[vi] = uz;
     } else {
+      locX[vi] = bv.x;
       locY[vi] = bv.y - liveShiftY;
       locZ[vi] = bv.z;
     }
@@ -1006,10 +1042,10 @@ export function updateTankTopPose(
         wholeGarmentSlideY +
         (cloth._elasticOffsetY + waveY) * torsoFloatW * lerp(0.78, 1.20, looseness);
 
-      // Seated lap drape (also active during the sitting phase of the lying-down choreography)
+      // Seated lap drape (also active during the sitting/kneeling phases of Deitar 1 & Deitar 2)
       let sitLiftY = 0;
       let sitPushZ = 0;
-      const sitScale = action === 'sit' ? 1 : lieK ? lieK.lapBend : 0;
+      const sitScale = action === 'sit' ? 1 : lieK ? lieK.lapBend : lie2K ? lie2K.lapBend : 0;
       if (sitScale > 0.01 && cosT > -0.1) {
         const frontW = smoothstep(-0.1, 0.75, cosT) * sitScale;
         const lapHemW = smoothstep(lerp(0.74, 0.66, looseness), 1.0, vRow);
@@ -1139,11 +1175,27 @@ export function updateTankTopPose(
 
       const inertiaW = Math.pow(smoothstep(0.10, 1.0, vRow), 1.15) * (1 - magW * 0.8);
       const czLifted = spineCenterZ(clamp(yLifted, yBot, yTop));
-      const x = sinT * rCloth + swayX * inertiaW;
+      let x = sinT * rCloth + swayX * inertiaW;
       let z = czLifted + cosT * rCloth + swayZ * inertiaW + sitPushZ + stridePushZ;
       y = yLifted;
 
-      if (action === 'lie' && lieK) {
+      if (action === 'lie2' && lie2K) {
+        applyPelvisTransform3D(
+          x,
+          y,
+          z,
+          lie2K.bodyRoll,
+          lie2K.bodyPitch,
+          lie2K.bodyYaw,
+          lie2K.pelvisX,
+          lie2K.pelvisY,
+          lie2K.pelvisZ,
+          tmpCloth3
+        );
+        x = tmpCloth3[0];
+        y = tmpCloth3[1];
+        z = tmpCloth3[2];
+      } else if (action === 'lie' && lieK) {
         const [ly, lz] = rotAroundPivotX(y, z, -115, 0, lieK.bodyPitch);
         y = ly + lieK.pelvisY;
         z = lz + lieK.pelvisZ;
@@ -1168,6 +1220,21 @@ export function updateTankTopPose(
       const vBack = verts[strapGrid[N_STRAP_S][k]];
 
       const toLocal = (v: Vertex3D): [number, number, number] => {
+        if (action === 'lie2' && lie2K) {
+          invertPelvisTransform3D(
+            v.x,
+            v.y,
+            v.z,
+            lie2K.bodyRoll,
+            lie2K.bodyPitch,
+            lie2K.bodyYaw,
+            lie2K.pelvisX,
+            lie2K.pelvisY,
+            lie2K.pelvisZ,
+            tmpCloth3
+          );
+          return [tmpCloth3[0], tmpCloth3[1], tmpCloth3[2]];
+        }
         if (action === 'lie' && lieK) {
           const [uy, uz] = rotAroundPivotX(
             v.y - lieK.pelvisY,
@@ -1239,11 +1306,27 @@ export function updateTankTopPose(
       }
 
       for (let s = 1; s < N_STRAP_S; s++) {
-        const sx = tmpX[s];
+        let sx = tmpX[s];
         let sy = tmpY[s];
         let sz = tmpZ[s];
 
-        if (action === 'lie' && lieK) {
+        if (action === 'lie2' && lie2K) {
+          applyPelvisTransform3D(
+            sx,
+            sy,
+            sz,
+            lie2K.bodyRoll,
+            lie2K.bodyPitch,
+            lie2K.bodyYaw,
+            lie2K.pelvisX,
+            lie2K.pelvisY,
+            lie2K.pelvisZ,
+            tmpCloth3
+          );
+          sx = tmpCloth3[0];
+          sy = tmpCloth3[1];
+          sz = tmpCloth3[2];
+        } else if (action === 'lie' && lieK) {
           const [ly, lz] = rotAroundPivotX(sy, sz, -115, 0, lieK.bodyPitch);
           sy = ly + lieK.pelvisY;
           sz = lz + lieK.pelvisZ;

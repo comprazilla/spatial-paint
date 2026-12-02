@@ -23,6 +23,13 @@ import {
   X,
 } from 'lucide-react';
 import charRefImg from './assets/images/character_hair_ref_1796142065326.jpg';
+import armRefTposeImg from './assets/images/arm_ref_tpose_1796219535623.jpg';
+import armRefClapFrontImg from './assets/images/arm_ref_clap_front_1796219535122.jpg';
+import armRefPalmsUpRiseImg from './assets/images/arm_ref_palms_up_rise_1796219535811.jpg';
+import armRefOverheadClapImg from './assets/images/arm_ref_overhead_clap_1796219536680.jpg';
+import armRefHeartHeadImg from './assets/images/arm_ref_heart_head_1796219538268.jpg';
+import mannequinOverheadMeshImg from './assets/images/mannequin_overhead_mesh_1796225451818.jpg';
+import mannequinOverheadBackImg from './assets/images/mannequin_overhead_back_1796226055793.jpg';
 import { AnalysisDrawer } from './components/AnalysisDrawer';
 import { FaceControlsPanel } from './components/FaceControlsPanel';
 import { HandControlsPanel } from './components/HandControlsPanel';
@@ -172,6 +179,12 @@ const ACTIONS: Array<{ id: ActionType; label: string }> = [
   { id: 'jump2', label: 'Pular 2' },
   { id: 'lie', label: 'Deitar 1' },
   { id: 'lie2', label: 'Deitar 2' },
+  { id: 'armT', label: 'Pose T' },
+  { id: 'clapFront', label: 'Palma Frente' },
+  { id: 'armsUp', label: 'Palma Alto' },
+  { id: 'heartHead', label: 'Coração' },
+  { id: 'armSeq', label: 'Coreo Braços' },
+  { id: 'jumpingJack', label: 'Polichinelo' },
 ];
 
 const PART_LABEL: Record<IsolationPart, string> = {
@@ -366,7 +379,10 @@ export default function App() {
   const [showQuads, setShowQuadsState] = useState(false);
   const [showRebuildOverlay, setShowRebuildOverlayState] = useState(false);
   const [showGuides, setShowGuidesState] = useState(false);
-  const [showRefSheet, setShowRefSheet] = useState(false);
+  const [showRefSheet, setShowRefSheet] = useState(true);
+  const [refSheetTab, setRefSheetTab] = useState<
+    'meshOverhead' | 'meshOverheadBack' | 'char' | 'armT' | 'clapFront' | 'palmsUp' | 'overheadClap' | 'heartHead'
+  >('meshOverheadBack');
   const [autoSpin, setAutoSpinState] = useState(false);
   const [morphs, setMorphsState] = useState<MorphState>({ ...DEFAULT_MORPHS });
   const [handPose, setHandPoseState] = useState<HandPoseState>({ ...DEFAULT_HAND_POSE });
@@ -1312,6 +1328,19 @@ export default function App() {
     loopStateRef.current.motionPaused = false;
     setMotionPausedState(false);
     setMotionScrubPct(0);
+    if (act === 'armT') {
+      setRefSheetTab('armT');
+      setShowRefSheet(true);
+    } else if (act === 'clapFront') {
+      setRefSheetTab('clapFront');
+      setShowRefSheet(true);
+    } else if (act === 'armsUp') {
+      setRefSheetTab('overheadClap');
+      setShowRefSheet(true);
+    } else if (act === 'heartHead') {
+      setRefSheetTab('heartHead');
+      setShowRefSheet(true);
+    }
     if (act !== 'idle' && loopStateRef.current.isolationPart !== 'full') {
       selectIsolationPart('full');
     } else {
@@ -1322,7 +1351,16 @@ export default function App() {
           cam.goalZoom = Math.min(cam.goalZoom, 0.92);
         } else if (act === 'lie') {
           cam.goalTargetY = -155;
-        } else if (cam.goalTargetY < -130) {
+        } else if (act === 'jumpingJack') {
+          cam.goalTargetY = -84;
+          cam.goalZoom = Math.min(cam.goalZoom, 0.78);
+        } else if (act === 'armsUp' || act === 'heartHead' || act === 'armSeq') {
+          cam.goalTargetY = -62;
+          cam.goalZoom = Math.min(cam.goalZoom, 0.84);
+        } else if (act === 'armT' || act === 'clapFront') {
+          cam.goalTargetY = -88;
+          cam.goalZoom = Math.min(cam.goalZoom, 0.88);
+        } else if (cam.goalTargetY < -130 || cam.goalTargetY > -95) {
           cam.goalTargetY = -102;
         }
       }
@@ -2488,10 +2526,46 @@ export default function App() {
           )}
 
           {/* 3. BRAÇOS / PERNAS / PÉS ISOLADOS */}
-          {activeInspector === 'bracos' &&
-            renderLimbInspectionCard(
-              'Apenas ombros, braços, cotovelos e antebraços estão isolados no canvas para inspeção de topologia e dobra.'
-            )}
+          {activeInspector === 'bracos' && (
+            <div className="space-y-3">
+              {renderLimbInspectionCard(
+                'Apenas ombros, braços, cotovelos e antebraços estão isolados no canvas para inspeção de topologia e dobra.'
+              )}
+              <div className="pt-2 border-t border-slate-900/10 dark:border-white/10 space-y-1.5">
+                <span className="block text-[10.5px] font-semibold text-slate-600 dark:text-slate-300">
+                  Coreografias de Ombro & Braços
+                </span>
+                <div className="grid grid-cols-2 gap-1">
+                  {(
+                    [
+                      { id: 'armT', label: 'Pose T' },
+                      { id: 'clapFront', label: 'Palma Frente' },
+                      { id: 'armsUp', label: 'Palma Alto' },
+                      { id: 'heartHead', label: 'Coração' },
+                      { id: 'armSeq', label: 'Coreo Braços' },
+                      { id: 'jumpingJack', label: 'Polichinelo' },
+                    ] as Array<{ id: ActionType; label: string }>
+                  ).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setAction(item.id);
+                        setActiveInspector('acoes');
+                      }}
+                      className={`py-1 px-2 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                        action === item.id
+                          ? 'bg-sky-600 text-white'
+                          : 'bg-slate-900/[0.06] dark:bg-white/[0.08] text-slate-700 dark:text-slate-200 hover:bg-slate-900/12 dark:hover:bg-white/14'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
           {activeInspector === 'pernas' &&
             renderLimbInspectionCard(
               'Apenas quadril, coxas, joelhos e panturrilhas estão isolados no canvas para revisar curvas e articulações.'
@@ -3097,6 +3171,19 @@ export default function App() {
                 <Wind className="w-3.5 h-3.5" />
                 Respiração Viva {breathEnabled ? 'Ativa' : 'Pausada'}
               </button>
+
+              <button
+                type="button"
+                onClick={() => setShowRefSheet((v) => !v)}
+                className={`w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                  showRefSheet
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-slate-900/[0.06] dark:bg-white/[0.08] text-slate-700 dark:text-slate-200 hover:bg-slate-900/12 dark:hover:bg-white/14'
+                }`}
+              >
+                <ImageIcon className="w-3.5 h-3.5" />
+                {showRefSheet ? 'Ocultar Referências 2D' : 'Ver Referências 2D das Poses'}
+              </button>
             </div>
           )}
 
@@ -3295,36 +3382,113 @@ export default function App() {
         isImported={Boolean(importedName)}
       />
 
-      {/* Floating 2D Character Concept Reference Card (avoids inspector collision) */}
-      {showRefSheet && (
-        <aside
-          className={`fixed bottom-16 z-30 w-[min(360px,calc(100vw-32px))] rounded-xl overflow-hidden bg-white/95 dark:bg-[#091421]/95 border border-slate-900/15 dark:border-sky-200/20 shadow-2xl transition-all ${
-            layoutMode === 'single' && activeInspector ? 'right-[304px]' : 'right-4'
-          }`}
-        >
-          <div className="flex items-center justify-between px-3 py-1.5 border-b border-slate-900/10 dark:border-white/10">
-            <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-              Referência 2D · Frente, 3/4 e Perfil
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowRefSheet(false)}
-              aria-label="Fechar referência 2D"
-              className="p-0.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-900/8 dark:hover:bg-white/10 transition-colors cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="bg-[#0d1f30] p-1.5">
-            <img
-              src={charRefImg}
-              alt="Referência 2D da personagem em três vistas"
-              referrerPolicy="no-referrer"
-              className="w-full h-auto block rounded-lg object-contain"
-            />
-          </div>
-        </aside>
-      )}
+      {/* Floating 2D Character & Arm Pose Reference Card (avoids inspector collision) */}
+      {showRefSheet && (() => {
+        const refItems = [
+          {
+            id: 'meshOverhead' as const,
+            label: 'Malha Frente',
+            title: 'Referência de Malha · Palma no Alto (Frente)',
+            src: mannequinOverheadMeshImg,
+            alt: 'Manequim careca do tórax para cima com malha limpa na pose Palma no Alto (frente)',
+          },
+          {
+            id: 'meshOverheadBack' as const,
+            label: 'Malha Costas',
+            title: 'Referência de Malha · Palma no Alto (Costas)',
+            src: mannequinOverheadBackImg,
+            alt: 'Manequim careca do tórax para cima com malha limpa na pose Palma no Alto (costas)',
+          },
+          {
+            id: 'char' as const,
+            label: 'Rosto',
+            title: 'Referência 2D · Frente, 3/4 e Perfil',
+            src: charRefImg,
+            alt: 'Referência 2D da personagem em três vistas',
+          },
+          {
+            id: 'armT' as const,
+            label: 'Pose T',
+            title: 'Referência Pose T Clássica',
+            src: armRefTposeImg,
+            alt: 'Referência 2D de Pose T clássica com braços esticados',
+          },
+          {
+            id: 'clapFront' as const,
+            label: 'Palma Frente',
+            title: 'Referência Palma à Frente',
+            src: armRefClapFrontImg,
+            alt: 'Referência 2D de palmas à frente com braços esticados',
+          },
+          {
+            id: 'palmsUp' as const,
+            label: 'Subindo',
+            title: 'Referência Subindo · Palmas p/ Cima',
+            src: armRefPalmsUpRiseImg,
+            alt: 'Referência 2D subindo os braços com palmas para cima',
+          },
+          {
+            id: 'overheadClap' as const,
+            label: 'Palma Alto',
+            title: 'Referência Palma no Alto',
+            src: armRefOverheadClapImg,
+            alt: 'Referência 2D batendo palma acima da cabeça',
+          },
+          {
+            id: 'heartHead' as const,
+            label: 'Coração',
+            title: 'Referência Coração na Cabeça',
+            src: armRefHeartHeadImg,
+            alt: 'Referência 2D fazendo coração acima da cabeça com cotovelos abertos',
+          },
+        ];
+        const activeRef = refItems.find((item) => item.id === refSheetTab) ?? refItems[0];
+        return (
+          <aside
+            className={`fixed bottom-16 z-30 w-[min(360px,calc(100vw-32px))] rounded-xl overflow-hidden bg-white/95 dark:bg-[#091421]/95 border border-slate-900/15 dark:border-sky-200/20 shadow-2xl transition-all ${
+              layoutMode === 'single' && activeInspector ? 'right-[304px]' : 'right-4'
+            }`}
+          >
+            <div className="flex items-center justify-between px-3 py-1.5 border-b border-slate-900/10 dark:border-white/10">
+              <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-200 truncate pr-2">
+                {activeRef.title}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowRefSheet(false)}
+                aria-label="Fechar referência 2D"
+                className="p-0.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-900/8 dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="flex items-center gap-1 px-2 py-1.5 border-b border-slate-900/10 dark:border-white/10 overflow-x-auto bg-slate-50/70 dark:bg-[#07111c]/80">
+              {refItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setRefSheetTab(item.id)}
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                    activeRef.id === item.id
+                      ? 'bg-amber-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/10'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <div className="bg-[#0d1f30] p-1.5">
+              <img
+                src={activeRef.src}
+                alt={activeRef.alt}
+                referrerPolicy="no-referrer"
+                className="w-full max-h-[280px] h-auto block rounded-lg object-contain mx-auto"
+              />
+            </div>
+          </aside>
+        );
+      })()}
 
       {/* Minimal Floating Bottom Camera Bar */}
       <footer className="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none max-w-[calc(100vw-24px)]">

@@ -1,4 +1,4 @@
-import { computeJumpKinematics } from './deform';
+import { computeJumpKinematics, computeJumpingJackLegKinematics } from './deform';
 import { HAIR_PALETTES } from './hairLayer';
 import { evalHairlineMaxPolar } from './scalpLayer';
 import type {
@@ -984,6 +984,8 @@ export class StudioHair2D {
     const jumpLiftY =
       action === 'jump' || action === 'jump2'
         ? computeJumpKinematics(animTime, action).clothSlideY * 0.42 * motion
+        : action === 'jumpingJack'
+        ? computeJumpingJackLegKinematics(animTime).clothSlideY * 0.42 * motion
         : 0;
     const turnLagX = isCalm ? 0 : this.lagYaw * 0.42 * motion;
 
@@ -1478,13 +1480,21 @@ export class StudioHair2D {
     this.ensureAfroNodes(hairState.volume);
 
     const isCalm = action === 'idle' || action === 'sit' || action === 'lie' || action === 'lie2';
+    const isArm =
+      action === 'armT' ||
+      action === 'clapFront' ||
+      action === 'armsUp' ||
+      action === 'heartHead' ||
+      action === 'armSeq';
     const swayX = isCalm
       ? 0
-      : (this.lagYaw * 0.65 + Math.sin(animTime * 4.4) * 3.6) * motion;
+      : (this.lagYaw * 0.65 + Math.sin(animTime * 4.4) * (isArm ? 1.1 : 3.6)) * motion;
     const bounceY = action === 'walk' ? Math.abs(Math.sin(animTime * 5.2)) * 2.4 * motion : 0;
     const jumpY =
       action === 'jump' || action === 'jump2'
         ? computeJumpKinematics(animTime, action).clothSlideY * 0.35 * motion
+        : action === 'jumpingJack'
+        ? computeJumpingJackLegKinematics(animTime).clothSlideY * 0.35 * motion
         : 0;
 
     // Project head-local coordinates rigidly locked to live skull, with gentle floor-plane rest clamp

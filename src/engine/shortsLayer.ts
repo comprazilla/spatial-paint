@@ -581,7 +581,7 @@ export function updateShortsPose(
   const walkSwing =
     action === 'walk'
       ? Math.sin(t * 5.2 - 0.6) * (0.45 + fit * 0.85)
-      : action === 'jump' || action === 'jump2'
+      : action === 'jump' || action === 'jump2' || action === 'jumpingJack'
       ? Math.sin(t * 4.2) * (0.55 + fit * 0.9)
       : 0;
 

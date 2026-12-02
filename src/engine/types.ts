@@ -58,6 +58,8 @@ export interface HandSideRig {
   wrist: Vec3;
   palm: Vec3;
   forearmAxis: Vec3;
+  armAxis: Vec3;
+  elbowAxis: Vec3;
   handFwd: Vec3;
   handLat: Vec3;
   palmIn: Vec3;
@@ -190,6 +192,14 @@ export interface BodyAndHandRig {
   face: FaceRigMeta;
   /** Per-face anatomical fingernail tag: 0 = skin, 1 = cuticle/nail-bed rim, 2 = nail plate */
   nailFaceTag: Uint8Array;
+  /** Precomputed shoulder/axilla/scapula seam vertices for zero-alloc pose-space surface rebuild */
+  shoulderSeamVerts: Int32Array;
+  /** Per-seam-vertex blend weight (0..1, peak across shoulder/axilla/deltoid crease) */
+  shoulderSeamWeight: Float32Array;
+  /** CSR offset array into shoulderSeamNbrs (length = shoulderSeamVerts.length + 1) */
+  shoulderSeamNbrOffset: Int32Array;
+  /** Flat 1-ring neighbor vertex indices for each seam vertex */
+  shoulderSeamNbrs: Int32Array;
   /** Topology audit stats for the hand region */
   handStats: HandTopologyStats;
 }
@@ -261,7 +271,20 @@ export interface MeshAnalysisReport {
 
 export type LayoutMode = 'single' | 'sheet';
 export type PaletteKey = 'paper' | 'fortiche' | 'zaun';
-export type ActionType = 'idle' | 'walk' | 'sit' | 'jump' | 'jump2' | 'lie' | 'lie2';
+export type ActionType =
+  | 'idle'
+  | 'walk'
+  | 'sit'
+  | 'jump'
+  | 'jump2'
+  | 'lie'
+  | 'lie2'
+  | 'armT'
+  | 'clapFront'
+  | 'armsUp'
+  | 'heartHead'
+  | 'armSeq'
+  | 'jumpingJack';
 export type CameraPresetId = 'front' | 'threeq' | 'profile' | 'back' | 'top' | 'bottom';
 export type CameraFocusId = 'body' | 'handR' | 'handL' | 'knees' | 'feet' | 'face';
 export type HandPresetId = 'relaxada' | 'aberta' | 'punho' | 'apontar' | 'pinca' | 'personalizada';

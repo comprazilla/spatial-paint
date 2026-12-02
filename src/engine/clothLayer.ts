@@ -1,11 +1,16 @@
 import {
   applyPelvisTransform3D,
+  applySpineTransform3D,
   clamp,
+  computeArmChoreoKinematics,
   computeJumpKinematics,
+  computeJumpingJackLegKinematics,
   computeLie2Kinematics,
   computeLieKinematics,
   gauss,
   invertPelvisTransform3D,
+  invertSpineTransform3D,
+  isArmAction,
   lerp,
   smoothstep,
 } from './deform';
@@ -556,14 +561,21 @@ export function updateTankTopPose(
   const jumpK = isJump ? computeJumpKinematics(t, action) : null;
   const lieK = action === 'lie' ? computeLieKinematics(t) : null;
   const lie2K = action === 'lie2' ? computeLie2Kinematics(t) : null;
+  const armK = isArmAction(action) ? computeArmChoreoKinematics(action, t) : null;
   const isLieAny = action === 'lie' || action === 'lie2';
-  const jumpWave = jumpK ? jumpK.clothAirWave : t * 6.28;
+  const isJJ = action === 'jumpingJack';
+  const jjK = isJJ ? computeJumpingJackLegKinematics(t) : null;
+  const jumpWave = jumpK
+    ? jumpK.clothAirWave
+    : jjK
+    ? jjK.clothAirWave
+    : t * 6.28;
   const breath = Math.sin(t * 2.05);
   const tmpCloth3: [number, number, number] = [0, 0, 0];
 
   // 1. Measure exact live vertical displacement directly from the magnetic anchor vertices on
-  //    the bust tips, sternum, and upper back! Zero duplicated action formulas — it is physically
-  //    impossible for the tank top to desynchronize from the body!
+  //    the bust tips, sternum, and upper back (or exact jjK.pelvisY for Polichinelo so spinePitch
+  //    never contaminates the vertical jump offset!).
   const anchorVerts = [
     cache.sternumVert,
     cache.bustPosVert,
@@ -572,7 +584,9 @@ export function updateTankTopPose(
     cache.backMidVert,
   ];
   let liveShiftY = 0;
-  if (!isLieAny) {
+  if (jjK) {
+    liveShiftY = jjK.pelvisY;
+  } else if (!isLieAny && !armK) {
     let sumDy = 0;
     for (let k = 0; k < anchorVerts.length; k++) {
       const vi = anchorVerts[k];
@@ -608,8 +622,10 @@ export function updateTankTopPose(
       ? lieK.clothSlideY
       : lie2K
       ? lie2K.clothSlideY
+      : armK
+      ? armK.clothSlideY
       : action === 'walk'
-      ? Math.sin(walkPhase * 2 - 0.65) * 2.4
+      ? Math.sin(walkPhase * 2 - 0.65) * 0.55
       : 0;
     const targetWaistLiftY = jumpK
       ? jumpK.clothWaistLiftY
@@ -617,8 +633,10 @@ export function updateTankTopPose(
       ? lieK.clothWaistLiftY
       : lie2K
       ? lie2K.clothWaistLiftY
+      : armK
+      ? armK.clothWaistLiftY
       : action === 'walk'
-      ? Math.sin(walkPhase * 2 - 0.75) * 4.2
+      ? Math.sin(walkPhase * 2 - 0.75) * 2.1
       : 0;
     const targetFlare = jumpK
       ? jumpK.clothBillowR
@@ -626,12 +644,14 @@ export function updateTankTopPose(
       ? lieK.clothBillowR
       : lie2K
       ? lie2K.clothBillowR
+      : armK
+      ? armK.clothBillowR
       : action === 'walk'
-      ? (0.5 + 0.5 * Math.sin(walkPhase * 2 - 0.5)) * 3.2
+      ? (0.5 + 0.5 * Math.sin(walkPhase * 2 - 0.5)) * 1.1
       : 0;
 
     if (rawDt > 1e-4 && rawDt < 0.08) {
-      const velNudge = isLieAny ? 0 : clamp(-bodyVelY * 0.014, -2.5, 3.5);
+      const velNudge = isLieAny || (armK && !isJJ) ? 0 : clamp(-bodyVelY * 0.012, -2.0, 2.8);
       const desiredSlide = clamp(targetSlideY + velNudge * 0.3, -8.5, 16.5);
       cloth._elasticSlideY = lerp(cloth._elasticSlideY, desiredSlide, clamp(dt * 18, 0, 1));
 
@@ -666,6 +686,17 @@ export function updateTankTopPose(
         lie2K.pelvisZ,
         tmpCloth3
       );
+      const spineW = smoothstep(-96, 16, bodyShell.restY[vi]);
+      invertSpineTransform3D(
+        tmpCloth3[0],
+        tmpCloth3[1],
+        tmpCloth3[2],
+        lie2K.spineRoll,
+        lie2K.spinePitch,
+        lie2K.spineYaw,
+        spineW,
+        tmpCloth3
+      );
       locX[vi] = tmpCloth3[0];
       locY[vi] = tmpCloth3[1];
       locZ[vi] = tmpCloth3[2];
@@ -680,6 +711,12 @@ export function updateTankTopPose(
       locX[vi] = bv.x;
       locY[vi] = uy;
       locZ[vi] = uz;
+    } else if (armK && Math.abs(armK.spinePitch) > 1e-4) {
+      const spineW = smoothstep(-96, 16, bodyShell.restY[vi]);
+      invertSpineTransform3D(bv.x, bv.y - liveShiftY, bv.z, 0, armK.spinePitch, 0, spineW, tmpCloth3);
+      locX[vi] = tmpCloth3[0];
+      locY[vi] = tmpCloth3[1];
+      locZ[vi] = tmpCloth3[2];
     } else {
       locX[vi] = bv.x;
       locY[vi] = bv.y - liveShiftY;
@@ -1006,31 +1043,36 @@ export function updateTankTopPose(
 
       let rBody = surfR[r * N_THETA + j];
 
-      // Magnetic Surface-Anchor Lock weight:
-      // Holds neckline (r=0,1), bust tips (r=2..3 on front chest), upper/mid back & armhole rim
-      // within an acceptable magnetic tether distance so the shirt visibly detaches and slides
-      // up/down over the torso without ever slipping off the bust!
-      const rimMag = r === 0 ? 1.0 : r === 1 ? 0.82 : r === 2 ? 0.42 : 0.0;
-      const bustTipMag =
-        cosT > 0.25 && y >= 18 && y <= 38
-          ? gauss(y, 27, 8.5) * gauss(absA, 0.52, 0.34) * 0.72
+      // Strong Magnetic Surface-Anchor Lock weight:
+      // Firmly locks the neckline (r=0..2), full bust cup & sternum (y=12..46), upper back,
+      // and armhole cradle so the tank top NEVER detaches or bounces off the bust during
+      // walking, jumping, or Polichinelo — while the midriff, waist, and hem below the underbust
+      // remain free to sway and float naturally!
+      const rimMag = r === 0 ? 1.0 : r === 1 ? 0.95 : r === 2 ? 0.80 : r === 3 ? 0.52 : 0.0;
+      const bustCupMag =
+        cosT > 0.12 && y >= 10 && y <= 48
+          ? smoothstep(0.12, 0.42, cosT) *
+            smoothstep(10, 20, y) *
+            smoothstep(48, 36, y) *
+            0.96
           : 0.0;
-      const upperBackMag = cosT < -0.25 ? smoothstep(24, 52, y) * 0.72 : 0.0;
-      const armholeMag = Math.abs(sinT) > 0.68 ? smoothstep(0.20, 0.0, vRow) * 0.84 : 0.0;
-      const magW = clamp(Math.max(rimMag, bustTipMag, upperBackMag, armholeMag), 0, 1);
+      const upperBackMag = cosT < -0.20 ? smoothstep(18, 46, y) * 0.90 : 0.0;
+      const armholeMag = Math.abs(sinT) > 0.62 ? smoothstep(0.26, 0.0, vRow) * 0.94 : 0.0;
+      const magW = clamp(Math.max(rimMag, bustCupMag, upperBackMag, armholeMag), 0, 1);
 
       // Whole-shirt magnetic tether vertical slide:
-      // Even the upper neckline/chest slides by 42% of _elasticSlideY, ramping smoothly to 100%
-      // across the bust and torso so the entire tank top glides up and down as a lightweight garment!
-      const slideW = lerp(0.42, 1.0, smoothstep(0.0, 0.26, vRow));
+      // Heavily damped across the magnetically locked neckline & bust cup (<= 10% micro-give)
+      // and smoothly ramps to 100% below the underbust so the hem & waist glide freely!
+      const slideW = lerp(0.08, 1.0, smoothstep(0.14, 0.44, vRow)) * (1 - magW * 0.88);
       const wholeGarmentSlideY = cloth._elasticSlideY * slideW;
 
-      // Whole-torso float & detachment profile:
-      // Starts right below the bust/scapula (vRow >= 0.04) so the ENTIRE mid-torso, waist, and hem
-      // lift together above the waistline during jump flight & descent (not just the bottom hem!).
+      // Midriff, waist, and hem float profile:
+      // Starts cleanly below the underbust (vRow >= 0.24 in front, 0.16 in back) and respects magW
+      // at 96% strength so the bust NEVER separates from the body!
+      const floatStart = cosT > 0.15 ? 0.24 : 0.14;
       const torsoFloatW =
-        (smoothstep(0.04, 0.40, vRow) * 0.66 + smoothstep(0.26, 1.0, vRow) * 0.34) *
-        (1 - magW * 0.78);
+        (smoothstep(floatStart, 0.56, vRow) * 0.62 + smoothstep(0.36, 1.0, vRow) * 0.38) *
+        (1 - magW * 0.96);
 
       const waveY =
         isJump
@@ -1112,9 +1154,9 @@ export function updateTankTopPose(
 
       // Clearance interpolates from magnetic rim to body clearance below + lifts over shorts waistband
       const shortsClearance = shortsEnabled ? smoothstep(-24, -50, yLifted) * 1.85 : 0;
-      // During jump hang-time & free-fall descent, even the upper/mid torso unsticks visibly within the magnetic tether!
+      // Air unstick strictly below the magnetically anchored bust cup (zero outward detachment on bust!)
       const tetherAirUnstick =
-        cloth._elasticFlare * (0.18 * magW + 0.65 * smoothstep(0.03, 0.45, vRow) * (1 - magW * 0.6));
+        cloth._elasticFlare * 0.58 * smoothstep(0.22, 0.62, vRow) * (1 - magW * 0.96);
       const localClearance =
         lerp(baseBodyClearance, magneticRimClearance, magW) + shortsClearance + tetherAirUnstick;
       const minSafeR = rBody + localClearance;
@@ -1173,17 +1215,28 @@ export function updateTankTopPose(
           : cloth._elasticFlare;
       rCloth += waveBillow * torsoFloatW * lerp(0.68, 1.30, looseness);
 
-      const inertiaW = Math.pow(smoothstep(0.10, 1.0, vRow), 1.15) * (1 - magW * 0.8);
+      const inertiaW = Math.pow(smoothstep(0.24, 1.0, vRow), 1.18) * (1 - magW * 0.95);
       const czLifted = spineCenterZ(clamp(yLifted, yBot, yTop));
       let x = sinT * rCloth + swayX * inertiaW;
       let z = czLifted + cosT * rCloth + swayZ * inertiaW + sitPushZ + stridePushZ;
       y = yLifted;
 
       if (action === 'lie2' && lie2K) {
-        applyPelvisTransform3D(
+        const spineW = smoothstep(-96, 16, y);
+        applySpineTransform3D(
           x,
           y,
           z,
+          lie2K.spineRoll,
+          lie2K.spinePitch,
+          lie2K.spineYaw,
+          spineW,
+          tmpCloth3
+        );
+        applyPelvisTransform3D(
+          tmpCloth3[0],
+          tmpCloth3[1],
+          tmpCloth3[2],
           lie2K.bodyRoll,
           lie2K.bodyPitch,
           lie2K.bodyYaw,
@@ -1199,6 +1252,12 @@ export function updateTankTopPose(
         const [ly, lz] = rotAroundPivotX(y, z, -115, 0, lieK.bodyPitch);
         y = ly + lieK.pelvisY;
         z = lz + lieK.pelvisZ;
+      } else if (armK && Math.abs(armK.spinePitch) > 1e-4) {
+        const spineW = smoothstep(-96, 16, y);
+        applySpineTransform3D(x, y, z, 0, armK.spinePitch, 0, spineW, tmpCloth3);
+        x = tmpCloth3[0];
+        y = tmpCloth3[1] + liveShiftY;
+        z = tmpCloth3[2];
       } else {
         y += liveShiftY;
       }
@@ -1233,6 +1292,16 @@ export function updateTankTopPose(
             lie2K.pelvisZ,
             tmpCloth3
           );
+          invertSpineTransform3D(
+            tmpCloth3[0],
+            tmpCloth3[1],
+            tmpCloth3[2],
+            lie2K.spineRoll,
+            lie2K.spinePitch,
+            lie2K.spineYaw,
+            1.0,
+            tmpCloth3
+          );
           return [tmpCloth3[0], tmpCloth3[1], tmpCloth3[2]];
         }
         if (action === 'lie' && lieK) {
@@ -1244,6 +1313,10 @@ export function updateTankTopPose(
             -lieK.bodyPitch
           );
           return [v.x, uy, uz];
+        }
+        if (armK && Math.abs(armK.spinePitch) > 1e-4) {
+          invertSpineTransform3D(v.x, v.y - liveShiftY, v.z, 0, armK.spinePitch, 0, 1.0, tmpCloth3);
+          return [tmpCloth3[0], tmpCloth3[1], tmpCloth3[2]];
         }
         return [v.x, v.y - liveShiftY, v.z];
       };
@@ -1311,10 +1384,20 @@ export function updateTankTopPose(
         let sz = tmpZ[s];
 
         if (action === 'lie2' && lie2K) {
-          applyPelvisTransform3D(
+          applySpineTransform3D(
             sx,
             sy,
             sz,
+            lie2K.spineRoll,
+            lie2K.spinePitch,
+            lie2K.spineYaw,
+            1.0,
+            tmpCloth3
+          );
+          applyPelvisTransform3D(
+            tmpCloth3[0],
+            tmpCloth3[1],
+            tmpCloth3[2],
             lie2K.bodyRoll,
             lie2K.bodyPitch,
             lie2K.bodyYaw,
@@ -1330,6 +1413,11 @@ export function updateTankTopPose(
           const [ly, lz] = rotAroundPivotX(sy, sz, -115, 0, lieK.bodyPitch);
           sy = ly + lieK.pelvisY;
           sz = lz + lieK.pelvisZ;
+        } else if (armK && Math.abs(armK.spinePitch) > 1e-4) {
+          applySpineTransform3D(sx, sy, sz, 0, armK.spinePitch, 0, 1.0, tmpCloth3);
+          sx = tmpCloth3[0];
+          sy = tmpCloth3[1] + liveShiftY;
+          sz = tmpCloth3[2];
         } else {
           sy += liveShiftY;
         }

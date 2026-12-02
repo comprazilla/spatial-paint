@@ -1019,9 +1019,9 @@ function simplifyLowPriorityBodyZones(mesh: RawMesh): RawMesh {
       zoneOf[i] = 2;
       continue;
     }
-    // 3: Torso / back / belly / waist (strictly between hip fold -84 and collar/shoulder 72,
-    // excluding shoulder joints ax >= 45; bust curve protected by dihedral threshold)
-    if (ax < 45 && y > -84 && y < 72) {
+    // 3: Lower torso / belly / waist (strictly between hip fold -84 and lower ribcage +6;
+    // keep upper chest, pectoral tendon, clavicle, axilla unfolding fold & entire scapula protected!)
+    if (ax < 45 && y > -84 && y < 6) {
       zoneOf[i] = 3;
       continue;
     }
@@ -2362,9 +2362,13 @@ export function refineHandRegion(mesh: RawMesh, _xThreshold = 152): RawMesh {
   // and receive our 20 clean structured quad nail sockets in Pass 4 without bloating finger/sole polygons!
   const pass1 = subdivideSelectedTriangles(
     cleaned,
-    (_cx, cy, _cz, acx) => {
+    (_cx, cy, cz, acx) => {
       const isHeadAndNeck = cy >= 80;
-      const isShoulderJoint = acx >= 52 && acx <= 72 && cy >= 18 && cy <= 64;
+      // Full anatomical shoulder girdle: deltoid cap, glenohumeral socket, axilla fold,
+      // posterior scapula unfolding zone & anterior clavicle/pectoral tendon
+      const isShoulderGirdle = acx >= 36 && acx <= 74 && cy >= 6 && cy <= 72;
+      const isScapulaZone = acx >= 12 && acx <= 54 && cy >= 4 && cy <= 68 && cz <= -6;
+      const isClaviclePecZone = acx >= 18 && acx <= 54 && cy >= 34 && cy <= 72 && cz > -6;
       const isElbowJoint = acx >= 100 && acx <= 120 && cy >= -36 && cy <= -6;
       const isWristJoint = acx >= 143 && acx <= 154 && cy >= -92 && cy <= -56;
       const isHipFold = acx < 68 && cy <= -90 && cy >= -120;
@@ -2372,7 +2376,9 @@ export function refineHandRegion(mesh: RawMesh, _xThreshold = 152): RawMesh {
       const isAnkleJoint = acx < 68 && cy <= -362 && cy >= -384;
       return (
         isHeadAndNeck ||
-        isShoulderJoint ||
+        isShoulderGirdle ||
+        isScapulaZone ||
+        isClaviclePecZone ||
         isElbowJoint ||
         isWristJoint ||
         isHipFold ||
@@ -2383,12 +2389,14 @@ export function refineHandRegion(mesh: RawMesh, _xThreshold = 152): RawMesh {
     0.52
   );
 
-  // Pass 2: High-density anatomical face polygons across jawline, cheeks, chin, eyes, nose, lips & forehead
+  // Pass 2: High-density face polygons + hidden reserve polygons tucked in the axilla/lateral-scapula fold
+  // so raising the arms 130° overhead unfolds smoothly with zero pinching or stretched triangles!
   const pass2 = subdivideSelectedTriangles(
     pass1,
     (_cx, cy, cz, acx) => {
       const isSculptedFace = acx < 24.5 && cy >= 96.0 && cy <= 160.0 && cz >= 4.0;
-      return isSculptedFace;
+      const isAxillaReserveFold = acx >= 42 && acx <= 66 && cy >= 14 && cy <= 46;
+      return isSculptedFace || isAxillaReserveFold;
     },
     0.42
   );
@@ -2396,9 +2404,9 @@ export function refineHandRegion(mesh: RawMesh, _xThreshold = 152): RawMesh {
   // Pass 3: Tangential relaxation + Taubin smoothing -> Reference 3D Polygon Face Sculpt -> final silky polish
   relaxMeshTangential(
     pass2,
-    (v) => v.y >= 82,
+    (v) => v.y >= 82 || (Math.abs(v.x) >= 34 && Math.abs(v.x) <= 72 && v.y >= 8 && v.y <= 70),
     3,
-    0.34
+    0.30
   );
   smoothHeadSilhouetteTaubin(pass2, 5);
   applyReferenceFaceSculpt(pass2);
@@ -2435,7 +2443,10 @@ export function buildSelectiveSuaveCC(mesh: RawMesh): RawMesh {
       const isHeadAndNeck = cy >= 80;
       const isFingers = (acx >= 162 || (acx >= 152 && cz > 4)) && cy > -150 && cy < 25;
       const isAnkleAndToes = acx < 68 && ((cy <= -358 && cy >= -386) || (cy <= -386 && cz >= 10));
-      const isShoulder = acx >= 50 && acx <= 74 && cy >= 16 && cy <= 66;
+      const isShoulder =
+        (acx >= 36 && acx <= 74 && cy >= 6 && cy <= 72) ||
+        (acx >= 12 && acx <= 54 && cy >= 4 && cy <= 68 && cz <= -6) ||
+        (acx >= 18 && acx <= 54 && cy >= 34 && cy <= 72 && cz > -6);
       const isElbow = acx >= 98 && acx <= 122 && cy >= -38 && cy <= -4;
       const isHip = acx < 68 && cy <= -86 && cy >= -124;
       const isKnee = acx < 68 && cy <= -208 && cy >= -252;
@@ -2444,23 +2455,28 @@ export function buildSelectiveSuaveCC(mesh: RawMesh): RawMesh {
     0.55
   );
 
-  // Pass 2: Extra silky detail strictly on the sculpted face & knee/elbow caps
+  // Pass 2: Extra silky detail strictly on the sculpted face, axilla reserve fold & knee/elbow caps
   const pass2 = subdivideSelectedTriangles(
     pass1,
     (_cx, cy, cz, acx) => {
       const isFrontFace = acx < 24.5 && cy >= 96 && cy <= 160 && cz >= 4.0;
+      const isAxillaReserveFold = acx >= 42 && acx <= 66 && cy >= 14 && cy <= 46;
       const isKneeAndElbowCap =
         (acx < 68 && cy <= -220 && cy >= -240) || (acx >= 104 && acx <= 116 && cy >= -30 && cy <= -12);
-      return isFrontFace || isKneeAndElbowCap;
+      return isFrontFace || isAxillaReserveFold || isKneeAndElbowCap;
     },
     0.44
   );
 
   relaxMeshTangential(
     pass2,
-    (v) => v.y >= 82 || Math.abs(v.x) >= 152 || v.y <= -360,
+    (v) =>
+      v.y >= 82 ||
+      Math.abs(v.x) >= 152 ||
+      v.y <= -360 ||
+      (Math.abs(v.x) >= 34 && Math.abs(v.x) <= 72 && v.y >= 8 && v.y <= 70),
     3,
-    0.34
+    0.30
   );
   smoothHeadSilhouetteTaubin(pass2, 6);
   applyReferenceFaceSculpt(pass2);
@@ -2669,13 +2685,22 @@ function smoothScalarOnSubset(
 }
 
 function createEmptySideRig(side: 1 | -1): HandSideRig {
+  const shoulder: Vec3 = [side * 64, 24, -15];
+  const elbow: Vec3 = [side * 111, -22, -17];
+  const wrist: Vec3 = [side * 150, -74, 5];
+  const armAxis = vNorm(vSub(elbow, shoulder));
+  const forearmAxis = vNorm(vSub(wrist, elbow));
+  let elbowAxis = vCross(armAxis, forearmAxis);
+  elbowAxis = vLen(elbowAxis) > 0.05 ? vNorm(elbowAxis) : [-1, 0, 0];
   return {
     side,
-    shoulder: [side * 64, 24, -15],
-    elbow: [side * 111, -22, -17],
-    wrist: [side * 150, -74, 5],
+    shoulder,
+    elbow,
+    wrist,
     palm: [side * 162, -89, 10],
-    forearmAxis: vNorm([side * 39, -52, 22]),
+    forearmAxis,
+    armAxis,
+    elbowAxis,
     handFwd: vNorm([side * 0.675, -0.732, 0.092]),
     handLat: [0, 0.09, 0.995],
     palmIn: vNorm([-side * 0.736, -0.676, 0.033]),
@@ -2919,7 +2944,8 @@ export function bakeBodyAndHandRig(
         const v = nbrs[k].to;
         if (visited[v] || isLegTopo[v] || isDisconnectedNail[v]) continue;
         const sx = restX[v] * side;
-        if (sx > 48 && restY[v] > -145 && restY[v] < 80) {
+        const yv = restY[v];
+        if ((sx > 48 && yv > -145 && yv < 80) || (sx > 43 && yv > 18 && yv < 76)) {
           visited[v] = 1;
           queue.push(v);
         }
@@ -2967,7 +2993,8 @@ export function bakeBodyAndHandRig(
       const vi = armVerts[i];
       const sx = restX[vi] * side;
       const y = restY[vi];
-      if (sx >= 58 && sx <= 72 && y > -10 && y < 62) shoulderSlice.push(vi);
+      // True anatomical glenohumeral socket ring right under the acromion (y~74) & above axilla (y~27)
+      if (sx >= 46 && sx <= 58 && y >= 34 && y <= 72) shoulderSlice.push(vi);
       if (sx >= 104 && sx <= 118 && y > -45 && y < 10) elbowSlice.push(vi);
       if (sx >= 145 && sx <= 152 && y > -95 && y < -45) wristSlice.push(vi);
       if (sx >= 153 && sx <= 170 && y > -108 && y < -68) palmSlice.push(vi);
@@ -2979,7 +3006,9 @@ export function bakeBodyAndHandRig(
     }
 
     rig.shoulder = avgOf(shoulderSlice, rig.shoulder);
-    rig.shoulder[1] = Math.min(rig.shoulder[1] + 10, 44);
+    // Seat humeral head at true anatomical center directly beneath the acromion (y ~ 57.5, ~17mm under shoulder top y=74.8)
+    // so the rotated outer deltoid meets the trapezius/acromion seamlessly with ZERO V-notch or Barbie-doll slot!
+    rig.shoulder[1] = clamp(rig.shoulder[1] + 7.0, 56.5, 58.5);
     rig.elbow = avgOf(elbowSlice, rig.elbow);
     rig.wrist = avgOf(wristSlice, rig.wrist);
     rig.palm = avgOf(palmSlice, rig.palm);
@@ -2989,25 +3018,73 @@ export function bakeBodyAndHandRig(
     const elToWr = vSub(rig.wrist, rig.elbow);
     const elLen = vLen(elToWr) || 1;
     const armAxis = vNorm(shToEl);
+    rig.armAxis = armAxis;
+    let elbowAxis = vCross(armAxis, rig.forearmAxis);
+    if (vLen(elbowAxis) < 0.05) {
+      elbowAxis = [-1, 0, 0];
+    } else {
+      elbowAxis = vNorm(elbowAxis);
+      if (vCross(elbowAxis, rig.forearmAxis)[2] < 0) {
+        elbowAxis = vScale(elbowAxis, -1);
+      }
+    }
+    rig.elbowAxis = elbowAxis;
+
+    const shXAbs = Math.abs(rig.shoulder[0]);
+    const shY = rig.shoulder[1];
 
     for (let i = 0; i < armVerts.length; i++) {
       const vi = armVerts[i];
       const p: Vec3 = [restX[vi], restY[vi], restZ[vi]];
       const sx = restX[vi] * side;
-      const relSh = vDot(vSub(p, rig.shoulder), armAxis);
       const relEl = vDot(vSub(p, rig.elbow), rig.forearmAxis);
       const relWr = vDot(vSub(p, rig.wrist), rig.forearmAxis);
 
-      armWeight[vi] = smoothstep(50, 76, sx) * smoothstep(-10, 18, relSh + 22);
+      // Glenoid capsule coordinate aligned with the humerus axis (0.76, -0.65):
+      // Keeps the superior trapezius/acromion (above humeral head) gliding smoothly with the clavicle
+      // instead of plunging downward into a notch, while unfolding the hidden axilla web seamlessly below!
+      const dGlen = (sx - shXAbs) * 0.76 + (restY[vi] - shY) * -0.65;
+      const lateralGuard = smoothstep(35.0, 50.0, sx);
+      armWeight[vi] = lateralGuard * smoothstep(-14.0, 18.0, dGlen);
       forearmWeight[vi] = smoothstep(-10, 14, relEl);
       forearmTwist[vi] = smoothstep(0.08 * elLen, 0.96 * elLen, relEl);
       wristWeight[vi] = smoothstep(-9, 10, relWr);
     }
 
-    // Smooth forearm/wrist transition weights across edges for C1 bend continuity
-    smoothScalarOnSubset(wristWeight, adj, armVerts, 2, 0.45);
-    smoothScalarOnSubset(forearmTwist, adj, armVerts, 2, 0.45);
-    smoothScalarOnSubset(forearmWeight, adj, armVerts, 2, 0.45);
+    // Smooth shoulder, forearm & wrist transition weights ONLY inside each joint capsule
+    // so the entire humerus shaft (dGlen > 20 || sx > 74), hand & nail-bed cuticle remain 100% rigid at 1.0!
+    const shoulderSmoothVerts: number[] = [];
+    const wristSmoothVerts: number[] = [];
+    const forearmTwistSmoothVerts: number[] = [];
+    const forearmSmoothVerts: number[] = [];
+    for (let i = 0; i < armVerts.length; i++) {
+      const vi = armVerts[i];
+      const sx = restX[vi] * side;
+      const dGlen = (sx - shXAbs) * 0.76 + (restY[vi] - shY) * -0.65;
+      if (dGlen <= 20.0 && sx <= 74) shoulderSmoothVerts.push(vi);
+      const p: Vec3 = [restX[vi], restY[vi], restZ[vi]];
+      const relEl = vDot(vSub(p, rig.elbow), rig.forearmAxis);
+      const relWr = vDot(vSub(p, rig.wrist), rig.forearmAxis);
+      if (relWr <= 14) wristSmoothVerts.push(vi);
+      if (relEl <= elLen + 6) forearmTwistSmoothVerts.push(vi);
+      if (relEl <= 18) forearmSmoothVerts.push(vi);
+    }
+    smoothScalarOnSubset(armWeight, adj, shoulderSmoothVerts, 10, 0.5);
+    smoothScalarOnSubset(wristWeight, adj, wristSmoothVerts, 2, 0.45);
+    smoothScalarOnSubset(forearmTwist, adj, forearmTwistSmoothVerts, 2, 0.45);
+    smoothScalarOnSubset(forearmWeight, adj, forearmSmoothVerts, 2, 0.45);
+    for (let i = 0; i < armVerts.length; i++) {
+      const vi = armVerts[i];
+      const sx = restX[vi] * side;
+      const dGlen = (sx - shXAbs) * 0.76 + (restY[vi] - shY) * -0.65;
+      if (dGlen > 20.0 || sx > 74) armWeight[vi] = 1;
+      const p: Vec3 = [restX[vi], restY[vi], restZ[vi]];
+      const relEl = vDot(vSub(p, rig.elbow), rig.forearmAxis);
+      const relWr = vDot(vSub(p, rig.wrist), rig.forearmAxis);
+      if (relWr > 14) wristWeight[vi] = 1;
+      if (relEl > elLen + 6) forearmTwist[vi] = 1;
+      if (relEl > 18) forearmWeight[vi] = 1;
+    }
 
     if (wristSlice.length < 4) return rig;
 
@@ -3991,6 +4068,38 @@ export function bakeBodyAndHandRig(
     }
   }
 
+  // Precompute flat CSR adjacency for real-time Pose-Space Shoulder/Axilla/Scapula Surface Rebuild (zero allocs!)
+  const seamVertList: number[] = [];
+  const seamWeightList: number[] = [];
+  const seamNbrList: number[] = [];
+  const seamOffsets: number[] = [0];
+  for (let i = 0; i < V; i++) {
+    if (isLegTopo[i] || isDisconnectedNail[i]) continue;
+    const ax = Math.abs(restX[i]);
+    const y = restY[i];
+    const z = restZ[i];
+    // Protect bust cup (front z > 4 && ax < 46 && y < 46) and neck (ax < 22 || y > 84)
+    const bustGuard = z > 4 && y < 46 ? smoothstep(36, 50, ax) : 1;
+    const w =
+      smoothstep(22, 38, ax) *
+      smoothstep(86, 66, ax) *
+      smoothstep(2, 18, y) *
+      smoothstep(86, 68, y) *
+      bustGuard;
+    if (w <= 0.02 || adj[i].length < 2) continue;
+    seamVertList.push(i);
+    seamWeightList.push(w);
+    const nbrs = adj[i];
+    for (let k = 0; k < nbrs.length; k++) {
+      seamNbrList.push(nbrs[k].to);
+    }
+    seamOffsets.push(seamNbrList.length);
+  }
+  const shoulderSeamVerts = new Int32Array(seamVertList);
+  const shoulderSeamWeight = new Float32Array(seamWeightList);
+  const shoulderSeamNbrOffset = new Int32Array(seamOffsets);
+  const shoulderSeamNbrs = new Int32Array(seamNbrList);
+
   const handStats: HandTopologyStats = {
     handVertices: totalHandVertices,
     handFaces: handFacesCount,
@@ -4024,6 +4133,10 @@ export function bakeBodyAndHandRig(
     legNegX,
     face,
     nailFaceTag,
+    shoulderSeamVerts,
+    shoulderSeamWeight,
+    shoulderSeamNbrOffset,
+    shoulderSeamNbrs,
     handStats,
   };
 }

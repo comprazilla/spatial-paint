@@ -13,7 +13,7 @@ import type {
 } from './types';
 
 export const DEFAULT_SKIN_LAYER: SkinLayerState = {
-  style: 'fortiche',
+  style: 'pbr',
   thickness: 0.35,
   skinTone: 'dourada',
   eyeColor: 'safira',

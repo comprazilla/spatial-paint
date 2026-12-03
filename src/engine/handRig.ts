@@ -437,7 +437,7 @@ export function applyReferenceFaceSculpt(mesh: RawMesh): void {
 /**
  * Internal helper: manifold, T-junction-free selective Loop subdivision on any subset of triangles.
  */
-function subdivideSelectedTriangles(
+export function subdivideSelectedTriangles(
   mesh: RawMesh,
   selectFace: (cx: number, cy: number, cz: number, acx: number) => boolean,
   smoothK = 0.42
@@ -676,7 +676,7 @@ function subdivideSelectedTriangles(
  * Slides interior vertices strictly along their local surface tangent plane so stretched
  * sliver triangles become clean isotropic polygons without losing volume or silhouette.
  */
-function relaxMeshTangential(
+export function relaxMeshTangential(
   mesh: RawMesh,
   inZone: (v: Vertex3D) => boolean,
   passes = 3,
@@ -853,7 +853,7 @@ function sculptAnatomicalEars(mesh: RawMesh): void {
  * cranium dome, forehead, temples, jawline, and outer ears so the head silhouette has ZERO
  * angular polygon corners while keeping eye openings, mouth opening, and nose bridge crisp.
  */
-function smoothHeadSilhouetteTaubin(mesh: RawMesh, passes = 4): void {
+export function smoothHeadSilhouetteTaubin(mesh: RawMesh, passes = 4): void {
   const V = mesh.verts.length;
   const F = mesh.faces.length;
   const nbrs: Array<Set<number>> = Array.from({ length: V }, () => new Set());
@@ -1271,7 +1271,7 @@ function simplifyLowPriorityBodyZones(mesh: RawMesh): RawMesh {
  *   - The high-curvature mid-face zone (under-eyes, cheekbones, nose)
  *   - Fine articulated fingers & toes (where compact triangles deform tightly)
  */
-function convertHybridZonesToQuads(mesh: RawMesh): void {
+export function convertHybridZonesToQuads(mesh: RawMesh): void {
   const verts = mesh.verts;
   const faces = mesh.faces;
   const F = faces.length;
@@ -2425,6 +2425,52 @@ export function refineHandRegion(mesh: RawMesh, _xThreshold = 152): RawMesh {
   rebuildDigitTipsAndNails(pass2);
 
   return pass2;
+}
+
+/**
+ * Lightweight 5-Stage Anatomical T-Pose Retopology (~7,800 hybrid Quad+Tri polygons):
+ * - Obeys 100% of `docs/01_MESH_CONSTRUCTION_AND_ANATOMY_RULES.md`:
+ *   0. `simplifyLowPriorityBodyZones` (manifold link-condition edge collapse on low-priority tubes)
+ *   1. Single-pass anti-T-junction `subdivideSelectedTriangles` on head/face & shoulder/scapula/axilla girdle
+ *   2. `relaxMeshTangential` + `smoothHeadSilhouetteTaubin` + `applyReferenceFaceSculpt`
+ *   3. `sculptAnatomicalEars` + `convertHybridZonesToQuads` (Quads on cranium/body + Triangles on mid-face/digits)
+ *   4. `rebuildDigitTipsAndNails` (all 20 anatomical digits with raycasted nail sockets)
+ */
+export function refineLightweightAnatomicalTPoseBase(mesh: RawMesh): RawMesh {
+  const cleaned = simplifyLowPriorityBodyZones(mesh);
+
+  const pass1 = subdivideSelectedTriangles(
+    cleaned,
+    (_cx, cy, cz, acx) => {
+      const isFrontFaceAndEars = cy >= 84 && (cz >= -6 || acx >= 20);
+      const isShoulderGirdle = acx >= 38 && acx <= 70 && cy >= 14 && cy <= 64;
+      const isScapulaAxilla = acx >= 22 && acx <= 56 && cy >= 12 && cy <= 60 && cz <= -4;
+      return isFrontFaceAndEars || isShoulderGirdle || isScapulaAxilla;
+    },
+    0.5
+  );
+
+  relaxMeshTangential(
+    pass1,
+    (v) => v.y >= 82 || (Math.abs(v.x) >= 34 && Math.abs(v.x) <= 72 && v.y >= 8 && v.y <= 70),
+    3,
+    0.3
+  );
+  smoothHeadSilhouetteTaubin(pass1, 5);
+  applyReferenceFaceSculpt(pass1);
+  relaxMeshTangential(
+    pass1,
+    (v) => v.y >= 94 && v.z >= 6,
+    2,
+    0.22
+  );
+  smoothHeadSilhouetteTaubin(pass1, 2);
+
+  sculptAnatomicalEars(pass1);
+  convertHybridZonesToQuads(pass1);
+  rebuildDigitTipsAndNails(pass1);
+
+  return pass1;
 }
 
 /**

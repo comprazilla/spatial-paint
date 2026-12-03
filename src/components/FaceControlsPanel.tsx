@@ -10,12 +10,26 @@ import type {
   SkinToneId,
 } from '../engine/types';
 
+export type FaceModelOption =
+  | 'original'
+  | 'anime2k'
+  | 'anime2k_paint'
+  | 'anime2k_sculpt'
+  | 'anime2k_vector';
+
 interface FaceControlsPanelProps {
   facePose: FacePoseState;
   skinLayer: SkinLayerState;
   cameraFocus: CameraFocusId;
   breathEnabled: boolean;
   showRebuildOverlay: boolean;
+  faceModelOption?: FaceModelOption;
+  showFacePaint3D?: boolean;
+  showFace2DOverlay?: boolean;
+  onSelectFaceModel?: (option: FaceModelOption) => void;
+  onToggleFacePaint3D?: () => void;
+  onToggleFace2DOverlay?: () => void;
+  onOpenV2Lab?: () => void;
   onSelectExpression: (preset: Exclude<FaceExpressionId, 'personalizada'>) => void;
   onChangeField: (
     field: Exclude<keyof FacePoseState, 'preset' | 'autoBlink'>,
@@ -30,6 +44,7 @@ interface FaceControlsPanelProps {
 }
 
 const SKIN_STYLE_BUTTONS: Array<{ id: SkinStyleId; label: string }> = [
+  { id: 'pbr', label: 'PBR Real' },
   { id: 'fortiche', label: 'Fortiche' },
   { id: 'humana', label: 'Humana' },
   { id: 'anime', label: 'Anime' },
@@ -55,6 +70,13 @@ export function FaceControlsPanel({
   cameraFocus,
   breathEnabled,
   showRebuildOverlay,
+  faceModelOption = 'original',
+  showFacePaint3D = true,
+  showFace2DOverlay = false,
+  onSelectFaceModel,
+  onToggleFacePaint3D,
+  onToggleFace2DOverlay,
+  onOpenV2Lab,
   onSelectExpression,
   onChangeField,
   onChangeSkin,
@@ -64,8 +86,133 @@ export function FaceControlsPanel({
   onResetFace,
   onFocusCamera,
 }: FaceControlsPanelProps) {
+  const isAnime2K = faceModelOption !== 'original';
+
   return (
     <div className="space-y-2.5">
+      {/* Opções de Rosto / Modelo Anatômico */}
+      <div className="p-2.5 rounded-xl bg-slate-900/[0.04] dark:bg-white/[0.04] border border-slate-900/10 dark:border-white/10 space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-teal-500" />
+            Opções de Rosto
+          </span>
+          {onOpenV2Lab && (
+            <button
+              type="button"
+              onClick={onOpenV2Lab}
+              className="text-[10px] font-bold text-teal-600 dark:text-teal-400 hover:underline cursor-pointer"
+            >
+              Abrir Lab 2D V2
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => onSelectFaceModel?.('original')}
+            className={`py-2 px-2 rounded-lg text-[10.5px] font-semibold transition-all text-left flex flex-col cursor-pointer border ${
+              faceModelOption === 'original'
+                ? 'bg-slate-900 text-white dark:bg-sky-600 dark:text-white border-transparent shadow-xs'
+                : 'bg-slate-900/[0.04] dark:bg-white/[0.06] border-slate-900/10 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:bg-slate-900/8 dark:hover:bg-white/10'
+            }`}
+          >
+            <span className="font-bold flex items-center justify-between">
+              Base Original
+              {faceModelOption === 'original' && (
+                <span className="w-1.5 h-1.5 rounded-full bg-sky-300" />
+              )}
+            </span>
+            <span className="text-[9px] opacity-75 font-normal">Fortiche / Arcane</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectFaceModel?.('anime2k_paint')}
+            className={`py-2 px-2 rounded-lg text-[10.5px] font-semibold transition-all text-left flex flex-col cursor-pointer border ${
+              faceModelOption === 'anime2k' || faceModelOption === 'anime2k_paint'
+                ? 'bg-teal-600 text-white border-transparent shadow-xs'
+                : 'bg-slate-900/[0.04] dark:bg-white/[0.06] border-slate-900/10 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:bg-slate-900/8 dark:hover:bg-white/10'
+            }`}
+          >
+            <span className="font-bold flex items-center justify-between">
+              Anime 2K Pintado
+              {(faceModelOption === 'anime2k' || faceModelOption === 'anime2k_paint') && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-300" />
+              )}
+            </span>
+            <span className="text-[9px] opacity-75 font-normal">Remesh 1650 + 3D UV</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectFaceModel?.('anime2k_sculpt')}
+            className={`py-2 px-2 rounded-lg text-[10.5px] font-semibold transition-all text-left flex flex-col cursor-pointer border ${
+              faceModelOption === 'anime2k_sculpt'
+                ? 'bg-purple-600 text-white border-transparent shadow-xs'
+                : 'bg-slate-900/[0.04] dark:bg-white/[0.06] border-slate-900/10 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:bg-slate-900/8 dark:hover:bg-white/10'
+            }`}
+          >
+            <span className="font-bold flex items-center justify-between">
+              Anime 2K Só 3D
+              {faceModelOption === 'anime2k_sculpt' && (
+                <span className="w-1.5 h-1.5 rounded-full bg-purple-300" />
+              )}
+            </span>
+            <span className="text-[9px] opacity-75 font-normal">Só Escultura (Sem UV)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectFaceModel?.('anime2k_vector')}
+            className={`py-2 px-2 rounded-lg text-[10.5px] font-semibold transition-all text-left flex flex-col cursor-pointer border ${
+              faceModelOption === 'anime2k_vector'
+                ? 'bg-amber-600 text-white border-transparent shadow-xs'
+                : 'bg-slate-900/[0.04] dark:bg-white/[0.06] border-slate-900/10 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:bg-slate-900/8 dark:hover:bg-white/10'
+            }`}
+          >
+            <span className="font-bold flex items-center justify-between">
+              Anime 2K Traço 2D
+              {faceModelOption === 'anime2k_vector' && (
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-300" />
+              )}
+            </span>
+            <span className="text-[9px] opacity-75 font-normal">Overlay Vetor 2D</span>
+          </button>
+        </div>
+
+        {isAnime2K && (
+          <div className="flex items-center gap-1 pt-1.5 border-t border-slate-900/10 dark:border-white/10">
+            {onToggleFacePaint3D && (
+              <button
+                type="button"
+                onClick={onToggleFacePaint3D}
+                className={`flex-1 py-1 rounded-md text-[10px] font-bold transition-colors cursor-pointer ${
+                  showFacePaint3D
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-slate-900/[0.06] dark:bg-white/[0.08] text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Pintura 3D {showFacePaint3D ? 'ON' : 'OFF'}
+              </button>
+            )}
+            {onToggleFace2DOverlay && (
+              <button
+                type="button"
+                onClick={onToggleFace2DOverlay}
+                className={`flex-1 py-1 rounded-md text-[10px] font-bold transition-colors cursor-pointer ${
+                  showFace2DOverlay
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-slate-900/[0.06] dark:bg-white/[0.08] text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Traço Vetor {showFace2DOverlay ? 'ON' : 'OFF'}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
       {/* Camada 1: Wearable Skin Shell (over untouched Camada 0 base mesh) */}
       <div>
         <div className="flex items-center justify-between mb-1.5">
@@ -75,7 +222,7 @@ export function FaceControlsPanel({
           <Layers className="w-3.5 h-3.5 text-teal-500" />
         </div>
 
-        <div className="grid grid-cols-3 gap-1 mb-2">
+        <div className="grid grid-cols-4 gap-1 mb-2">
           {SKIN_STYLE_BUTTONS.map((st) => (
             <button
               key={st.id}

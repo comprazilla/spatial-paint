@@ -88,10 +88,10 @@ export const HAIR_PALETTES: Record<HairColorId, HairPalette> = {
   platinado: {
     label: 'Platinado Prata',
     swatch: '#d6dde9',
-    lit: [250, 252, 255],
-    mid: [208, 216, 232],
-    shd: [146, 156, 180],
-    deep: [88, 96, 120],
+    lit: [248, 250, 254],
+    mid: [198, 204, 214],
+    shd: [134, 142, 156],
+    deep: [72, 78, 94],
     spec: [255, 255, 255],
     tie: [78, 88, 112],
     roughness: 0.46,
@@ -535,7 +535,8 @@ function addHairTie(mb: MeshBuilder, center: Vec3, radius: number, tubeR: number
  */
 function addPaintedBangs(mb: MeshBuilder, style: HairStyleId, vol: number) {
   const isPony = style === 'rabo';
-  const sideDrop = style === 'curto' ? 98 : style === 'longo' ? 62 : style === 'rabo' ? 104 : 84;
+  const isBob = style === 'curto' || style === 'chanel2k';
+  const sideDrop = isBob ? 98 : style === 'longo' ? 62 : style === 'rabo' ? 104 : 84;
   const bangLift = vol * 1.4;
 
   // Main flattering diagonal curtain bang sweeping from off-center part (+6) gracefully over forehead & left temple
@@ -710,8 +711,13 @@ function addPaintedBangs(mb: MeshBuilder, style: HairStyleId, vol: number) {
  * CRITICAL: theta spans ONLY from right temple (+0.42*PI) around the BACK (PI) to left temple (+1.58*PI)
  * so the character's face (theta = 0) stays 100% open and framed cleanly!
  */
-function addPaintedCurtain(mb: MeshBuilder, style: 'curto' | 'medio' | 'longo', vol: number) {
-  const tipYBase = style === 'curto' ? 94 : style === 'medio' ? 54 : 6;
+function addPaintedCurtain(
+  mb: MeshBuilder,
+  style: 'curto' | 'medio' | 'longo' | 'chanel2k',
+  vol: number
+) {
+  const isBob = style === 'curto' || style === 'chanel2k';
+  const tipYBase = isBob ? 94 : style === 'medio' ? 54 : 6;
   const segs = style === 'longo' ? 13 : style === 'medio' ? 10 : 8;
   const volOut = vol * 4.0;
 
@@ -732,7 +738,7 @@ function addPaintedCurtain(mb: MeshBuilder, style: 'curto' | 'medio' | 'longo', 
     const midZ = -6.5 + cosT * (37.0 + volOut * 0.8);
 
     const tipR =
-      style === 'curto'
+      isBob
         ? 26.8 + volOut * 0.5
         : style === 'medio'
         ? 36.2 + volOut * 1.0
@@ -741,10 +747,10 @@ function addPaintedCurtain(mb: MeshBuilder, style: 'curto' | 'medio' | 'longo', 
     const tipX = sinT * tipR;
     const tipZ =
       -10.0 +
-      cosT * (style === 'curto' ? 28.0 : style === 'medio' ? 32.5 : 34.5) -
-      backFactor * (style === 'curto' ? 2.5 : 7.0);
+      cosT * (isBob ? 28.0 : style === 'medio' ? 32.5 : 34.5) -
+      backFactor * (isBob ? 2.5 : 7.0);
     // Gentle curved U-hem: slightly longer at center back, tapering smoothly toward temples
-    const tipY = tipYBase + (1.0 - backFactor) * (style === 'curto' ? 8 : 14);
+    const tipY = tipYBase + (1.0 - backFactor) * (isBob ? 8 : 14);
 
     const pts: Vec3[] = [
       { x: rootPt.x * 0.96, y: rootPt.y - 0.8, z: rootPt.z * 0.96 },
@@ -776,13 +782,13 @@ function addPaintedCurtain(mb: MeshBuilder, style: 'curto' | 'medio' | 'longo', 
         pts,
         widthRoot: 13.0,
         widthMid: 17.5,
-        widthTip: style === 'curto' ? 14.0 : 16.0,
+        widthTip: isBob ? 14.0 : 16.0,
         cup: 1.1,
         segs,
         strip: 0,
         flipU: i % 2 === 1,
         layerShade: 0.88,
-        swayScale: style === 'curto' ? 0.35 : style === 'medio' ? 0.62 : 0.85,
+        swayScale: isBob ? 0.35 : style === 'medio' ? 0.62 : 0.85,
         phase: i * 0.55,
         zone: 2,
       },
@@ -807,11 +813,11 @@ function addPaintedCurtain(mb: MeshBuilder, style: 'curto' | 'medio' | 'longo', 
     const shoulderX = sinT * (35.0 + flare);
     const shoulderZ = -6.0 + cosT * (39.2 + flare);
 
-    const lengthJitter = Math.sin(i * 2.15 + 0.4) * (style === 'curto' ? 3.2 : 5.5);
-    const tipY = tipYBase - 4 + lengthJitter + (1.0 - backFactor) * (style === 'curto' ? 9 : 16);
+    const lengthJitter = Math.sin(i * 2.15 + 0.4) * (isBob ? 3.2 : 5.5);
+    const tipY = tipYBase - 4 + lengthJitter + (1.0 - backFactor) * (isBob ? 9 : 16);
 
     const tipR =
-      style === 'curto'
+      isBob
         ? 27.5 + volOut * 0.6
         : style === 'medio'
         ? 37.0 + volOut * 1.05
@@ -819,8 +825,8 @@ function addPaintedCurtain(mb: MeshBuilder, style: 'curto' | 'medio' | 'longo', 
     const tipX = sinT * tipR + Math.cos(i * 1.8) * 1.4;
     const tipZ =
       -10.0 +
-      cosT * (style === 'curto' ? 29.0 : style === 'medio' ? 33.5 : 35.8) -
-      backFactor * (style === 'curto' ? 2.8 : 8.5);
+      cosT * (isBob ? 29.0 : style === 'medio' ? 33.5 : 35.8) -
+      backFactor * (isBob ? 2.8 : 8.5);
 
     const pts: Vec3[] = [
       { x: rootPt.x * 0.97, y: rootPt.y - 0.4, z: rootPt.z * 0.97 },
@@ -854,14 +860,14 @@ function addPaintedCurtain(mb: MeshBuilder, style: 'curto' | 'medio' | 'longo', 
         pts,
         widthRoot: 9.8,
         widthMid: 14.0,
-        widthTip: style === 'curto' ? 11.4 : 12.8,
+        widthTip: isBob ? 11.4 : 12.8,
         cup: 1.2,
         segs,
         strip: 1,
         flipU: i % 2 === 0,
         twist: sinT * -0.08,
         layerShade: 1.0,
-        swayScale: style === 'curto' ? 0.4 : style === 'medio' ? 0.72 : 0.94,
+        swayScale: isBob ? 0.4 : style === 'medio' ? 0.72 : 0.94,
         phase: i * 0.72 + 0.4,
         zone: 2,
       },
@@ -885,13 +891,13 @@ function addPaintedCurtain(mb: MeshBuilder, style: 'curto' | 'medio' | 'longo', 
 
     const tipY = tipYBase - 5 + (i % 2 === 0 ? 8 : -2) + (1 - backFactor) * 14;
     const tipR =
-      style === 'curto'
+      isBob
         ? 30.8 + volOut * 0.7
         : style === 'medio'
         ? 41.8 + volOut * 1.25
         : 44.0 + volOut * 1.4;
     const tipX = sinT * tipR;
-    const tipZ = -10.0 + cosT * (style === 'curto' ? 30.5 : 36.5) - backFactor * 9.0;
+    const tipZ = -10.0 + cosT * (isBob ? 30.5 : 36.5) - backFactor * 9.0;
 
     addPaintedCard(
       mb,
@@ -910,7 +916,7 @@ function addPaintedCurtain(mb: MeshBuilder, style: 'curto' | 'medio' | 'longo', 
         strip: 3,
         flipU: i % 2 === 1,
         layerShade: 1.04,
-        swayScale: style === 'curto' ? 0.5 : 0.96,
+        swayScale: isBob ? 0.5 : 0.96,
         phase: i * 1.1 + 0.8,
         zone: 2,
       },

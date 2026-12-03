@@ -5,10 +5,19 @@ import { clamp, DEFAULT_SKIN_LAYER, gauss, lerp, smoothstep } from './deform';
 import { DEFAULT_HAIR_LAYER, HAIR_PALETTES, type HairShell } from './hairLayer';
 import { DEFAULT_FACE_POSE } from './handRig';
 import { ALL_ISOLATION_PARTS, faceMatchesIsolation } from './meshEngine';
-import { PALETTES, resolveLayeredPalette, type RenderOptions } from './renderer2d';
+import {
+  applyFaceArtProfileToPalette,
+  PALETTES,
+  resolveLayeredPalette,
+  type FaceArtProfile,
+  type RenderOptions,
+} from './renderer2d';
 import type { ScalpShell } from './scalpLayer';
 import { DEFAULT_SHORTS_LAYER, SHORTS_PALETTES, type ShortsShell } from './shortsLayer';
 import type { IsolationPart, MeshShell, PaletteKey, SkinLayerState, StudioPalette } from './types';
+import { Chanel2KHairPbr3D } from './chanel2kHairPbr3d';
+import { getGlobalScannedHairOverlayV2 } from './hair2d';
+import { computeHeadFaceUV } from '../v2/facePortraitBakeV2';
 
 // Reusable module-scope math objects (zero GC in render loop)
 const _tmpColor = new THREE.Color();
@@ -531,6 +540,8 @@ interface BodyCustomUniforms {
   uSkinBounce: { value: THREE.Color };
   uBounceStrength: { value: number };
   uStyleMode: { value: number };
+  uFacePaintTex: { value: THREE.Texture };
+  uFacePaintMix: { value: number };
 }
 
 interface HairCustomUniforms {
@@ -602,9 +613,12 @@ export class StudioRenderer3D {
   private bodySkinMixAttr: THREE.BufferAttribute | null = null;
   private bodyVertNailTag: Uint8Array = new Uint8Array(0);
   private bodyVertLipTag: Uint8Array = new Uint8Array(0);
-  private bodyMat: THREE.MeshStandardMaterial;
+  private bodyMat: THREE.MeshPhysicalMaterial;
   private bodyUniforms: BodyCustomUniforms;
   private bodyMesh: THREE.Mesh | null = null;
+  private fallbackFacePaintTex: THREE.DataTexture;
+  private facePaintTex: THREE.CanvasTexture | null = null;
+  private facePaintSourceCanvas: HTMLCanvasElement | null = null;
 
   // Body Inverted-Hull Ink Outline
   private outlineUniforms = {
@@ -698,6 +712,9 @@ export class StudioRenderer3D {
   private scalpMesh: THREE.Mesh | null = null;
   private scalpWireLines: THREE.LineSegments | null = null;
 
+  // True 3D PBR Sculpted Chanel 2K Hair (traced over mold landmarks, anisotropic Kajiya-Kay silk PBR)
+  private chanel2kHairPbr3d: Chanel2KHairPbr3D;
+
   // 3D Magnetic Anchor Pins (InstancedMesh)
   private pinGeo: THREE.SphereGeometry;
   private pinRingGeo: THREE.SphereGeometry;
@@ -712,6 +729,7 @@ export class StudioRenderer3D {
   private guideHorizMat: THREE.LineBasicMaterial;
 
   // Dirty-tracking for vertex color updates (avoids recomputing static skin tint every frame)
+  private activeFaceArtProfile: FaceArtProfile | null = null;
   private lastColorSig = '';
   private lastSmoothSkin = true;
   private width = 1;
@@ -819,6 +837,10 @@ export class StudioRenderer3D {
     this.shadowReceiverMesh.receiveShadow = true;
     this.scene.add(this.shadowReceiverMesh);
 
+    const emptyFacePx = new Uint8Array([0, 0, 0, 0]);
+    this.fallbackFacePaintTex = new THREE.DataTexture(emptyFacePx, 1, 1, THREE.RGBAFormat);
+    this.fallbackFacePaintTex.needsUpdate = true;
+
     // Stylized Physical Skin Material (matches exact 2D 5-stop SKIN_TONES ramp + real 3D cast shadows + rim)
     this.bodyUniforms = {
       uKeyDir: { value: new THREE.Vector3(-0.5, 0.56, 0.66).normalize() },
@@ -835,14 +857,21 @@ export class StudioRenderer3D {
       uSkinBounce: { value: new THREE.Color(0x4498a0) },
       uBounceStrength: { value: 0.28 },
       uStyleMode: { value: 0.0 },
+      uFacePaintTex: { value: this.fallbackFacePaintTex },
+      uFacePaintMix: { value: 0.0 },
     };
 
-    this.bodyMat = new THREE.MeshStandardMaterial({
+    this.bodyMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       vertexColors: true,
-      roughness: 0.72,
+      roughness: 0.46,
       metalness: 0.0,
-      envMapIntensity: 0.25,
+      clearcoat: 0.08,
+      clearcoatRoughness: 0.44,
+      sheen: 0.24,
+      sheenRoughness: 0.62,
+      sheenColor: new THREE.Color(0xfff1e6),
+      envMapIntensity: 0.62,
       flatShading: false,
     });
     this.bodyMat.onBeforeCompile = (shader) => {
@@ -860,14 +889,19 @@ export class StudioRenderer3D {
       shader.uniforms.uSkinBounce = this.bodyUniforms.uSkinBounce;
       shader.uniforms.uBounceStrength = this.bodyUniforms.uBounceStrength;
       shader.uniforms.uStyleMode = this.bodyUniforms.uStyleMode;
+      shader.uniforms.uFacePaintTex = this.bodyUniforms.uFacePaintTex;
+      shader.uniforms.uFacePaintMix = this.bodyUniforms.uFacePaintMix;
 
       shader.vertexShader =
-        `attribute float aSkinMix;\nuniform vec3 uKeyDir;\nvarying float vSkinMix;\nvarying vec3 vKeyView;\n` +
+        `attribute float aSkinMix;\nattribute vec2 aFaceUv;\nattribute float aHeadMask;\nuniform vec3 uKeyDir;\nvarying float vSkinMix;\nvarying vec2 vFaceUv;\nvarying float vHeadMask;\nvarying vec3 vKeyView;\nvarying vec3 vBodyPosW;\n` +
         shader.vertexShader.replace(
           '#include <project_vertex>',
           `#include <project_vertex>
            vSkinMix = aSkinMix;
-           vKeyView = normalize((viewMatrix * vec4(uKeyDir, 0.0)).xyz);`
+           vFaceUv = aFaceUv;
+           vHeadMask = aHeadMask;
+           vKeyView = normalize((viewMatrix * vec4(uKeyDir, 0.0)).xyz);
+           vBodyPosW = (modelMatrix * vec4(transformed, 1.0)).xyz;`
         );
 
       shader.fragmentShader =
@@ -881,8 +915,13 @@ export class StudioRenderer3D {
          uniform vec3 uSkinBounce;
          uniform float uBounceStrength;
          uniform float uStyleMode;
+         uniform sampler2D uFacePaintTex;
+         uniform float uFacePaintMix;
          varying float vSkinMix;
+         varying vec2 vFaceUv;
+         varying float vHeadMask;
          varying vec3 vKeyView;
+         varying vec3 vBodyPosW;
          vec3 skinToSrgb(vec3 c) { return pow(max(c, vec3(0.0)), vec3(1.0 / 2.2)); }
          vec3 skinToLin(vec3 c) { return pow(max(c, vec3(0.0)), vec3(2.2)); }\n` +
         shader.fragmentShader.replace(
@@ -898,74 +937,129 @@ export class StudioRenderer3D {
            vec3 cShd = skinToSrgb(uSkinShd);
            vec3 cDeep = skinToSrgb(uSkinDeep);
 
-           vec3 srgbSkin;
-           if (uStyleMode > 1.5) {
-             // Anime cel shading matching 2D renderer
-             vec3 celLit = mix(cMid, cLit, 0.84);
-             vec3 celShd = mix(cTerm, cMid, 0.46);
-             vec3 celDeep = mix(cShd, cTerm, 0.45);
-             if (wNdotL >= 0.04) {
-               srgbSkin = mix(celShd, celLit, smoothstep(0.04, 0.16, wNdotL));
-             } else if (wNdotL >= -0.45) {
-               srgbSkin = celShd;
-             } else {
-               srgbSkin = mix(celDeep, celShd, smoothstep(-0.62, -0.42, wNdotL));
+           if (uStyleMode > 2.5) {
+             // TRUE REALISTIC PBR SKIN (Physical IBL + Soft Pre-Integrated SSS + Dermal Micro-Pore Sheen)
+             vec3 pbrBaseSrgb = mix(cMid, cLit, 0.64);
+             vec3 srgbAccentPbr = skinToSrgb(vColor.rgb);
+             vec3 albedoSrgb = mix(srgbAccentPbr, pbrBaseSrgb, clamp(vSkinMix, 0.0, 1.0));
+
+             float paintMask = 0.0;
+             if (uFacePaintMix > 0.01 && vHeadMask > 0.01) {
+               vec4 fp = texture2D(uFacePaintTex, vFaceUv);
+               paintMask = clamp(fp.a * vHeadMask * uFacePaintMix, 0.0, 1.0);
+               albedoSrgb = mix(albedoSrgb, skinToSrgb(fp.rgb), paintMask);
              }
-           } else if (uStyleMode > 0.5) {
-             // Humana wrapped shading matching 2D renderer
-             float wrap = clamp((wNdotL + 0.55) / 1.55, 0.0, 1.0);
-             vec3 warmShd = mix(cTerm, cMid, 0.35);
-             vec3 coolShd = mix(cShd, cTerm, 0.30);
-             if (wrap >= 0.55) {
-               srgbSkin = mix(cMid, cLit, (wrap - 0.55) / 0.45);
-             } else if (wrap >= 0.25) {
-               srgbSkin = mix(warmShd, cMid, (wrap - 0.25) / 0.30);
-             } else {
-               srgbSkin = mix(coolShd, warmShd, wrap / 0.25);
+
+             // Subtle procedural dermal micro-pore grain for organic skin realism
+             float poreA = sin(vBodyPosW.x * 2.35 + vBodyPosW.y * 1.95) * cos(vBodyPosW.z * 2.15 - vBodyPosW.y * 2.65);
+             float poreB = sin(vBodyPosW.x * 5.20 - vBodyPosW.z * 4.85) * sin(vBodyPosW.y * 5.60 + vBodyPosW.x * 3.10);
+             float microGrain = (poreA * 0.55 + poreB * 0.45) * 0.018 * clamp(vSkinMix, 0.0, 1.0);
+             vec3 albedoLin = skinToLin(clamp(albedoSrgb + vec3(microGrain), vec3(0.0), vec3(1.0)));
+
+             // Soft physical wrap diffuse + pre-integrated warm dermal subsurface scattering (SSS)
+             float ndlClamped = clamp(wNdotL, 0.0, 1.0);
+             float wrapNdl = clamp((wNdotL + 0.34) / 1.34, 0.0, 1.0);
+             float sssBand = exp(-pow((wNdotL + 0.06) / 0.36, 2.0)) * (1.0 - paintMask * 0.52);
+             vec3 sssTint = skinToLin(mix(cMid, vec3(0.96, 0.64, 0.56), 0.42));
+
+             // Extract shadow visibility softly from Three.js real 3D shadow map
+             float directLumaPbr = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114));
+             float diffLumaPbr = max(0.05, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));
+             float expectedDirPbr = max(0.0, wNdotL) * 0.68 * diffLumaPbr;
+             float shadowVisPbr = 1.0;
+             if (wNdotL > 0.08 && expectedDirPbr > 0.01) {
+               shadowVisPbr = clamp(directLumaPbr / expectedDirPbr, 0.48, 1.0);
              }
+
+             // Combine physical key diffuse, soft studio ambient/hemi bounce, and warm dermal SSS
+             float keyTerm = mix(0.46, 1.04, mix(wrapNdl, ndlClamped, 0.42)) * mix(0.76, 1.0, shadowVisPbr);
+             vec3 pbrLin = albedoLin * keyTerm + sssTint * albedoLin * sssBand * 0.19;
+
+             // Real PBR skin oil specular + IBL environment reflections + peach-fuzz grazing sheen
+             float fresnelPbr = pow(1.0 - clamp(dot(vn, vv), 0.0, 1.0), 3.4);
+             float specWeight = mix(0.72, 0.34, clamp(vSkinMix, 0.0, 1.0)) * (1.0 + poreB * 0.16);
+             pbrLin += reflectedLight.directSpecular * specWeight;
+             pbrLin += reflectedLight.indirectSpecular * mix(0.42, 0.22, clamp(vSkinMix, 0.0, 1.0));
+             pbrLin += mix(vec3(0.96, 0.91, 0.88), uRimColor, 0.18) * fresnelPbr * (0.06 + 0.08 * uRimStrength);
+
+             gl_FragColor.rgb = pbrLin * 0.98;
            } else {
-             // Fortiche 5-stop painterly ramp matching 2D renderer
-             if (wNdotL >= 0.24) {
-               srgbSkin = mix(cMid, cLit, (wNdotL - 0.24) / 0.76);
-             } else if (wNdotL >= -0.06) {
-               srgbSkin = mix(cTerm, cMid, (wNdotL + 0.06) / 0.30);
-             } else if (wNdotL >= -0.42) {
-               srgbSkin = mix(cShd, cTerm, (wNdotL + 0.42) / 0.36);
+             vec3 srgbSkin;
+             if (uStyleMode > 1.5) {
+               // Anime cel shading matching 2D renderer
+               vec3 celLit = mix(cMid, cLit, 0.84);
+               vec3 celShd = mix(cTerm, cMid, 0.46);
+               vec3 celDeep = mix(cShd, cTerm, 0.45);
+               if (wNdotL >= 0.04) {
+                 srgbSkin = mix(celShd, celLit, smoothstep(0.04, 0.16, wNdotL));
+               } else if (wNdotL >= -0.45) {
+                 srgbSkin = celShd;
+               } else {
+                 srgbSkin = mix(celDeep, celShd, smoothstep(-0.62, -0.42, wNdotL));
+               }
+             } else if (uStyleMode > 0.5) {
+               // Humana wrapped shading matching 2D renderer
+               float wrap = clamp((wNdotL + 0.55) / 1.55, 0.0, 1.0);
+               vec3 warmShd = mix(cTerm, cMid, 0.35);
+               vec3 coolShd = mix(cShd, cTerm, 0.30);
+               if (wrap >= 0.55) {
+                 srgbSkin = mix(cMid, cLit, (wrap - 0.55) / 0.45);
+               } else if (wrap >= 0.25) {
+                 srgbSkin = mix(warmShd, cMid, (wrap - 0.25) / 0.30);
+               } else {
+                 srgbSkin = mix(coolShd, warmShd, wrap / 0.25);
+               }
              } else {
-               srgbSkin = mix(cDeep, cShd, (wNdotL + 1.0) / 0.58);
+               // Fortiche 5-stop painterly ramp matching 2D renderer
+               if (wNdotL >= 0.24) {
+                 srgbSkin = mix(cMid, cLit, (wNdotL - 0.24) / 0.76);
+               } else if (wNdotL >= -0.06) {
+                 srgbSkin = mix(cTerm, cMid, (wNdotL + 0.06) / 0.30);
+               } else if (wNdotL >= -0.42) {
+                 srgbSkin = mix(cShd, cTerm, (wNdotL + 0.42) / 0.36);
+               } else {
+                 srgbSkin = mix(cDeep, cShd, (wNdotL + 1.0) / 0.58);
+               }
              }
+
+             if (uBounceStrength > 0.01 && ncz < 0.48 && wNdotL < 0.08) {
+               float bw = smoothstep(0.48, 0.04, ncz) * smoothstep(0.08, -0.42, wNdotL) * uBounceStrength;
+               srgbSkin = mix(srgbSkin, skinToSrgb(uSkinBounce), bw);
+             }
+
+             float accentShade = 0.52 + 0.52 * smoothstep(-0.35, 0.75, wNdotL);
+             vec3 srgbAccent = skinToSrgb(vColor.rgb) * mix(1.0, accentShade, smoothstep(0.55, 0.15, vSkinMix));
+             vec3 srgbFinal = mix(srgbAccent, srgbSkin, clamp(vSkinMix, 0.0, 1.0));
+             if (uFacePaintMix > 0.01 && vHeadMask > 0.01) {
+               vec4 fp = texture2D(uFacePaintTex, vFaceUv);
+               float fpMix = clamp(fp.a * vHeadMask * uFacePaintMix, 0.0, 1.0);
+               vec3 fpSrgb = skinToSrgb(fp.rgb);
+               float paintLight = mix(0.88, 1.03, smoothstep(-0.42, 0.72, wNdotL));
+               srgbFinal = mix(srgbFinal, clamp(fpSrgb * paintLight, vec3(0.0), vec3(1.0)), fpMix);
+             }
+             vec3 linSkin = skinToLin(srgbFinal);
+
+             // Preserve 3D cast shadows gently without washing out dark skin tones
+             float directLuma = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114));
+             float diffLuma = max(0.05, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));
+             float expectedDirect = max(0.0, wNdotL) * 0.68 * diffLuma;
+             if (wNdotL > 0.08 && expectedDirect > 0.01) {
+               float shadowVis = clamp(directLuma / expectedDirect, 0.35, 1.0);
+               linSkin *= mix(0.78, 1.0, shadowVis);
+             }
+
+             // Subtle specular accent (richer on nail plates, micro-sheen on skin without milky veil)
+             float specScale = mix(0.65, 0.10, clamp(vSkinMix, 0.0, 1.0));
+             linSkin += reflectedLight.directSpecular * specScale;
+
+             if (uRimStrength > 0.01) {
+               float fresnel = pow(1.0 - clamp(dot(vn, vv), 0.0, 1.0), 2.8);
+               float oppSide = smoothstep(0.35, -0.55, wNdotL);
+               linSkin += uRimColor * fresnel * (0.28 + 0.72 * oppSide) * uRimStrength;
+             }
+
+             gl_FragColor.rgb = linSkin * 0.96;
            }
-
-           if (uBounceStrength > 0.01 && ncz < 0.48 && wNdotL < 0.08) {
-             float bw = smoothstep(0.48, 0.04, ncz) * smoothstep(0.08, -0.42, wNdotL) * uBounceStrength;
-             srgbSkin = mix(srgbSkin, skinToSrgb(uSkinBounce), bw);
-           }
-
-           float accentShade = 0.52 + 0.52 * smoothstep(-0.35, 0.75, wNdotL);
-           vec3 srgbAccent = skinToSrgb(vColor.rgb) * mix(1.0, accentShade, smoothstep(0.55, 0.15, vSkinMix));
-           vec3 srgbFinal = mix(srgbAccent, srgbSkin, clamp(vSkinMix, 0.0, 1.0));
-           vec3 linSkin = skinToLin(srgbFinal);
-
-           // Preserve 3D cast shadows gently without washing out dark skin tones
-           float directLuma = dot(reflectedLight.directDiffuse, vec3(0.299, 0.587, 0.114));
-           float diffLuma = max(0.05, dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)));
-           float expectedDirect = max(0.0, wNdotL) * 0.68 * diffLuma;
-           if (wNdotL > 0.08 && expectedDirect > 0.01) {
-             float shadowVis = clamp(directLuma / expectedDirect, 0.35, 1.0);
-             linSkin *= mix(0.78, 1.0, shadowVis);
-           }
-
-           // Subtle specular accent (richer on nail plates, micro-sheen on skin without milky veil)
-           float specScale = mix(0.65, 0.10, clamp(vSkinMix, 0.0, 1.0));
-           linSkin += reflectedLight.directSpecular * specScale;
-
-           if (uRimStrength > 0.01) {
-             float fresnel = pow(1.0 - clamp(dot(vn, vv), 0.0, 1.0), 2.8);
-             float oppSide = smoothstep(0.35, -0.55, wNdotL);
-             linSkin += uRimColor * fresnel * (0.28 + 0.72 * oppSide) * uRimStrength;
-           }
-
-           gl_FragColor.rgb = linSkin * 0.96;
            #include <tonemapping_fragment>`
         );
     };
@@ -1105,6 +1199,9 @@ export class StudioRenderer3D {
     // (Eliminates 3D clay/plastic shading completely!)
     this.hairAtlasTex = createPaintedHairCardAtlas(maxAniso);
     this.hairAfroAtlasTex = createPaintedAfroBrushAtlas(maxAniso);
+    this.chanel2kHairPbr3d = new Chanel2KHairPbr3D(maxAniso);
+    this.scene.add(this.chanel2kHairPbr3d.mesh);
+    this.scene.add(this.chanel2kHairPbr3d.wireLines);
     this.hairUniforms = {
       uAtlas: { value: this.hairAtlasTex },
       uAfroAtlas: { value: this.hairAfroAtlasTex },
@@ -1626,6 +1723,18 @@ export class StudioRenderer3D {
     const geo = new THREE.BufferGeometry();
     const skinMixArr = new Float32Array(V);
     skinMixArr.fill(1);
+    const faceUvArr = new Float32Array(V * 2);
+    const headMaskArr = new Float32Array(V);
+    for (let i = 0; i < V; i++) {
+      const rx = shell.restX[i];
+      const ry = shell.restY[i];
+      const rz = shell.restZ[i];
+      const [fu, fv] = computeHeadFaceUV(rx, ry, rz);
+      faceUvArr[i * 2] = fu;
+      faceUvArr[i * 2 + 1] = fv;
+      headMaskArr[i] = smoothstep(82.0, 95.0, ry);
+    }
+
     this.bodyPosAttr = new THREE.BufferAttribute(posArr, 3);
     this.bodyPosAttr.setUsage(THREE.DynamicDrawUsage);
     this.bodyNormAttr = new THREE.BufferAttribute(normArr, 3);
@@ -1639,6 +1748,8 @@ export class StudioRenderer3D {
     geo.setAttribute('normal', this.bodyNormAttr);
     geo.setAttribute('color', this.bodyColorAttr);
     geo.setAttribute('aSkinMix', this.bodySkinMixAttr);
+    geo.setAttribute('aFaceUv', new THREE.BufferAttribute(faceUvArr, 2));
+    geo.setAttribute('aHeadMask', new THREE.BufferAttribute(headMaskArr, 1));
     geo.setIndex(this.bodyPartIndices.full);
     this.bodyGeo = geo;
 
@@ -2064,7 +2175,8 @@ export class StudioRenderer3D {
     this.bodyPosAttr.needsUpdate = true;
     this.bodyNormAttr.needsUpdate = true;
 
-    const colorSig = `${pal.label}|${skin.skinTone}|${skin.style}|${Math.round(smileAmt * 20)}|${
+    const artProfile: FaceArtProfile | null = (this.activeFaceArtProfile ?? null);
+    const colorSig = `${pal.label}|${skin.skinTone}|${skin.style}|${artProfile?.id ?? ''}|${Math.round(smileAmt * 20)}|${
       showRebuildOverlay ? 'heat' : 'std'
     }`;
     if (!showRebuildOverlay && colorSig === this.lastColorSig) return;
@@ -2090,6 +2202,7 @@ export class StudioRenderer3D {
     const restZ = shell.restZ;
     const heat = shell.vRebuildHeat;
     const skinStyle = skin.style;
+    const suppressBlush = Boolean(artProfile?.suppressDefaultBlush);
 
     for (let i = 0; i < V; i++) {
       let skinMix = 1.0;
@@ -2104,19 +2217,19 @@ export class StudioRenderer3D {
       } else if (nTag === 1) {
         setRgbSrgb(accentColor, cuticleRgb);
         skinMix = 0.58;
-      } else if (lTag === 1) {
+      } else if (lTag === 1 && !artProfile?.singleSourceLips) {
         setRgbSrgb(accentColor, pal.lipUp);
-        skinMix = 0.30;
-      } else if (lTag === 2) {
+        skinMix = artProfile?.naturalPortraitLips ? 0.52 : 0.30;
+      } else if (lTag === 2 && !artProfile?.singleSourceLips) {
         setRgbSrgb(accentColor, pal.lipLo);
-        skinMix = 0.35;
+        skinMix = artProfile?.naturalPortraitLips ? 0.52 : 0.35;
       } else {
         // Subtle anatomical facial blush & ear concha depth matching 2D skin shader
         const ry = restY[i];
         if (ry > 104 && ry < 146) {
           const ax = Math.abs(restX[i]);
           const rz = restZ[i];
-          if (skinStyle !== 'anime' && rz > 12 && ax < 25 && ry > 114 && ry < 133) {
+          if (!suppressBlush && skinStyle !== 'anime' && rz > 12 && ax < 25 && ry > 114 && ry < 133) {
             const cheek =
               gauss(ax, 15.5, 7.2) *
               gauss(ry, 123.0, 5.2) *
@@ -2448,8 +2561,18 @@ export class StudioRenderer3D {
       : skin.style === 'humana'
       ? 0.20
       : 0.30;
-    this.bodyUniforms.uStyleMode.value =
-      skin.style === 'anime' ? 2.0 : skin.style === 'humana' ? 1.0 : 0.0;
+    const isPbrSkin = skin.style === 'pbr';
+    this.bodyUniforms.uStyleMode.value = isPbrSkin
+      ? 3.0
+      : skin.style === 'anime'
+      ? 2.0
+      : skin.style === 'humana'
+      ? 1.0
+      : 0.0;
+    this.bodyMat.roughness = isPbrSkin ? 0.44 : 0.72;
+    this.bodyMat.envMapIntensity = isPbrSkin ? 0.64 : 0.25;
+    this.bodyMat.clearcoat = isPbrSkin ? 0.08 : 0.0;
+    this.bodyMat.sheen = isPbrSkin ? 0.24 : 0.0;
 
     // Smooth vs Faceted skin shading toggle
     if (this.lastSmoothSkin !== opts.smoothSkin) {
@@ -2458,11 +2581,16 @@ export class StudioRenderer3D {
       this.bodyMat.needsUpdate = true;
     }
 
-    // Outline settings
+    // Outline settings (suppressed on body in Realistic PBR mode for clean physical realism!)
     this.outlineUniforms.uColor.value.set(pal.ink);
     this.hairUniforms.uInkColor.value.set(pal.ink);
-    this.outlineUniforms.uThickness.value =
-      skin.style === 'anime' ? 0.85 : skin.style === 'humana' ? 0.52 : 0.72;
+    this.outlineUniforms.uThickness.value = isPbrSkin
+      ? 0.0
+      : skin.style === 'anime'
+      ? 0.85
+      : skin.style === 'humana'
+      ? 0.52
+      : 0.72;
 
     // Wireframe, Floor Shadows & Guide toggles
     const isoPart: IsolationPart = opts.isolationPart ?? (opts.headOnly ? 'head' : 'full');
@@ -2479,7 +2607,7 @@ export class StudioRenderer3D {
       isoPart === 'legs';
 
     if (this.bodyMesh) this.bodyMesh.visible = !hairOnlyView;
-    if (this.bodyOutlineMesh) this.bodyOutlineMesh.visible = opts.showInk && !hairOnlyView;
+    if (this.bodyOutlineMesh) this.bodyOutlineMesh.visible = opts.showInk && !hairOnlyView && !isPbrSkin;
     if (this.bodyWireLines) this.bodyWireLines.visible = opts.showQuadsOverlay && !hairOnlyView;
     if (this.nailCavWireLines) {
       this.nailCavWireLines.visible = hasDigits && opts.showQuadsOverlay && !hairOnlyView;
@@ -2540,8 +2668,32 @@ export class StudioRenderer3D {
 
   public syncSceneData(shell: MeshShell, opts: RenderOptions) {
     const skin = opts.skinLayer ?? DEFAULT_SKIN_LAYER;
+    this.activeFaceArtProfile = opts.faceArtProfile ?? null;
+    const paintCanvas = opts.facePaintCanvas ?? null;
+    if (paintCanvas) {
+      if (this.facePaintSourceCanvas !== paintCanvas) {
+        this.facePaintTex?.dispose();
+        const tex = new THREE.CanvasTexture(paintCanvas);
+        tex.flipY = false;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = Math.min(8, Math.max(1, this.renderer.capabilities.getMaxAnisotropy()));
+        tex.needsUpdate = true;
+        this.facePaintTex = tex;
+        this.facePaintSourceCanvas = paintCanvas;
+      }
+      this.bodyUniforms.uFacePaintTex.value = this.facePaintTex ?? this.fallbackFacePaintTex;
+      this.bodyUniforms.uFacePaintMix.value = 1.0;
+    } else {
+      this.bodyUniforms.uFacePaintTex.value = this.fallbackFacePaintTex;
+      this.bodyUniforms.uFacePaintMix.value = 0.0;
+    }
     const basePal = PALETTES[opts.paletteKey] || PALETTES.paper;
-    const pal = resolveLayeredPalette(basePal, skin);
+    const pal = applyFaceArtProfileToPalette(
+      resolveLayeredPalette(basePal, skin),
+      this.activeFaceArtProfile
+    );
     const facePose = opts.facePose ?? DEFAULT_FACE_POSE;
 
     const isoPart: IsolationPart = opts.isolationPart ?? (opts.headOnly ? 'head' : 'full');
@@ -2598,7 +2750,10 @@ export class StudioRenderer3D {
       if (this.shortsWireLines) this.shortsWireLines.visible = false;
     }
 
-    if (hasHead && opts.scalp && opts.hairState?.enabled && opts.scalp.verts.length > 0) {
+    const useChanel2KPbr3D =
+      hasHead && Boolean(opts.hairState?.enabled) && opts.hairState?.style === 'chanel2k';
+
+    if (hasHead && opts.scalp && opts.hairState?.enabled && opts.scalp.verts.length > 0 && !useChanel2KPbr3D) {
       this.ensureScalpGeometry(opts.scalp);
       this.syncScalpBuffers(opts.scalp, opts);
     } else {
@@ -2606,7 +2761,7 @@ export class StudioRenderer3D {
       if (this.scalpWireLines) this.scalpWireLines.visible = false;
     }
 
-    if (opts.hair && opts.hairState?.enabled && opts.hair.verts.length > 0) {
+    if (opts.hair && opts.hairState?.enabled && opts.hair.verts.length > 0 && !useChanel2KPbr3D) {
       this.ensureHairGeometry(opts.hair);
       this.syncHairBuffers(opts.hair, opts, skin);
     } else {
@@ -2615,6 +2770,24 @@ export class StudioRenderer3D {
     }
 
     this.updateSceneMood(opts, pal, skin);
+
+    if (useChanel2KPbr3D && opts.hairState) {
+      this.chanel2kHairPbr3d.update(
+        shell,
+        opts.hairState,
+        opts.action ?? 'idle',
+        opts.animTime ?? 0,
+        facePose.headYaw,
+        opts.paletteKey,
+        opts.showRim,
+        opts.showQuadsOverlay,
+        this.bodyUniforms.uKeyDir.value,
+        pal.rim,
+        getGlobalScannedHairOverlayV2()
+      );
+    } else {
+      this.chanel2kHairPbr3d.hide();
+    }
   }
 
   public renderSingle(
@@ -2698,6 +2871,8 @@ export class StudioRenderer3D {
     this.shadowReceiverMat.dispose();
 
     this.bodyMat.dispose();
+    this.fallbackFacePaintTex.dispose();
+    this.facePaintTex?.dispose();
     this.outlineMat.dispose();
     this.bodyWireMat.dispose();
     this.nailCavWireMat.dispose();
@@ -2720,6 +2895,7 @@ export class StudioRenderer3D {
     this.hairWireMat.dispose();
     this.scalpMat.dispose();
     this.scalpWireMat.dispose();
+    this.chanel2kHairPbr3d.dispose();
 
     this.pinGeo.dispose();
     this.pinRingGeo.dispose();

@@ -319,7 +319,7 @@ export interface HandPoseState {
   animate: boolean;
 }
 
-export type SkinStyleId = 'fortiche' | 'humana' | 'anime';
+export type SkinStyleId = 'fortiche' | 'humana' | 'anime' | 'pbr';
 export type SkinToneId = 'clara' | 'dourada' | 'oliva' | 'bronze' | 'ebano';
 export type EyeColorId = 'safira' | 'esmeralda' | 'ambar' | 'violeta' | 'castanho';
 
@@ -363,7 +363,7 @@ export interface ShortsLayerState {
   fit: number;
 }
 
-export type HairStyleId = 'medio' | 'curto' | 'longo' | 'rabo' | 'afro';
+export type HairStyleId = 'medio' | 'curto' | 'longo' | 'rabo' | 'afro' | 'chanel2k';
 export type HairColorId = 'castanho' | 'preto' | 'ruivo' | 'loiro' | 'azul' | 'platinado';
 
 export interface HairLayerState {

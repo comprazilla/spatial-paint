@@ -244,6 +244,43 @@ export function resolveLayeredPalette(basePal: StudioPalette, skin: SkinLayerSta
   };
 }
 
+export interface FaceArtProfile {
+  id: string;
+  skinLit?: [number, number, number];
+  skinMid?: [number, number, number];
+  skinShd?: [number, number, number];
+  lipUp?: [number, number, number];
+  lipLo?: [number, number, number];
+  browColor?: string;
+  browStyle?: 'default' | 'straightAngled';
+  browThicknessMult?: number;
+  browDropY?: number;
+  iris?: [string, string, string];
+  crispPortraitNose?: boolean;
+  suppressDefaultBlush?: boolean;
+  naturalPortraitLips?: boolean;
+  wingedAlmondLiner?: boolean;
+  exactSurfaceBrow?: boolean;
+  singleSourceLips?: boolean;
+}
+
+export function applyFaceArtProfileToPalette(
+  pal: StudioPalette,
+  profile?: FaceArtProfile | null
+): StudioPalette {
+  if (!profile) return pal;
+  return {
+    ...pal,
+    pLit: profile.skinLit ?? pal.pLit,
+    pMid: profile.skinMid ?? pal.pMid,
+    pShd: profile.skinShd ?? pal.pShd,
+    lipUp: profile.lipUp ?? pal.lipUp,
+    lipLo: profile.lipLo ?? pal.lipLo,
+    brow: profile.browColor ?? pal.brow,
+    iris: profile.iris ?? pal.iris,
+  };
+}
+
 export interface RenderOptions {
   paletteKey: PaletteKey;
   lightAngleDeg: number;
@@ -251,6 +288,8 @@ export interface RenderOptions {
   showRim: boolean;
   smoothSkin: boolean;
   skinLayer?: SkinLayerState;
+  faceArtProfile?: FaceArtProfile | null;
+  facePaintCanvas?: HTMLCanvasElement | null;
   cloth?: TankTopShell | null;
   clothState?: ClothingLayerState;
   shorts?: ShortsShell | null;
@@ -1301,7 +1340,8 @@ export class StudioRenderer2D {
     pal: StudioPalette,
     headYawRad: number,
     effBlink: number,
-    skinStyle: SkinStyleId
+    skinStyle: SkinStyleId,
+    artProfile?: FaceArtProfile | null
   ) {
     const s = eye.side;
     const nBaseX = s * 0.24;
@@ -1411,7 +1451,8 @@ export class StudioRenderer2D {
     traceOpening();
     ctx.clip();
 
-    ctx.fillStyle = skinStyle === 'anime' ? '#ffffff' : pal.sclera;
+    ctx.fillStyle =
+      artProfile?.wingedAlmondLiner || skinStyle === 'anime' ? '#fdfbfa' : pal.sclera;
     traceOpening();
     ctx.fill();
 
@@ -1482,32 +1523,42 @@ export class StudioRenderer2D {
       ctx.arc(ix + irx * 0.3, iy + iry * 0.34, Math.max(0.65, irx * 0.16), 0, Math.PI * 2);
       ctx.fill();
     } else {
-      const irisGrad = ctx.createRadialGradient(ix, iy + iry * 0.26, irx * 0.06, ix, iy, iry);
+      const irisGrad = ctx.createRadialGradient(
+        ix,
+        iy + iry * (artProfile?.wingedAlmondLiner ? 0.14 : 0.26),
+        irx * 0.08,
+        ix,
+        iy,
+        irx * 1.05
+      );
       irisGrad.addColorStop(0.0, pal.iris[2]);
-      irisGrad.addColorStop(0.48, pal.iris[1]);
-      irisGrad.addColorStop(0.8, pal.iris[0]);
-      irisGrad.addColorStop(1.0, '#040b1d');
+      irisGrad.addColorStop(0.54, pal.iris[1]);
+      irisGrad.addColorStop(0.84, pal.iris[0]);
+      irisGrad.addColorStop(1.0, '#071b1c');
       ctx.fillStyle = irisGrad;
       ctx.beginPath();
       ctx.ellipse(ix, iy, irx, iry, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      if (skinStyle === 'fortiche') {
-        ctx.fillStyle = 'rgba(138, 224, 255, 0.46)';
+      if (skinStyle === 'fortiche' || artProfile?.wingedAlmondLiner) {
+        ctx.fillStyle = artProfile?.wingedAlmondLiner
+          ? 'rgba(176, 255, 244, 0.42)'
+          : 'rgba(138, 224, 255, 0.46)';
         ctx.beginPath();
-        ctx.ellipse(ix + irx * 0.06, iy + iry * 0.34, irx * 0.56, iry * 0.28, 0, 0, Math.PI * 2);
+        ctx.ellipse(ix + irx * 0.04, iy + iry * 0.34, irx * 0.52, iry * 0.24, 0, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      ctx.strokeStyle = 'rgba(5, 14, 34, 0.65)';
-      ctx.lineWidth = clamp(irx * 0.15, 0.55, 1.5);
+      ctx.strokeStyle = 'rgba(8, 34, 34, 0.72)';
+      ctx.lineWidth = clamp(irx * 0.14, 0.55, 1.5);
       ctx.beginPath();
       ctx.ellipse(ix, iy, irx * 0.96, iry * 0.96, 0, 0, Math.PI * 2);
       ctx.stroke();
 
+      const pupilScale = artProfile?.wingedAlmondLiner ? 0.35 : 0.42;
       ctx.fillStyle = '#05040a';
       ctx.beginPath();
-      ctx.ellipse(ix, iy - iry * 0.02, irx * 0.42, iry * 0.44, 0, 0, Math.PI * 2);
+      ctx.ellipse(ix, iy - iry * 0.02, irx * pupilScale, iry * (pupilScale + 0.02), 0, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = '#ffffff';
@@ -1526,9 +1577,19 @@ export class StudioRenderer2D {
     // 3. Upper & Lower Eyelashes adapted per style
     const dxEye = outX - inX;
     const dyEye = outY - inY;
-    const wingLen = skinStyle === 'fortiche' ? eyeW * 0.16 : skinStyle === 'anime' ? eyeW * 0.12 : 0;
+    const wingedAlmond = Boolean(artProfile?.wingedAlmondLiner);
+    const wingLen = wingedAlmond
+      ? eyeW * 0.16
+      : skinStyle === 'fortiche'
+      ? eyeW * 0.16
+      : skinStyle === 'anime'
+      ? eyeW * 0.12
+      : 0;
     const wingX = outX + (dxEye / eyeW) * wingLen;
-    const wingY = outY + (dyEye / eyeW) * wingLen - (skinStyle === 'fortiche' ? eyeW * 0.08 : eyeW * 0.04);
+    const wingY =
+      outY +
+      (dyEye / eyeW) * wingLen -
+      (wingedAlmond ? eyeW * 0.065 : skinStyle === 'fortiche' ? eyeW * 0.08 : eyeW * 0.04);
 
     if (skinStyle === 'fortiche') {
       ctx.strokeStyle = pal.paper ? 'rgba(42, 16, 28, 0.34)' : 'rgba(28, 8, 22, 0.5)';
@@ -1542,9 +1603,9 @@ export class StudioRenderer2D {
       ctx.stroke();
     }
 
-    ctx.strokeStyle = pal.lidInk;
+    ctx.strokeStyle = wingedAlmond ? '#141418' : pal.lidInk;
     ctx.lineWidth = clamp(
-      eyeW * (skinStyle === 'anime' ? 0.195 : skinStyle === 'humana' ? 0.105 : 0.155),
+      eyeW * (wingedAlmond ? 0.145 : skinStyle === 'anime' ? 0.195 : skinStyle === 'humana' ? 0.105 : 0.155),
       1.0,
       4.5
     );
@@ -1556,10 +1617,10 @@ export class StudioRenderer2D {
     this.drawSmoothPolyline(ctx, upLashPts, true);
     ctx.stroke();
 
-    // Lower lid rim (very delicate on Anime, soft on Humana/Fortiche)
-    ctx.strokeStyle = pal.lidInk;
-    ctx.globalAlpha = alpha * (skinStyle === 'anime' ? 0.22 : skinStyle === 'humana' ? 0.34 : 0.48);
-    ctx.lineWidth = clamp(eyeW * (skinStyle === 'anime' ? 0.042 : 0.065), 0.55, 1.6);
+    // Lower lid rim (very delicate on Anime, crisp on Portrait Winged Almond, soft on Humana/Fortiche)
+    ctx.strokeStyle = wingedAlmond ? '#2c2224' : pal.lidInk;
+    ctx.globalAlpha = alpha * (wingedAlmond ? 0.48 : skinStyle === 'anime' ? 0.22 : skinStyle === 'humana' ? 0.34 : 0.48);
+    ctx.lineWidth = clamp(eyeW * (wingedAlmond ? 0.055 : skinStyle === 'anime' ? 0.042 : 0.065), 0.55, 1.6);
     const loStart = skinStyle === 'anime' ? 1 : 0;
     const loEnd = skinStyle === 'anime' ? lo.length - 1 : lo.length;
     const loPts: Array<[number, number]> = [];
@@ -1605,7 +1666,8 @@ export class StudioRenderer2D {
     cam: CameraBasis,
     pal: StudioPalette,
     headYawRad: number,
-    skinStyle: SkinStyleId
+    skinStyle: SkinStyleId,
+    artProfile?: FaceArtProfile | null
   ) {
     const s = eye.side;
     const nBaseX = s * 0.22;
@@ -1615,6 +1677,9 @@ export class StudioRenderer2D {
     const ncz = nRotX * cam.fz[0] + nRotZ * cam.fz[2];
     if (ncz < 0.05) return;
     const alpha = smoothstep(0.05, 0.26, ncz);
+
+    const straightAngled = artProfile?.browStyle === 'straightAngled';
+    const browDrop = artProfile?.browDropY ?? 0;
 
     // Evaluate smooth 9-point barycentric 3D surface curve directly on live forehead triangles
     const pts: Array<[number, number, number]> = [];
@@ -1643,7 +1708,13 @@ export class StudioRenderer2D {
 
         // Style-tailored 3D arch shaping on top of the flush forehead curve
         let yStyle = 0;
-        if (skinStyle === 'anime') {
+        if (artProfile?.exactSurfaceBrow) {
+          yStyle = 0;
+        } else if (straightAngled) {
+          // Sleek, flatter portrait brow: low confident inner head, gentle rise to soft peak at t=0.60, clean smooth drop
+          const gentleArch = t <= 0.60 ? (t / 0.60) * 0.68 : 0.68 - ((t - 0.60) / 0.40) * 0.95;
+          yStyle = browDrop - 0.55 + gentleArch;
+        } else if (skinStyle === 'anime') {
           yStyle = 1.45 + Math.sin(t * Math.PI) * 0.55;
         } else if (skinStyle === 'humana') {
           yStyle = -0.25 + Math.sin(t * Math.PI) * 0.25;
@@ -1668,7 +1739,7 @@ export class StudioRenderer2D {
         const [sx, sy, , sc] = this.projectPt(
           cam,
           v.x + shell.vNorms[v3] * 0.4,
-          v.y + shell.vNorms[v3 + 1] * 0.4,
+          v.y + shell.vNorms[v3 + 1] * 0.4 + browDrop,
           v.z + shell.vNorms[v3 + 2] * 0.4
         );
         pts.push([sx, sy, sc]);
@@ -1682,8 +1753,10 @@ export class StudioRenderer2D {
     const botEdge: Array<[number, number]> = [];
     const scRef = pts[Math.floor(pts.length * 0.35)][2];
 
-    const thickMult = skinStyle === 'anime' ? 0.64 : skinStyle === 'humana' ? 1.18 : 1.56;
-    const baseThick = clamp(scRef * thickMult, 0.75, 4.4);
+    const thickMult =
+      artProfile?.browThicknessMult ??
+      (skinStyle === 'anime' ? 0.64 : skinStyle === 'humana' ? 1.18 : 1.56);
+    const baseThick = clamp(scRef * thickMult, 0.75, 5.2);
 
     for (let k = 0; k < pts.length; k++) {
       const t = k / (pts.length - 1);
@@ -1701,7 +1774,11 @@ export class StudioRenderer2D {
       }
 
       let halfH: number;
-      if (skinStyle === 'anime') {
+      if (straightAngled) {
+        // Confident sculpted brow: strong straight inner body tapering sharply after peak at t=0.62
+        const taper = t <= 0.62 ? 1.0 - t * 0.16 : Math.max(0.14, 0.9 - ((t - 0.62) / 0.38) * 0.78);
+        halfH = baseThick * taper;
+      } else if (skinStyle === 'anime') {
         // Slender, graceful tapered single-arch anime brow
         halfH = baseThick * (0.72 + Math.sin(t * Math.PI) * 0.36) * (1 - Math.pow(t, 1.8) * 0.76);
       } else if (skinStyle === 'humana') {
@@ -1728,7 +1805,11 @@ export class StudioRenderer2D {
       pts[pts.length - 1][0],
       pts[pts.length - 1][1]
     );
-    if (skinStyle === 'humana') {
+    if (artProfile?.browColor) {
+      grad.addColorStop(0.0, artProfile.browColor);
+      grad.addColorStop(0.75, artProfile.browColor);
+      grad.addColorStop(1.0, artProfile.browColor);
+    } else if (skinStyle === 'humana') {
       grad.addColorStop(0.0, 'rgba(64, 38, 34, 0.52)');
       grad.addColorStop(0.22, 'rgba(54, 30, 28, 0.78)');
       grad.addColorStop(0.75, 'rgba(48, 26, 26, 0.74)');
@@ -1744,7 +1825,7 @@ export class StudioRenderer2D {
       grad.addColorStop(1.0, 'rgba(34, 14, 18, 0.78)');
     }
 
-    ctx.globalAlpha = alpha * (skinStyle === 'humana' ? 0.85 : 0.94);
+    ctx.globalAlpha = alpha * (straightAngled ? 0.9 : skinStyle === 'humana' ? 0.85 : 0.94);
     ctx.fillStyle = grad;
     ctx.beginPath();
     this.drawSmoothPolyline(ctx, topEdge, true);
@@ -1752,11 +1833,11 @@ export class StudioRenderer2D {
     ctx.closePath();
     ctx.fill();
 
-    // Crisp lower brow edge accent (Fortiche painterly definition)
-    if (skinStyle === 'fortiche') {
-      ctx.strokeStyle = pal.lidInk;
-      ctx.globalAlpha = alpha * 0.48;
-      ctx.lineWidth = Math.max(0.6, baseThick * 0.28);
+    // Crisp outline accent for portrait straight-angled brows & Fortiche painterly definition
+    if (straightAngled || skinStyle === 'fortiche') {
+      ctx.strokeStyle = straightAngled ? '#222026' : pal.lidInk;
+      ctx.globalAlpha = alpha * (straightAngled ? 0.55 : 0.48);
+      ctx.lineWidth = Math.max(0.65, baseThick * 0.24);
       ctx.lineCap = 'round';
       ctx.beginPath();
       this.drawSmoothPolyline(ctx, botEdge.slice(1), true);
@@ -1801,7 +1882,8 @@ export class StudioRenderer2D {
     cam: CameraBasis,
     pal: StudioPalette,
     headYawRad: number,
-    skinStyle: SkinStyleId
+    skinStyle: SkinStyleId,
+    artProfile?: FaceArtProfile | null
   ) {
     const face = shell.rig.face;
     if (face.noseTipIdx < 0 || face.noseBridge.length < 2) return;
@@ -1816,6 +1898,89 @@ export class StudioRenderer2D {
     const [tipX, tipY, , tipSc] = this.projectPt(cam, tipV.x, tipV.y, tipV.z + 0.35);
 
     ctx.save();
+    if (artProfile?.crispPortraitNose) {
+      // Unified 3D+2D Portrait Nose: complements the 3D sculpted nose (zero floating duplicate nose!)
+      if (ncz > 0.08) {
+        const subV = face.subnasaleIdx >= 0 ? shell.verts[face.subnasaleIdx] : tipV;
+        const [subX, subY] = this.projectPt(cam, subV.x, subV.y, subV.z);
+
+        // Soft warm-ivory tip & bridge sheen (subtle, never an opaque white sticker)
+        ctx.fillStyle = 'rgba(255, 248, 242, 0.32)';
+        ctx.beginPath();
+        ctx.ellipse(
+          tipX,
+          tipY - tipSc * 0.45,
+          Math.max(0.85, tipSc * 0.92),
+          Math.max(0.65, tipSc * 0.65),
+          0,
+          0,
+          Math.PI * 2
+        );
+        ctx.fill();
+
+        // Delicate septum / under-tip curve hugging the actual 3D tip
+        ctx.strokeStyle = 'rgba(84, 52, 48, 0.56)';
+        ctx.lineWidth = clamp(tipSc * 0.34, 0.75, 1.35);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(
+          lerp(tipX, subX, 0.48),
+          lerp(tipY, subY, 0.42),
+          Math.max(1.2, tipSc * 1.15),
+          0.26 * Math.PI,
+          0.74 * Math.PI
+        );
+        ctx.stroke();
+
+        // Normal-culled subtle nostrils & delicate wing creases tucked right beside the septum
+        const drawPortraitNostril = (vi: number, side: 1 | -1) => {
+          if (vi < 0) return;
+          const v = shell.verts[vi];
+          const nX = side * 0.48 * Math.cos(headYawRad) + 0.86 * Math.sin(headYawRad);
+          const nZ = -side * 0.48 * Math.sin(headYawRad) + 0.86 * Math.cos(headYawRad);
+          const nDot = nX * cam.fz[0] + nZ * cam.fz[2];
+          if (nDot < 0.16) return;
+
+          const [nx, ny, , nsc] = this.projectPt(cam, v.x, v.y, v.z + 0.25);
+          const visN = smoothstep(0.16, 0.44, nDot);
+
+          ctx.globalAlpha = visN * 0.65;
+          ctx.fillStyle = 'rgba(62, 34, 34, 0.76)';
+          ctx.beginPath();
+          ctx.ellipse(
+            nx,
+            ny,
+            Math.max(0.65, nsc * 0.92 * clamp(nDot * 1.05, 0.45, 1)),
+            Math.max(0.32, nsc * 0.42),
+            side * -0.24,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+
+          // Very delicate outer alar crease only on camera-facing side (never detached parenthesis!)
+          if (nDot > 0.35) {
+            ctx.globalAlpha = smoothstep(0.35, 0.68, nDot) * 0.38;
+            ctx.strokeStyle = 'rgba(84, 52, 48, 0.65)';
+            ctx.lineWidth = clamp(nsc * 0.28, 0.65, 1.1);
+            ctx.beginPath();
+            ctx.arc(
+              nx + side * nsc * 0.62,
+              ny - nsc * 0.25,
+              Math.max(1.0, nsc * 0.92),
+              side > 0 ? -0.22 * Math.PI : 0.72 * Math.PI,
+              side > 0 ? 0.28 * Math.PI : 1.22 * Math.PI
+            );
+            ctx.stroke();
+          }
+        };
+        drawPortraitNostril(face.nostrilLIdx, 1);
+        drawPortraitNostril(face.nostrilRIdx, -1);
+      }
+      ctx.restore();
+      return;
+    }
+
     if (skinStyle === 'anime') {
       // Minimalist Anime nose accent: tiny delicate side-shadow tick + subtle bright tip dot (no dark nostrils!)
       if (ncz > 0.12) {
@@ -1983,7 +2148,8 @@ export class StudioRenderer2D {
     headYawRad: number,
     smileAmt: number,
     mouthOpenAmt: number,
-    skinStyle: SkinStyleId
+    skinStyle: SkinStyleId,
+    artProfile?: FaceArtProfile | null
   ) {
     const face = shell.rig.face;
     if (face.mouthRing.length < 6) return;
@@ -2020,67 +2186,203 @@ export class StudioRenderer2D {
     ctx.save();
     ctx.globalAlpha = alpha;
 
-    // 1. Style-tailored Painted Lips (Fortiche sculpted berry, Humana soft rose, Anime dainty tint + center shine)
+    const naturalPortrait = Boolean(artProfile?.naturalPortraitLips);
+
+    // 1. Style-tailored Painted Lips (Portrait natural peach-nude, Fortiche sculpted berry, Humana soft rose, Anime dainty tint)
     if (face.upperLipOuter.length >= 5 && face.lowerLipOuter.length >= 5) {
       const upOut = face.upperLipOuter;
       const loOut = face.lowerLipOuter;
       const loMidOutIdx = loOut[Math.floor(loOut.length * 0.5)];
 
       if (skinStyle !== 'anime') {
-        const upTopY = Math.min(
-          py[upOut[Math.floor(upOut.length * 0.35)]],
-          py[upOut[Math.floor(upOut.length * 0.65)]]
-        );
-        const upBotY = py[midUpIdx];
-        const upGrad = ctx.createLinearGradient(0, upTopY, 0, Math.max(upTopY + 1, upBotY));
-        upGrad.addColorStop(0.0, rgbStr(mixRgb(pal.lipUp, pal.lipLo, skinStyle === 'humana' ? 0.45 : 0.25)));
-        upGrad.addColorStop(1.0, rgbStr(mixRgb(pal.pDeep, pal.lipUp, skinStyle === 'humana' ? 0.8 : 0.65)));
+        if (naturalPortrait) {
+          ctx.save();
+          // Smooth sculpted Cupid's bow Bezier contour (eliminates jagged hexagonal coarse-vertex lip edge!)
+          const lx = px[leftIdx];
+          const ly = py[leftIdx];
+          const rx = px[rightIdx];
+          const ry = py[rightIdx];
+          const mx = (px[midUpIdx] + px[midLoIdx]) * 0.5;
+          const mUpY = py[midUpIdx];
+          const mLoY = py[midLoIdx];
 
-        const upOutPts: Array<[number, number]> = upOut.map((idx) => [px[idx], py[idx]]);
-        const upInRevPts: Array<[number, number]> = [...up].reverse().map((idx) => [px[idx], py[idx]]);
-        const loInPts: Array<[number, number]> = lo.map((idx) => [px[idx], py[idx]]);
-        const loOutRevPts: Array<[number, number]> = [...loOut].reverse().map((idx) => [px[idx], py[idx]]);
+          const axisX = rx - lx;
+          const axisY = ry - ly;
+          const chord = Math.hypot(axisX, axisY) || 1;
+          // Perpendicular unit vector pointing upward in screen Y (for symmetric rotated head!)
+          let upNx = axisY / chord;
+          let upNy = -axisX / chord;
+          if (upNy > 0) {
+            upNx = -upNx;
+            upNy = -upNy;
+          }
 
-        ctx.save();
-        ctx.globalAlpha = alpha * (skinStyle === 'humana' ? 0.66 : 0.86);
-        ctx.fillStyle = upGrad;
-        ctx.beginPath();
-        this.drawSmoothPolyline(ctx, upOutPts, true);
-        this.drawSmoothPolyline(ctx, upInRevPts, false);
-        ctx.closePath();
-        ctx.fill();
+          const upPeakRise = clamp(chord * 0.145, 2.2, 8.5);
+          const upDipRise = upPeakRise * 0.68;
+          const loDepth = clamp(chord * 0.195, 2.8, 11.5);
 
-        const loTopY = py[midLoIdx];
-        const loBotY = Math.max(loTopY + 1.5, py[loMidOutIdx]);
-        const loGrad = ctx.createLinearGradient(0, loTopY, 0, loBotY);
-        loGrad.addColorStop(0.0, rgbStr(pal.lipLo));
-        loGrad.addColorStop(0.68, rgbStr(mixRgb(pal.lipLo, pal.lipUp, 0.32)));
-        loGrad.addColorStop(1.0, rgbStr(mixRgb(pal.lipUp, pal.pShd, 0.32)));
+          const pCupidC: [number, number] = [mx + upNx * upDipRise, mUpY + upNy * upDipRise];
+          const pPeakL: [number, number] = [
+            lerp(mx, lx, 0.28) + upNx * upPeakRise,
+            lerp(mUpY, ly, 0.28) + upNy * upPeakRise,
+          ];
+          const pPeakR: [number, number] = [
+            lerp(mx, rx, 0.28) + upNx * upPeakRise,
+            lerp(mUpY, ry, 0.28) + upNy * upPeakRise,
+          ];
+          const pLoBot: [number, number] = [mx - upNx * loDepth, mLoY - upNy * loDepth];
 
-        ctx.fillStyle = loGrad;
-        ctx.beginPath();
-        this.drawSmoothPolyline(ctx, loInPts, true);
-        this.drawSmoothPolyline(ctx, loOutRevPts, false);
-        ctx.closePath();
-        ctx.fill();
+          const smoothUpGrad = ctx.createLinearGradient(
+            pCupidC[0],
+            pPeakL[1] - 1,
+            pCupidC[0],
+            mUpY + 1
+          );
+          smoothUpGrad.addColorStop(0.0, rgbStr(mixRgb(pal.lipUp, pal.lipLo, 0.30)));
+          smoothUpGrad.addColorStop(1.0, rgbStr(pal.lipUp));
 
-        // Glossy specular highlight on center lower lip cushion
-        const hlX = lerp(px[midLoIdx], px[loMidOutIdx], 0.42);
-        const hlY = lerp(py[midLoIdx], py[loMidOutIdx], 0.44);
-        const lipThick = Math.max(1.2, Math.abs(py[loMidOutIdx] - py[midLoIdx]));
-        ctx.fillStyle = pal.paper ? 'rgba(255, 245, 240, 0.5)' : 'rgba(255, 232, 224, 0.6)';
-        ctx.beginPath();
-        ctx.ellipse(
-          hlX,
-          hlY,
-          Math.max(1.1, mouthW * 0.16 * clamp(ncz, 0.4, 1)),
-          Math.max(0.55, lipThick * 0.22),
-          0,
-          0,
-          Math.PI * 2
-        );
-        ctx.fill();
-        ctx.restore();
+          ctx.globalAlpha = alpha * 0.90;
+          ctx.fillStyle = smoothUpGrad;
+          ctx.beginPath();
+          ctx.moveTo(lx, ly);
+          ctx.bezierCurveTo(
+            lerp(lx, pPeakL[0], 0.62),
+            lerp(ly, pPeakL[1], 0.35),
+            lerp(lx, pPeakL[0], 0.82),
+            pPeakL[1],
+            pPeakL[0],
+            pPeakL[1]
+          );
+          ctx.quadraticCurveTo(lerp(pPeakL[0], pCupidC[0], 0.55), lerp(pPeakL[1], pCupidC[1], 0.72), pCupidC[0], pCupidC[1]);
+          ctx.quadraticCurveTo(lerp(pPeakR[0], pCupidC[0], 0.55), lerp(pPeakR[1], pCupidC[1], 0.72), pPeakR[0], pPeakR[1]);
+          ctx.bezierCurveTo(
+            lerp(rx, pPeakR[0], 0.82),
+            pPeakR[1],
+            lerp(rx, pPeakR[0], 0.62),
+            lerp(ry, pPeakR[1], 0.35),
+            rx,
+            ry
+          );
+          ctx.quadraticCurveTo(mx, mUpY, lx, ly);
+          ctx.closePath();
+          ctx.fill();
+
+          const smoothLoGrad = ctx.createLinearGradient(mx, mLoY, pLoBot[0], pLoBot[1]);
+          smoothLoGrad.addColorStop(0.0, rgbStr(pal.lipLo));
+          smoothLoGrad.addColorStop(0.68, rgbStr(mixRgb(pal.lipLo, pal.lipUp, 0.25)));
+          smoothLoGrad.addColorStop(1.0, rgbStr(mixRgb(pal.lipUp, pal.pShd, 0.16)));
+
+          ctx.fillStyle = smoothLoGrad;
+          ctx.beginPath();
+          ctx.moveTo(lx, ly);
+          ctx.quadraticCurveTo(mx, mLoY, rx, ry);
+          ctx.bezierCurveTo(
+            lerp(rx, pLoBot[0], 0.38),
+            lerp(ry, pLoBot[1], 0.72),
+            lerp(mx, rx, 0.34) - upNx * loDepth,
+            lerp(mLoY, ry, 0.34) - upNy * loDepth,
+            pLoBot[0],
+            pLoBot[1]
+          );
+          ctx.bezierCurveTo(
+            lerp(mx, lx, 0.34) - upNx * loDepth,
+            lerp(mLoY, ly, 0.34) - upNy * loDepth,
+            lerp(lx, pLoBot[0], 0.38),
+            lerp(ly, pLoBot[1], 0.72),
+            lx,
+            ly
+          );
+          ctx.closePath();
+          ctx.fill();
+
+          // Soft illustrated outline around Cupid's bow & lower pillow
+          ctx.strokeStyle = 'rgba(116, 68, 60, 0.52)';
+          ctx.lineWidth = clamp(mouthW * 0.024, 0.75, 1.35);
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(lerp(lx, pPeakL[0], 0.25), lerp(ly, pPeakL[1], 0.25));
+          ctx.quadraticCurveTo(pPeakL[0], pPeakL[1], pCupidC[0], pCupidC[1]);
+          ctx.quadraticCurveTo(pPeakR[0], pPeakR[1], lerp(rx, pPeakR[0], 0.25), lerp(ry, pPeakR[1], 0.25));
+          ctx.stroke();
+
+          ctx.strokeStyle = 'rgba(116, 68, 60, 0.42)';
+          ctx.beginPath();
+          ctx.moveTo(lerp(lx, pLoBot[0], 0.46), lerp(ly, pLoBot[1], 0.76));
+          ctx.quadraticCurveTo(pLoBot[0], pLoBot[1], lerp(rx, pLoBot[0], 0.46), lerp(ry, pLoBot[1], 0.76));
+          ctx.stroke();
+
+          // Soft central cushion highlight
+          const hlX = lerp(mx, pLoBot[0], 0.44);
+          const hlY = lerp(mLoY, pLoBot[1], 0.44);
+          ctx.fillStyle = 'rgba(255, 246, 238, 0.48)';
+          ctx.beginPath();
+          ctx.ellipse(
+            hlX,
+            hlY,
+            Math.max(1.0, mouthW * 0.14 * clamp(ncz, 0.4, 1)),
+            Math.max(0.45, loDepth * 0.19),
+            0,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+          ctx.restore();
+        } else {
+          const upTopY = Math.min(
+            py[upOut[Math.floor(upOut.length * 0.35)]],
+            py[upOut[Math.floor(upOut.length * 0.65)]]
+          );
+          const upBotY = py[midUpIdx];
+          const upGrad = ctx.createLinearGradient(0, upTopY, 0, Math.max(upTopY + 1, upBotY));
+          upGrad.addColorStop(0.0, rgbStr(mixRgb(pal.lipUp, pal.lipLo, skinStyle === 'humana' ? 0.45 : 0.25)));
+          upGrad.addColorStop(1.0, rgbStr(mixRgb(pal.pDeep, pal.lipUp, skinStyle === 'humana' ? 0.8 : 0.65)));
+
+          const upOutPts: Array<[number, number]> = upOut.map((idx) => [px[idx], py[idx]]);
+          const upInRevPts: Array<[number, number]> = [...up].reverse().map((idx) => [px[idx], py[idx]]);
+          const loInPts: Array<[number, number]> = lo.map((idx) => [px[idx], py[idx]]);
+          const loOutRevPts: Array<[number, number]> = [...loOut].reverse().map((idx) => [px[idx], py[idx]]);
+
+          ctx.save();
+          ctx.globalAlpha = alpha * (skinStyle === 'humana' ? 0.66 : 0.86);
+          ctx.fillStyle = upGrad;
+          ctx.beginPath();
+          this.drawSmoothPolyline(ctx, upOutPts, true);
+          this.drawSmoothPolyline(ctx, upInRevPts, false);
+          ctx.closePath();
+          ctx.fill();
+
+          const loTopY = py[midLoIdx];
+          const loBotY = Math.max(loTopY + 1.5, py[loMidOutIdx]);
+          const loGrad = ctx.createLinearGradient(0, loTopY, 0, loBotY);
+          loGrad.addColorStop(0.0, rgbStr(pal.lipLo));
+          loGrad.addColorStop(0.68, rgbStr(mixRgb(pal.lipLo, pal.lipUp, 0.32)));
+          loGrad.addColorStop(1.0, rgbStr(mixRgb(pal.lipUp, pal.pShd, 0.32)));
+
+          ctx.fillStyle = loGrad;
+          ctx.beginPath();
+          this.drawSmoothPolyline(ctx, loInPts, true);
+          this.drawSmoothPolyline(ctx, loOutRevPts, false);
+          ctx.closePath();
+          ctx.fill();
+
+          // Glossy specular highlight on center lower lip cushion
+          const hlX = lerp(px[midLoIdx], px[loMidOutIdx], 0.42);
+          const hlY = lerp(py[midLoIdx], py[loMidOutIdx], 0.44);
+          const lipThick = Math.max(1.2, Math.abs(py[loMidOutIdx] - py[midLoIdx]));
+          ctx.fillStyle = pal.paper ? 'rgba(255, 245, 240, 0.5)' : 'rgba(255, 232, 224, 0.6)';
+          ctx.beginPath();
+          ctx.ellipse(
+            hlX,
+            hlY,
+            Math.max(1.1, mouthW * 0.16 * clamp(ncz, 0.4, 1)),
+            Math.max(0.55, lipThick * 0.22),
+            0,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+          ctx.restore();
+        }
       } else {
         // Clean studio Anime mouth: delicate soft peach-coral tint beneath mouth line + crisp tiny highlight
         const hlX = lerp(px[midLoIdx], px[loMidOutIdx], 0.36);
@@ -2106,8 +2408,8 @@ export class StudioRenderer2D {
       }
     }
 
-    // 2. Soft mentolabial chin cleft shadow right beneath lower lip
-    if (face.chinCleftIdx >= 0 && skinStyle !== 'anime') {
+    // 2. Soft mentolabial chin cleft shadow right beneath lower lip (skip flat oval sticker when portrait 3D mesh handles chin shading)
+    if (face.chinCleftIdx >= 0 && skinStyle !== 'anime' && !naturalPortrait) {
       const cleftV = shell.verts[face.chinCleftIdx];
       const [clX, clY, , clSc] = this.projectPt(cam, cleftV.x, cleftV.y, cleftV.z);
       ctx.save();
@@ -2127,14 +2429,20 @@ export class StudioRenderer2D {
       ctx.restore();
     }
 
-    // 3. Dark warm oral cavity clipped inside the live-deforming mouth opening (hidden when anime mouth is closed!)
-    const showOralCavity = skinStyle !== 'anime' || mouthOpenAmt > 0.06 || smileAmt > 0.35;
+    // 3. Dark warm oral cavity clipped inside the live-deforming mouth opening (softened when natural portrait mouth is closed!)
+    const showOralCavity =
+      (!naturalPortrait && skinStyle !== 'anime') || mouthOpenAmt > 0.06 || smileAmt > 0.35;
     ctx.save();
     traceMouth();
     ctx.clip();
 
     if (showOralCavity) {
       ctx.fillStyle = skinStyle === 'anime' ? '#8c3548' : pal.paper ? '#4a1824' : '#2a0b15';
+      traceMouth();
+      ctx.fill();
+    } else if (naturalPortrait) {
+      // Soft natural warm peach-rose interior lip fold (eliminates harsh dark brown bar on closed relaxed mouth!)
+      ctx.fillStyle = rgbStr(mixRgb(pal.lipUp, pal.lipLo, 0.25));
       traceMouth();
       ctx.fill();
     }
@@ -3000,8 +3308,9 @@ export class StudioRenderer2D {
 
     const skin = opts.skinLayer ?? DEFAULT_SKIN_LAYER;
     const skinStyle = skin.style;
+    const artProfile = opts.faceArtProfile ?? null;
     const basePal = PALETTES[opts.paletteKey] || PALETTES.paper;
-    const pal = resolveLayeredPalette(basePal, skin);
+    const pal = applyFaceArtProfileToPalette(resolveLayeredPalette(basePal, skin), artProfile);
     const facePose = opts.facePose ?? DEFAULT_FACE_POSE;
     const effBlink = clamp(Math.max(facePose.blink, opts.autoBlinkAmount ?? 0), 0, 1);
     const headYawRad = (facePose.headYaw * Math.PI) / 180;
@@ -3026,7 +3335,7 @@ export class StudioRenderer2D {
     targetCtx.clip();
     targetCtx.translate(vx, vy);
 
-    if ((skinStyle === 'anime' || skinStyle === 'fortiche') && face.eyeL && face.eyeR) {
+    if (!artProfile?.suppressDefaultBlush && (skinStyle === 'anime' || skinStyle === 'fortiche') && face.eyeL && face.eyeR) {
       const drawAirbrushBlush = (eye: FaceSideEyeRig) => {
         const s = eye.side;
         const nRotX = s * 0.28 * Math.cos(headYawRad) + 0.96 * Math.sin(headYawRad);
@@ -3064,7 +3373,7 @@ export class StudioRenderer2D {
     if (skin.freckles) {
       this.drawAnchoredFreckles(targetCtx, shell, cam, pal);
     }
-    this.drawForticheNose(targetCtx, shell, cam, pal, headYawRad, skinStyle);
+    this.drawForticheNose(targetCtx, shell, cam, pal, headYawRad, skinStyle, artProfile);
     this.drawMouth(
       targetCtx,
       shell,
@@ -3073,15 +3382,16 @@ export class StudioRenderer2D {
       headYawRad,
       facePose.smile,
       facePose.mouthOpen,
-      skinStyle
+      skinStyle,
+      artProfile
     );
     if (face.eyeL) {
-      this.drawArcaneEye(targetCtx, shell, face.eyeL, cam, pal, headYawRad, effBlink, skinStyle);
-      this.drawEyebrow(targetCtx, shell, face.eyeL, cam, pal, headYawRad, skinStyle);
+      this.drawArcaneEye(targetCtx, shell, face.eyeL, cam, pal, headYawRad, effBlink, skinStyle, artProfile);
+      this.drawEyebrow(targetCtx, shell, face.eyeL, cam, pal, headYawRad, skinStyle, artProfile);
     }
     if (face.eyeR) {
-      this.drawArcaneEye(targetCtx, shell, face.eyeR, cam, pal, headYawRad, effBlink, skinStyle);
-      this.drawEyebrow(targetCtx, shell, face.eyeR, cam, pal, headYawRad, skinStyle);
+      this.drawArcaneEye(targetCtx, shell, face.eyeR, cam, pal, headYawRad, effBlink, skinStyle, artProfile);
+      this.drawEyebrow(targetCtx, shell, face.eyeR, cam, pal, headYawRad, skinStyle, artProfile);
     }
 
     targetCtx.restore();

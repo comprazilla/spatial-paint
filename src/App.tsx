@@ -19,6 +19,7 @@ import {
   Sparkles,
   Sun,
   Upload,
+  Wand2,
   Wind,
   X,
 } from 'lucide-react';
@@ -30,9 +31,17 @@ import armRefOverheadClapImg from './assets/images/arm_ref_overhead_clap_1796219
 import armRefHeartHeadImg from './assets/images/arm_ref_heart_head_1796219538268.jpg';
 import mannequinOverheadMeshImg from './assets/images/mannequin_overhead_mesh_1796225451818.jpg';
 import mannequinOverheadBackImg from './assets/images/mannequin_overhead_back_1796226055793.jpg';
+import animeChar2dRefImg from './assets/images/anime_tpose_bald_ref_1796235331769.jpg';
 import { AnalysisDrawer } from './components/AnalysisDrawer';
-import { FaceControlsPanel } from './components/FaceControlsPanel';
+import { AnimeRebuildV2Lab } from './v2/AnimeRebuildV2Lab';
+import { FaceControlsPanel, type FaceModelOption } from './components/FaceControlsPanel';
 import { HandControlsPanel } from './components/HandControlsPanel';
+import {
+  loadOrGetAnime2KFaceBundle,
+  getCachedAnime2KFaceBundle,
+  setCachedAnime2KFaceBundle,
+} from './v2/animeFaceBundle';
+import type { FaceArtProfile } from './engine/renderer2d';
 import {
   HoneycombNav,
   type HoneycombRootId,
@@ -63,6 +72,7 @@ import {
   HAND_PRESETS,
   rebuildDigitTipsAndNails,
   refineHandRegion,
+  refineLightweightAnatomicalTPoseBase,
 } from './engine/handRig';
 import {
   analyzeShell,
@@ -129,6 +139,7 @@ const HAIR_COLOR_IDS: HairColorId[] = ['castanho', 'preto', 'ruivo', 'loiro', 'a
 const SKIN_TONE_IDS: SkinToneId[] = ['clara', 'dourada', 'oliva', 'bronze', 'ebano'];
 const EYE_COLOR_IDS: EyeColorId[] = ['safira', 'esmeralda', 'ambar', 'violeta', 'castanho'];
 const SKIN_STYLE_BUTTONS: Array<{ id: SkinStyleId; label: string }> = [
+  { id: 'pbr', label: 'PBR Real' },
   { id: 'fortiche', label: 'Fortiche' },
   { id: 'humana', label: 'Humana' },
   { id: 'anime', label: 'Anime' },
@@ -136,8 +147,9 @@ const SKIN_STYLE_BUTTONS: Array<{ id: SkinStyleId; label: string }> = [
 
 const HAIR_STYLE_OPTIONS: Array<{ id: HairStyleId; label: string }> = [
   { id: 'afro', label: 'Afro' },
-  { id: 'medio', label: 'Médio' },
+  { id: 'chanel2k', label: 'Chanel 2K' },
   { id: 'curto', label: 'Chanel' },
+  { id: 'medio', label: 'Médio' },
   { id: 'longo', label: 'Longo' },
   { id: 'rabo', label: 'Rabo' },
 ];
@@ -280,6 +292,7 @@ export default function App() {
   const nativePristineRawMeshRef = useRef<RawMesh | null>(null);
   const nativeRawRef = useRef<MeshShell | null>(null);
   const nativeHandRefinedRef = useRef<MeshShell | null>(null);
+  const nativeLightweightTPoseRef = useRef<MeshShell | null>(null);
   const nativeSubRef = useRef<MeshShell | null>(null);
   const nativeMetaRef = useRef<{ halfV: number; halfT: number }>({ halfV: 1650, halfT: 3194 });
   const importedRawRef = useRef<MeshShell | null>(null);
@@ -289,6 +302,9 @@ export default function App() {
   const shortsShellRef = useRef<ShortsShell>(createShortsShell());
   const scalpShellRef = useRef<ScalpShell>(createScalpShell());
   const hair2dRef = useRef<StudioHair2D>(new StudioHair2D());
+  const v2RebuiltShellRef = useRef<MeshShell | null>(null);
+  const v2FacePaintCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const v2ArtProfileRef = useRef<FaceArtProfile | null>(null);
 
   // Mutable animation & camera refs for 60fps loop without React re-renders
   const camRef = useRef({
@@ -348,6 +364,11 @@ export default function App() {
     shortsLayer: { ...DEFAULT_SHORTS_LAYER },
     hairLayer: { ...DEFAULT_HAIR_LAYER },
     hairOnlyView: false,
+    faceModelOption: 'original' as FaceModelOption,
+    showFacePaint3D: true,
+    showFace2DOverlay: false,
+    facePaintCanvas: null as HTMLCanvasElement | null,
+    faceArtProfile: null as FaceArtProfile | null,
   });
   const fpsValRef = useRef<HTMLSpanElement | null>(null);
   const scrubInputRef = useRef<HTMLInputElement | null>(null);
@@ -379,10 +400,20 @@ export default function App() {
   const [showQuads, setShowQuadsState] = useState(false);
   const [showRebuildOverlay, setShowRebuildOverlayState] = useState(false);
   const [showGuides, setShowGuidesState] = useState(false);
-  const [showRefSheet, setShowRefSheet] = useState(true);
+  const [showRefSheet, setShowRefSheet] = useState(false);
   const [refSheetTab, setRefSheetTab] = useState<
-    'meshOverhead' | 'meshOverheadBack' | 'char' | 'armT' | 'clapFront' | 'palmsUp' | 'overheadClap' | 'heartHead'
-  >('meshOverheadBack');
+    | 'animeV2'
+    | 'meshOverhead'
+    | 'meshOverheadBack'
+    | 'char'
+    | 'armT'
+    | 'clapFront'
+    | 'palmsUp'
+    | 'overheadClap'
+    | 'heartHead'
+  >('animeV2');
+  const [v2LabOpen, setV2LabOpen] = useState(false);
+  const [v2AppliedToStudio, setV2AppliedToStudio] = useState(false);
   const [autoSpin, setAutoSpinState] = useState(false);
   const [morphs, setMorphsState] = useState<MorphState>({ ...DEFAULT_MORPHS });
   const [handPose, setHandPoseState] = useState<HandPoseState>({ ...DEFAULT_HAND_POSE });
@@ -398,6 +429,11 @@ export default function App() {
     ...DEFAULT_HAIR_LAYER,
   });
   const [hairOnlyView, setHairOnlyViewState] = useState(false);
+  const [faceModelOption, setFaceModelOptionState] = useState<FaceModelOption>('original');
+  const [showFacePaint3D, setShowFacePaint3DState] = useState(true);
+  const [showFace2DOverlay, setShowFace2DOverlayState] = useState(false);
+  const [facePaintCanvas, setFacePaintCanvasState] = useState<HTMLCanvasElement | null>(null);
+  const [faceArtProfile, setFaceArtProfileState] = useState<FaceArtProfile | null>(null);
 
   // Honeycomb & Anatomical Isolation State
   const [isolationPart, setIsolationPartState] = useState<IsolationPart>('head');
@@ -405,7 +441,7 @@ export default function App() {
   const [activeRoot, setActiveRoot] = useState<HoneycombRootId>('corpo');
   const [corpoOpen, setCorpoOpen] = useState(true);
   const [activeInspector, setActiveInspector] = useState<InspectorSectionId>('rosto');
-  const [rostoSubTab, setRostoSubTab] = useState<'cabelo' | 'rosto'>('cabelo');
+  const [rostoSubTab, setRostoSubTab] = useState<'rosto' | 'cabelo'>('rosto');
   const [cameraFocus, setCameraFocus] = useState<CameraFocusId>('face');
 
   const [isPanning, setIsPanning] = useState(false);
@@ -439,6 +475,20 @@ export default function App() {
       root.classList.remove('dark');
     };
   }, [isDark]);
+
+  // Preload Anime 2K face bundle in background for instant switching in studio
+  useEffect(() => {
+    loadOrGetAnime2KFaceBundle()
+      .then((bundle) => {
+        v2RebuiltShellRef.current = bundle.shell;
+        v2FacePaintCanvasRef.current = bundle.facePaintCanvas;
+        v2ArtProfileRef.current = bundle.faceArtProfile;
+        loopStateRef.current.needsRender = true;
+      })
+      .catch((err) => {
+        console.warn('Anime 2K face preload deferred:', err);
+      });
+  }, []);
 
   // Core frame renderer
   const renderFrame = useCallback(() => {
@@ -518,6 +568,19 @@ export default function App() {
         ? 'hands'
         : isoPart;
 
+    const isAnime2K =
+      st.faceModelOption === 'anime2k' ||
+      st.faceModelOption === 'anime2k_paint' ||
+      st.faceModelOption === 'anime2k_sculpt' ||
+      st.faceModelOption === 'anime2k_vector';
+    const activeFacePaintCanvas =
+      isAnime2K && st.showFacePaint3D
+        ? (st.facePaintCanvas ?? v2FacePaintCanvasRef.current)
+        : null;
+    const activeArtProfile = isAnime2K
+      ? (st.faceArtProfile ?? v2ArtProfileRef.current)
+      : null;
+
     const opts = {
       paletteKey: st.paletteKey,
       lightAngleDeg: st.lightAngleDeg,
@@ -525,6 +588,14 @@ export default function App() {
       showRim: st.showRim,
       smoothSkin: st.smoothSkin,
       skinLayer: st.skinLayer,
+      facePaintCanvas: activeFacePaintCanvas,
+      faceArtProfile: activeArtProfile
+        ? {
+            ...activeArtProfile,
+            exactSurfaceBrow: true,
+            singleSourceLips: Boolean(st.showFace2DOverlay || st.showFacePaint3D),
+          }
+        : null,
       cloth: isFull && st.clothingLayer.enabled && !hairOnlyActive ? cloth : null,
       clothState: st.clothingLayer,
       shorts: isFull && st.shortsLayer.enabled && !hairOnlyActive ? shorts : null,
@@ -587,7 +658,8 @@ export default function App() {
       }
 
       if (useWebGL && r3d) {
-        if (hasHead && hairBackCtx && st.hairLayer.enabled) {
+        const useHair2DInWebGL = st.hairLayer.enabled && st.hairLayer.style !== 'chanel2k';
+        if (hasHead && hairBackCtx && useHair2DInWebGL) {
           for (let i = 0; i < slots.length; i++) {
             const s = slots[i];
             hair2d.renderBack(hairBackCtx, {
@@ -618,9 +690,12 @@ export default function App() {
         }
         r3d.renderSheet(shell, w, h, slots, opts);
         if (hasHead) {
+          const shouldRender2DOverlay =
+            !hairOnlyActive &&
+            (st.showFace2DOverlay || (!isAnime2K && !st.showFacePaint3D));
           for (let i = 0; i < slots.length; i++) {
             const s = slots[i];
-            if (!hairOnlyActive) {
+            if (shouldRender2DOverlay) {
               renderer.renderFaceOverlayOnly(
                 ctx,
                 shell,
@@ -637,7 +712,7 @@ export default function App() {
                 opts
               );
             }
-            if (st.hairLayer.enabled) {
+            if (useHair2DInWebGL) {
               hair2d.renderFront(ctx, {
                 shell,
                 hairState: st.hairLayer,
@@ -712,7 +787,8 @@ export default function App() {
           ox: cam.panX,
           oy: cam.panY,
         };
-        if (hasHead && hairBackCtx && st.hairLayer.enabled) {
+        const useHair2DInWebGL = st.hairLayer.enabled && st.hairLayer.style !== 'chanel2k';
+        if (hasHead && hairBackCtx && useHair2DInWebGL) {
           hair2d.renderBack(hairBackCtx, hairParams);
         }
         r3d.renderSingle(
@@ -730,7 +806,10 @@ export default function App() {
           cam.targetZ
         );
         if (hasHead) {
-          if (!hairOnlyActive) {
+          const shouldRender2DOverlay =
+            !hairOnlyActive &&
+            (st.showFace2DOverlay || (!isAnime2K && !st.showFacePaint3D));
+          if (shouldRender2DOverlay) {
             renderer.renderFaceOverlayOnly(
               ctx,
               shell,
@@ -749,7 +828,7 @@ export default function App() {
               cam.targetZ
             );
           }
-          if (st.hairLayer.enabled) {
+          if (useHair2DInWebGL) {
             hair2d.renderFront(ctx, hairParams);
           }
         }
@@ -849,24 +928,29 @@ export default function App() {
         const rawShell = bakeSmoothShell(rawMeshWithUTips, { handRefined: true });
         const handRefinedMesh = refineHandRegion(rawMesh, 122);
         const handRefinedShell = bakeSmoothShell(handRefinedMesh, { handRefined: true });
+        const lightTPoseMesh = refineLightweightAnatomicalTPoseBase(rawMesh);
+        const lightTPoseShell = bakeSmoothShell(lightTPoseMesh, { handRefined: true });
 
         nativeRawRef.current = rawShell;
         nativeHandRefinedRef.current = handRefinedShell;
+        nativeLightweightTPoseRef.current = lightTPoseShell;
         nativeSubRef.current = null;
         nativeMetaRef.current = {
           halfV: data.vertexCount ?? Math.floor(data.v.length / 3),
           halfT: data.triangleCount ?? Math.floor(data.f.length / 3),
         };
-        activeShellRef.current = handRefinedShell;
+        if (!v2AppliedToStudio && loopStateRef.current.faceModelOption !== 'anime2k') {
+          activeShellRef.current = handRefinedShell;
 
-        setAnalysisReport(
-          analyzeShell(
-            handRefinedShell,
-            'female_base_1650v (Mão Refinada)',
-            Math.round((handRefinedShell.verts.length + 115) / 2),
-            Math.round(handRefinedShell.faces.length / 2)
-          )
-        );
+          setAnalysisReport(
+            analyzeShell(
+              handRefinedShell,
+              'female_base_1650v (Mão Refinada)',
+              Math.round((handRefinedShell.verts.length + 115) / 2),
+              Math.round(handRefinedShell.faces.length / 2)
+            )
+          );
+        }
         setLoading(false);
         requestAnimationFrame(() => {
           resizeCanvas();
@@ -1601,6 +1685,13 @@ export default function App() {
       loopStateRef.current.needsRender = true;
       return next;
     });
+    if (key === 'style' && value === 'chanel2k') {
+      loadOrGetAnime2KFaceBundle()
+        .then(() => {
+          loopStateRef.current.needsRender = true;
+        })
+        .catch(() => {});
+    }
   };
 
   const toggleHairOnlyView = () => {
@@ -1864,6 +1955,292 @@ export default function App() {
     }
   };
 
+  // V2 Isolated 2D -> 360° 3D Mesh Rebuild integration handlers (100% reversible)
+  const applyV2RebuildToStudio = useCallback(
+    (payload: {
+      rebuiltShell: MeshShell;
+      facePaintCanvas?: HTMLCanvasElement | null;
+      showFacePaint3D?: boolean;
+      showFace2DOverlay?: boolean;
+      faceArtProfile?: FaceArtProfile | null;
+      morphs: MorphState;
+      skin: Partial<SkinLayerState>;
+      hair: Partial<HairLayerState>;
+      cloth: Partial<ClothingLayerState>;
+      shorts: Partial<ShortsLayerState>;
+    }) => {
+      let targetShell = payload.rebuiltShell;
+      if (!targetShell || targetShell.verts.length === 0) {
+        const cached = getCachedAnime2KFaceBundle();
+        if (cached?.shell) {
+          targetShell = cached.shell;
+        }
+      }
+      activeShellRef.current = targetShell;
+      v2RebuiltShellRef.current = targetShell;
+
+      if (payload.facePaintCanvas) {
+        v2FacePaintCanvasRef.current = payload.facePaintCanvas;
+        setFacePaintCanvasState(payload.facePaintCanvas);
+        loopStateRef.current.facePaintCanvas = payload.facePaintCanvas;
+      }
+      if (payload.faceArtProfile) {
+        v2ArtProfileRef.current = payload.faceArtProfile;
+        setFaceArtProfileState(payload.faceArtProfile);
+        loopStateRef.current.faceArtProfile = payload.faceArtProfile;
+      }
+
+      const usePaint3D = payload.showFacePaint3D !== undefined ? payload.showFacePaint3D : true;
+      const useOverlay2D = payload.showFace2DOverlay !== undefined ? payload.showFace2DOverlay : false;
+      const faceOpt: FaceModelOption = usePaint3D
+        ? 'anime2k_paint'
+        : useOverlay2D
+        ? 'anime2k_vector'
+        : 'anime2k_sculpt';
+      setShowFacePaint3DState(usePaint3D);
+      setShowFace2DOverlayState(useOverlay2D);
+      setFaceModelOptionState(faceOpt);
+      loopStateRef.current.faceModelOption = faceOpt;
+      loopStateRef.current.showFacePaint3D = usePaint3D;
+      loopStateRef.current.showFace2DOverlay = useOverlay2D;
+
+      if (payload.rebuiltShell) {
+        const fallbackPaint =
+          payload.facePaintCanvas ||
+          v2FacePaintCanvasRef.current ||
+          getCachedAnime2KFaceBundle()?.facePaintCanvas;
+        const fallbackArt =
+          payload.faceArtProfile ||
+          v2ArtProfileRef.current ||
+          getCachedAnime2KFaceBundle()?.faceArtProfile;
+        const prevCached = getCachedAnime2KFaceBundle();
+        if (fallbackPaint && fallbackArt) {
+          setCachedAnime2KFaceBundle({
+            shell: payload.rebuiltShell,
+            facePaintCanvas: fallbackPaint,
+            faceArtProfile: fallbackArt,
+            scannedHair: prevCached?.scannedHair,
+          });
+        }
+      }
+
+      clothShellRef.current = createTankTopShell();
+      shortsShellRef.current = createShortsShell();
+      scalpShellRef.current = createScalpShell();
+
+      const nextMorphs: MorphState = { ...DEFAULT_MORPHS, ...payload.morphs };
+      const nextSkin: SkinLayerState = { ...loopStateRef.current.skinLayer, ...payload.skin };
+      const nextHair: HairLayerState = { ...loopStateRef.current.hairLayer, ...payload.hair };
+      const nextCloth: ClothingLayerState = { ...loopStateRef.current.clothingLayer, ...payload.cloth };
+      const nextShorts: ShortsLayerState = { ...loopStateRef.current.shortsLayer, ...payload.shorts };
+
+      loopStateRef.current.morphs = nextMorphs;
+      loopStateRef.current.skinLayer = nextSkin;
+      loopStateRef.current.hairLayer = nextHair;
+      loopStateRef.current.clothingLayer = nextCloth;
+      loopStateRef.current.shortsLayer = nextShorts;
+      loopStateRef.current.showQuads = false;
+      loopStateRef.current.showRebuildOverlay = false;
+      loopStateRef.current.needsRender = true;
+
+      setMorphsState(nextMorphs);
+      setSkinLayerState(nextSkin);
+      setHairLayerState(nextHair);
+      setClothingLayerState(nextCloth);
+      setShortsLayerState(nextShorts);
+      setShowQuadsState(false);
+      setShowRebuildOverlayState(false);
+      setV2AppliedToStudio(true);
+      setV2LabOpen(false);
+      setShowRefSheet(false);
+
+      // Frame head cleanly in Three.js and open Rosto & Pele inspector
+      setRostoSubTab('rosto');
+      setActiveInspector('rosto');
+      selectIsolationPart('head', 'rosto');
+
+      setAnalysisReport(
+        analyzeShell(
+          payload.rebuiltShell,
+          'Anime-2D-Rebuild-360-V2',
+          nativeMetaRef.current.halfV,
+          nativeMetaRef.current.halfT
+        )
+      );
+      showToast('Novo Rosto Anime 2K (Remesh 1650 + Pintura 3D) aplicado no estúdio!');
+    },
+    [selectIsolationPart, showToast]
+  );
+
+  const restoreFromV2Rebuild = useCallback(() => {
+    const target =
+      meshMode === 'subCC' && nativeSubRef.current
+        ? nativeSubRef.current
+        : meshMode === 'raw1650' && nativeRawRef.current
+        ? nativeRawRef.current
+        : nativeHandRefinedRef.current;
+    if (target) {
+      activeShellRef.current = target;
+      clothShellRef.current = createTankTopShell();
+      shortsShellRef.current = createShortsShell();
+      scalpShellRef.current = createScalpShell();
+      setAnalysisReport(
+        analyzeShell(
+          target,
+          meshMode === 'subCC'
+            ? 'female_base_1650v (Catmull-Clark)'
+            : meshMode === 'raw1650'
+            ? 'female_base_model_estrutural_1650v.json'
+            : 'female_base_1650v (Mão Refinada)',
+          nativeMetaRef.current.halfV,
+          nativeMetaRef.current.halfT
+        )
+      );
+    }
+    setFaceModelOptionState('original');
+    setShowFacePaint3DState(false);
+    setShowFace2DOverlayState(false);
+    setFacePaintCanvasState(null);
+    setFaceArtProfileState(null);
+
+    loopStateRef.current.faceModelOption = 'original';
+    loopStateRef.current.showFacePaint3D = false;
+    loopStateRef.current.showFace2DOverlay = false;
+    loopStateRef.current.facePaintCanvas = null;
+    loopStateRef.current.faceArtProfile = null;
+    loopStateRef.current.morphs = { ...DEFAULT_MORPHS };
+    loopStateRef.current.skinLayer = { ...DEFAULT_SKIN_LAYER };
+    loopStateRef.current.hairLayer = { ...DEFAULT_HAIR_LAYER };
+    loopStateRef.current.clothingLayer = { ...DEFAULT_CLOTHING_LAYER };
+    loopStateRef.current.shortsLayer = { ...DEFAULT_SHORTS_LAYER };
+    loopStateRef.current.needsRender = true;
+
+    setMorphsState({ ...DEFAULT_MORPHS });
+    setSkinLayerState({ ...DEFAULT_SKIN_LAYER });
+    setHairLayerState({ ...DEFAULT_HAIR_LAYER });
+    setClothingLayerState({ ...DEFAULT_CLOTHING_LAYER });
+    setShortsLayerState({ ...DEFAULT_SHORTS_LAYER });
+    setV2AppliedToStudio(false);
+    showToast('Malha e estilo originais restaurados (V2 desativado).');
+  }, [meshMode, showToast]);
+
+  const selectFaceModel = useCallback(
+    async (option: FaceModelOption) => {
+      setFaceModelOptionState(option);
+      loopStateRef.current.faceModelOption = option;
+
+      if (
+        option === 'anime2k' ||
+        option === 'anime2k_paint' ||
+        option === 'anime2k_sculpt' ||
+        option === 'anime2k_vector'
+      ) {
+        let bundle = getCachedAnime2KFaceBundle();
+        if (!bundle || !v2RebuiltShellRef.current) {
+          showToast('Carregando Rosto Anime 2K...');
+          try {
+            bundle = await loadOrGetAnime2KFaceBundle();
+            v2RebuiltShellRef.current = bundle.shell;
+            v2FacePaintCanvasRef.current = bundle.facePaintCanvas;
+            v2ArtProfileRef.current = bundle.faceArtProfile;
+          } catch (err) {
+            console.error('Failed to load Anime 2K face bundle:', err);
+            showToast('Erro ao carregar o rosto Anime 2K');
+            return;
+          }
+        }
+        if (v2RebuiltShellRef.current) {
+          activeShellRef.current = v2RebuiltShellRef.current;
+        }
+        if (v2FacePaintCanvasRef.current) {
+          setFacePaintCanvasState(v2FacePaintCanvasRef.current);
+          loopStateRef.current.facePaintCanvas = v2FacePaintCanvasRef.current;
+        }
+        if (v2ArtProfileRef.current) {
+          setFaceArtProfileState(v2ArtProfileRef.current);
+          loopStateRef.current.faceArtProfile = v2ArtProfileRef.current;
+        }
+
+        const isPaint = option === 'anime2k' || option === 'anime2k_paint';
+        const isVector = option === 'anime2k_vector';
+
+        loopStateRef.current.showFacePaint3D = isPaint;
+        setShowFacePaint3DState(isPaint);
+        loopStateRef.current.showFace2DOverlay = isVector;
+        setShowFace2DOverlayState(isVector);
+        setV2AppliedToStudio(true);
+
+        setRostoSubTab('rosto');
+        setActiveInspector('rosto');
+        selectIsolationPart('head', 'rosto');
+
+        const label =
+          option === 'anime2k_sculpt'
+            ? 'Rosto Anime 2K (Só Escultura 3D) ativado!'
+            : option === 'anime2k_vector'
+            ? 'Rosto Anime 2K (Traço Vetor 2D) ativado!'
+            : 'Rosto Anime 2K (Remesh 1650 + Pintura 3D) ativado!';
+        showToast(label);
+      } else {
+        const target =
+          meshMode === 'subCC' && nativeSubRef.current
+            ? nativeSubRef.current
+            : meshMode === 'raw1650' && nativeRawRef.current
+            ? nativeRawRef.current
+            : nativeHandRefinedRef.current;
+        if (target) {
+          activeShellRef.current = target;
+        }
+        loopStateRef.current.facePaintCanvas = null;
+        loopStateRef.current.showFacePaint3D = false;
+        loopStateRef.current.showFace2DOverlay = false;
+        setFacePaintCanvasState(null);
+        setShowFacePaint3DState(false);
+        setShowFace2DOverlayState(false);
+        setV2AppliedToStudio(false);
+
+        setRostoSubTab('rosto');
+        setActiveInspector('rosto');
+        selectIsolationPart('head', 'rosto');
+        showToast('Rosto Base Original restaurado.');
+      }
+      loopStateRef.current.needsRender = true;
+    },
+    [meshMode, selectIsolationPart, showToast]
+  );
+
+  const toggleFacePaint3D = useCallback(() => {
+    setShowFacePaint3DState((prev) => {
+      const next = !prev;
+      loopStateRef.current.showFacePaint3D = next;
+      const nextOpt: FaceModelOption = next
+        ? 'anime2k_paint'
+        : showFace2DOverlay
+        ? 'anime2k_vector'
+        : 'anime2k_sculpt';
+      setFaceModelOptionState(nextOpt);
+      loopStateRef.current.faceModelOption = nextOpt;
+      loopStateRef.current.needsRender = true;
+      return next;
+    });
+  }, [showFace2DOverlay]);
+
+  const toggleFace2DOverlay = useCallback(() => {
+    setShowFace2DOverlayState((prev) => {
+      const next = !prev;
+      loopStateRef.current.showFace2DOverlay = next;
+      const nextOpt: FaceModelOption = showFacePaint3D
+        ? 'anime2k_paint'
+        : next
+        ? 'anime2k_vector'
+        : 'anime2k_sculpt';
+      setFaceModelOptionState(nextOpt);
+      loopStateRef.current.faceModelOption = nextOpt;
+      loopStateRef.current.needsRender = true;
+      return next;
+    });
+  }, [showFacePaint3D]);
+
   const compositeExportCanvas = () => {
     const canvas = canvasRef.current;
     if (!canvas) return null;
@@ -1995,7 +2372,7 @@ export default function App() {
 
       {hairLayer.enabled && (
         <>
-          <div className="grid grid-cols-5 gap-1">
+          <div className="grid grid-cols-3 gap-1">
             {HAIR_STYLE_OPTIONS.map((opt) => {
               const active = hairLayer.style === opt.id;
               return (
@@ -2374,10 +2751,80 @@ export default function App() {
               2D Salvo
             </button>
           </div>
+
+          <div className="h-4 w-px bg-slate-900/12 dark:bg-white/14" />
+
+          {/* Direct Face Model Switcher in Top Bar */}
+          <div className="flex items-center gap-0.5">
+            <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider px-1">
+              Rosto:
+            </span>
+            <button
+              type="button"
+              onClick={() => selectFaceModel('original')}
+              title="Restaurar Rosto Base Original (Fortiche / Arcane)"
+              className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                faceModelOption === 'original'
+                  ? 'bg-slate-900 text-white dark:bg-sky-600 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+              }`}
+            >
+              Original
+            </button>
+            <button
+              type="button"
+              onClick={() => selectFaceModel('anime2k_paint')}
+              title="Ativar Rosto Anime 2K com Pintura 3D (Textura UV Three.js)"
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                faceModelOption === 'anime2k' || faceModelOption === 'anime2k_paint'
+                  ? 'bg-teal-600 text-white shadow-xs'
+                  : 'text-teal-700 dark:text-teal-300 hover:bg-teal-500/15'
+              }`}
+            >
+              <Sparkles className="w-3 h-3" />
+              Anime 2K
+            </button>
+            <button
+              type="button"
+              onClick={() => selectFaceModel('anime2k_sculpt')}
+              title="Rosto Anime 2K com Só Escultura 3D (Sem Pintura UV)"
+              className={`hidden md:inline-block px-1.5 py-1 rounded-lg text-[10.5px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                faceModelOption === 'anime2k_sculpt'
+                  ? 'bg-purple-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+              }`}
+            >
+              Só 3D
+            </button>
+          </div>
         </div>
 
-        {/* Right Zone: Reference Toggle + Primary Export CTA */}
+        {/* Right Zone: V2 2D->3D Lab Toggle + Reference Toggle + Primary Export CTA */}
         <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl bg-white/90 dark:bg-[#091421]/88 backdrop-blur-md border border-slate-900/10 dark:border-sky-200/14 px-2 py-1 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setV2LabOpen(true)}
+            title="Abrir Laboratório Isolado V2: Imagem Anime 2D → Desenho 2D à Mão → Rebuild 360° com Malha"
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+              v2LabOpen || v2AppliedToStudio
+                ? 'bg-teal-600 text-white'
+                : 'bg-teal-500/15 text-teal-800 dark:text-teal-300 hover:bg-teal-500/25'
+            }`}
+          >
+            <Wand2 className="w-3.5 h-3.5" />
+            2D→3D V2
+          </button>
+          {v2AppliedToStudio && (
+            <button
+              type="button"
+              onClick={restoreFromV2Rebuild}
+              title="Remover rebuild V2 e voltar imediatamente para a malha original"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10.5px] font-semibold transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Sair V2
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowRefSheet((v) => !v)}
@@ -2413,6 +2860,9 @@ export default function App() {
         onSelectRoot={handleSelectRoot}
         onSelectPart={(part, inspector) => {
           setActiveRoot('corpo');
+          if (inspector === 'rosto') {
+            setRostoSubTab('rosto');
+          }
           selectIsolationPart(part, inspector);
         }}
         onSelectMeasures={handleSelectMeasures}
@@ -2442,6 +2892,17 @@ export default function App() {
               <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg bg-slate-900/[0.06] dark:bg-white/[0.06]">
                 <button
                   type="button"
+                  onClick={() => setRostoSubTab('rosto')}
+                  className={`py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                    rostoSubTab === 'rosto'
+                      ? 'bg-teal-600 text-white'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                  }`}
+                >
+                  Rosto & Modelo
+                </button>
+                <button
+                  type="button"
                   onClick={() => setRostoSubTab('cabelo')}
                   className={`py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
                     rostoSubTab === 'cabelo'
@@ -2450,17 +2911,6 @@ export default function App() {
                   }`}
                 >
                   Cabelo
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRostoSubTab('rosto')}
-                  className={`py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
-                    rostoSubTab === 'rosto'
-                      ? 'bg-teal-600 text-white'
-                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
-                  }`}
-                >
-                  Expressão & Pele
                 </button>
               </div>
 
@@ -2473,6 +2923,13 @@ export default function App() {
                   cameraFocus={cameraFocus}
                   breathEnabled={breathEnabled}
                   showRebuildOverlay={showRebuildOverlay}
+                  faceModelOption={faceModelOption}
+                  showFacePaint3D={showFacePaint3D}
+                  showFace2DOverlay={showFace2DOverlay}
+                  onSelectFaceModel={selectFaceModel}
+                  onToggleFacePaint3D={toggleFacePaint3D}
+                  onToggleFace2DOverlay={toggleFace2DOverlay}
+                  onOpenV2Lab={() => setV2LabOpen(true)}
                   onSelectExpression={selectFaceExpression}
                   onChangeField={updateFaceField}
                   onChangeSkin={updateSkinLayer}
@@ -2650,7 +3107,7 @@ export default function App() {
                   </span>
                   <Layers className="w-3.5 h-3.5 text-teal-500" />
                 </div>
-                <div className="grid grid-cols-3 gap-1">
+                <div className="grid grid-cols-4 gap-1">
                   {SKIN_STYLE_BUTTONS.map((st) => (
                     <button
                       key={st.id}
@@ -3386,6 +3843,13 @@ export default function App() {
       {showRefSheet && (() => {
         const refItems = [
           {
+            id: 'animeV2' as const,
+            label: 'Anime 2D V2',
+            title: 'Referência 2D Gerada · Personagem Anime (Rebuild 360° V2)',
+            src: animeChar2dRefImg,
+            alt: 'Personagem de anime 2D gerada para traço 2D e rebuild 360° com malha',
+          },
+          {
             id: 'meshOverhead' as const,
             label: 'Malha Frente',
             title: 'Referência de Malha · Palma no Alto (Frente)',
@@ -3548,6 +4012,20 @@ export default function App() {
           {toastMsg}
         </div>
       )}
+
+      {/* Isolated V2 Sandbox: 2D Anime Image -> 2D Hand-Drawn Sketch -> 360° Mesh Rebuild */}
+      <AnimeRebuildV2Lab
+        open={v2LabOpen}
+        sourceShell={
+          nativeLightweightTPoseRef.current ||
+          nativeHandRefinedRef.current ||
+          activeShellRef.current
+        }
+        v2AppliedToStudio={v2AppliedToStudio}
+        onClose={() => setV2LabOpen(false)}
+        onApplyToMainThreeJS={applyV2RebuildToStudio}
+        onRestoreOriginalStudio={restoreFromV2Rebuild}
+      />
     </div>
   );
 }

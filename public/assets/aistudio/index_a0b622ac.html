@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Shot 2.5D Loomis Pintado — Trem Anime</title>
+  <link rel="icon" href="data:," />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: #140912;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      object-fit: contain;
+    }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/node_modules/three/build/three.module.js",
+      "three/addons/": "/node_modules/three/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <script type="module">
+    import * as THREE from 'three';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+    import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+    import { createLoomisTrainScene } from './src/scene_train_loomis.js';
+
+    const W = 1280;
+    const H = 720;
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true,
+    });
+    renderer.setPixelRatio(1);
+    renderer.setSize(W, H, false);
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.04;
+    document.body.appendChild(renderer.domElement);
+
+    const { scene, camera, updateAtTime } = await createLoomisTrainScene(W, H);
+
+    const composer = new EffectComposer(renderer);
+    composer.setSize(W, H);
+    composer.addPass(new RenderPass(scene, camera));
+
+    const bloomPass = new UnrealBloomPass(new THREE.Vector2(W, H), 0.17, 0.55, 0.84);
+    composer.addPass(bloomPass);
+
+    const GouacheFilmShader = {
+      uniforms: {
+        tDiffuse: { value: null },
+        uTexel: { value: new THREE.Vector2(1.0 / W, 1.0 / H) },
+        uTime: { value: 0.0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D tDiffuse;
+        uniform vec2 uTexel;
+        uniform float uTime;
+        varying vec2 vUv;
+
+        float rand(vec2 co) {
+          return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453);
+        }
+
+        void main() {
+          vec4 base = texture2D(tDiffuse, vUv);
+          vec3 center = clamp(base.rgb, 0.0, 1.0);
+
+          // Unify 3D train cabin & 2.5D Loomis character under a soft painterly gouache pass
+          vec3 acc = vec3(0.0);
+          float wsum = 0.0;
+          for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+              vec3 s = clamp(texture2D(tDiffuse, vUv + vec2(float(dx), float(dy)) * uTexel * 1.35).rgb, 0.0, 1.0);
+              float diff = length(s - center);
+              float w = exp(-diff * 18.0);
+              acc += s * w;
+              wsum += w;
+            }
+          }
+          vec3 col = mix(center, acc / max(0.001, wsum), 0.30);
+
+          // Subtle diagonal warm sunset shaft streaming through cabin windows
+          float shaft = exp(-pow((vUv.x * 0.76 - vUv.y * 0.58 + 0.06) / 0.20, 2.0));
+          float shaftMask = smoothstep(0.10, 0.52, vUv.y) * smoothstep(0.96, 0.62, vUv.y);
+          col += vec3(0.052, 0.030, 0.020) * shaft * shaftMask;
+
+          // Clamped S-curve & rose-peach twilight grade
+          vec3 sCurve = col * col * (3.0 - 2.0 * col);
+          col = mix(col, sCurve, 0.14);
+          float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          col += vec3(0.024, 0.012, 0.016) * smoothstep(0.45, 0.95, luma);
+          col += vec3(0.014, 0.004, 0.018) * (1.0 - smoothstep(0.05, 0.45, luma));
+
+          vec2 d = vUv - vec2(0.5);
+          col *= clamp(1.0 - dot(d, d) * 0.24, 0.82, 1.0);
+          float grain = (rand(vUv * 820.0 + fract(uTime * 19.3)) - 0.5) * 0.006;
+          col = clamp(col + grain, 0.0, 1.0);
+
+          gl_FragColor = vec4(col, base.a);
+        }
+      `,
+    };
+    const filmPass = new ShaderPass(GouacheFilmShader);
+    composer.addPass(filmPass);
+    composer.addPass(new OutputPass());
+
+    function renderAt(t) {
+      updateAtTime(t);
+      filmPass.uniforms.uTime.value = t;
+      composer.render();
+    }
+
+    let manual = false;
+    window.__SET_SHOT_TIME = (t) => {
+      manual = true;
+      renderAt(t);
+    };
+
+    renderAt(0.0);
+    window.__SHOT_READY = true;
+
+    const startMs = performance.now();
+    function tick() {
+      if (!manual) {
+        const elapsed = ((performance.now() - startMs) / 1000) % 3.0;
+        renderAt(elapsed);
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>

@@ -13,10 +13,23 @@ import {
   type RenderOptions,
 } from './renderer2d';
 import type { ScalpShell } from './scalpLayer';
+import {
+  ASTRAL_CAPE_PALETTES,
+  DEFAULT_ASTRAL_CAPE_LAYER,
+  type AstralCapeShell,
+} from './astralCapeLayer';
+import {
+  DEFAULT_MAGE_OUTFIT_LAYER,
+  MAGE_OUTFIT_PALETTES,
+  type MageOutfitShell,
+  type MagePartName,
+} from './mageOutfitLayer';
 import { DEFAULT_SHORTS_LAYER, SHORTS_PALETTES, type ShortsShell } from './shortsLayer';
 import type { IsolationPart, MeshShell, PaletteKey, SkinLayerState, StudioPalette } from './types';
 import { Chanel2KHairPbr3D } from './chanel2kHairPbr3d';
 import { getGlobalScannedHairOverlayV2 } from './hair2d';
+import { createMiniMagaWingsCanvas } from './miniMagaPainter';
+import { setMagaAstralBaseImage, updateMagaAstralExpressionCanvas } from './magaAstralExpressionPainter';
 import { computeHeadFaceUV } from '../v2/facePortraitBakeV2';
 
 // Reusable module-scope math objects (zero GC in render loop)
@@ -26,6 +39,10 @@ const _tmpMat4 = new THREE.Matrix4();
 const _tmpPos = new THREE.Vector3();
 const _tmpQuat = new THREE.Quaternion();
 const _tmpScale = new THREE.Vector3(1, 1, 1);
+const _rigA = new THREE.Vector3();
+const _rigB = new THREE.Vector3();
+const _rigDir = new THREE.Vector3();
+const _rigUp = new THREE.Vector3(0, 1, 0);
 
 const PIN_ZONE_COLORS: Record<string, number> = {
   ombro: 0x38bdf8,
@@ -45,7 +62,7 @@ function isSoftwareWebGLContext(gl: WebGLRenderingContext | WebGL2RenderingConte
   }
 }
 
-function createLinenWeaveTexture(maxAnisotropy: number): THREE.CanvasTexture {
+export function createLinenWeaveTexture(maxAnisotropy: number): THREE.CanvasTexture {
   const size = 128;
   const c = document.createElement('canvas');
   c.width = size;
@@ -542,6 +559,7 @@ interface BodyCustomUniforms {
   uStyleMode: { value: number };
   uFacePaintTex: { value: THREE.Texture };
   uFacePaintMix: { value: number };
+  uFlatQuadMix: { value: number };
 }
 
 interface HairCustomUniforms {
@@ -560,6 +578,27 @@ interface HairCustomUniforms {
   uInkColor: { value: THREE.Color };
   uShowInk: { value: number };
   uAnimeMix: { value: number };
+}
+
+interface CachedBodyGpuBundle {
+  bodyGeo: THREE.BufferGeometry;
+  bodyPosAttr: THREE.BufferAttribute;
+  bodyNormAttr: THREE.BufferAttribute;
+  bodyColorAttr: THREE.BufferAttribute;
+  bodySkinMixAttr: THREE.BufferAttribute;
+  bodyMesh: THREE.Mesh;
+  bodyOutlineMesh: THREE.Mesh;
+  bodyWireLines: THREE.LineSegments;
+  nailCavWireLines: THREE.LineSegments;
+  nailPlateWireLines: THREE.LineSegments;
+  bodyPartIndices: Record<IsolationPart, number[]>;
+  bodyPartWireIndices: Record<IsolationPart, number[]>;
+  nailCavBySide: { all: number[]; handR: number[]; handL: number[]; feet: number[] };
+  nailPlateBySide: { all: number[]; handR: number[]; handL: number[]; feet: number[] };
+  bodyVertNailTag: Uint8Array;
+  bodyVertLipTag: Uint8Array;
+  lastIsolationPart: IsolationPart;
+  lastColorSig: string;
 }
 
 export class StudioRenderer3D {
@@ -583,7 +622,8 @@ export class StudioRenderer3D {
   private shadowReceiverMesh: THREE.Mesh;
   private shadowReceiverMat: THREE.ShadowMaterial;
 
-  // Dynamic Body GPU Resources
+  // Dynamic Body GPU Resources + Multi-Shell Showcase Cache
+  private bodyGpuCache = new Map<MeshShell, CachedBodyGpuBundle>();
   private bodyShellRef: MeshShell | null = null;
   private bodyGeo: THREE.BufferGeometry | null = null;
   private bodyPartIndices: Record<IsolationPart, number[]> = {
@@ -619,11 +659,31 @@ export class StudioRenderer3D {
   private fallbackFacePaintTex: THREE.DataTexture;
   private facePaintTex: THREE.CanvasTexture | null = null;
   private facePaintSourceCanvas: HTMLCanvasElement | null = null;
+  private facePaintVersion = -1;
+  private facePaintPixelArt = false;
+
+  // Custom alpha-masked textured prop cards (e.g., Mini Maga staff golden wings)
+  private wingGeo: THREE.BufferGeometry | null = null;
+  private wingMat: THREE.MeshStandardMaterial | null = null;
+  private wingTex: THREE.CanvasTexture | null = null;
+  private wingMesh: THREE.Mesh | null = null;
+
+  // Multi-material textured GLB / Textured JSON GPU Resources
+  private texturedGeo: THREE.BufferGeometry | null = null;
+  private texturedPosAttr: THREE.BufferAttribute | null = null;
+  private texturedNormAttr: THREE.BufferAttribute | null = null;
+  private texturedMaterials: THREE.Material[] = [];
+  private texturedTextures: THREE.Texture[] = [];
+  private texturedMesh: THREE.Mesh | null = null;
+  private texturedOpaqueOutlineGeo: THREE.BufferGeometry | null = null;
+  private texturedOutlineMesh: THREE.Mesh | null = null;
+  private onAssetLoaded: (() => void) | null = null;
 
   // Body Inverted-Hull Ink Outline
   private outlineUniforms = {
     uColor: { value: new THREE.Color(0x220e18) },
     uThickness: { value: 0.72 },
+    uCustomOutline: { value: 0.0 },
   };
   private outlineMat: THREE.ShaderMaterial;
   private bodyOutlineMesh: THREE.Mesh | null = null;
@@ -685,6 +745,50 @@ export class StudioRenderer3D {
   private shortsOutlineMesh: THREE.Mesh | null = null;
   private shortsWireLines: THREE.LineSegments | null = null;
 
+  // Dynamic Procedural Astral Cape (Camada 2 · Capa Astral) GPU Resources
+  private capeShellRef: AstralCapeShell | null = null;
+  private capeLastColorSig = '';
+  private capePosAttr: THREE.BufferAttribute | null = null;
+  private capeNormAttr: THREE.BufferAttribute | null = null;
+  private capeColorAttr: THREE.BufferAttribute | null = null;
+  private capeGeo: THREE.BufferGeometry | null = null;
+  private capeWireGeo: THREE.BufferGeometry | null = null;
+  private capeOuterMat: THREE.MeshPhysicalMaterial;
+  private capeInnerMat: THREE.MeshStandardMaterial;
+  private capeWireMat: THREE.LineBasicMaterial;
+  private capeOuterMesh: THREE.Mesh | null = null;
+  private capeInnerMesh: THREE.Mesh | null = null;
+  private capeOutlineMesh: THREE.Mesh | null = null;
+  private capeWireLines: THREE.LineSegments | null = null;
+
+  // Dynamic Adaptive Mage Outfit (Camada 2 · Chapéu, Ombreira/Capa, Vestido, Bolsas & Cajado) GPU Resources
+  private mageShellRef: MageOutfitShell | null = null;
+  private mageLastColorSig = '';
+  private mageParts: Partial<
+    Record<
+      MagePartName,
+      {
+        posAttr: THREE.BufferAttribute;
+        normAttr: THREE.BufferAttribute;
+        colAttr: THREE.BufferAttribute;
+        geo: THREE.BufferGeometry;
+        innerGeo: THREE.BufferGeometry | null;
+        wireGeo: THREE.BufferGeometry;
+        mesh: THREE.Mesh;
+        innerMesh: THREE.Mesh | null;
+        outlineMesh: THREE.Mesh | null;
+        wireLines: THREE.LineSegments;
+      }
+    >
+  > = {};
+  private mageFabricMat: THREE.MeshPhysicalMaterial;
+  private mageInnerMat: THREE.MeshStandardMaterial;
+  private magePettiInnerMat: THREE.MeshStandardMaterial;
+  private mageMetalMat: THREE.MeshStandardMaterial;
+  private mageLeatherWoodMat: THREE.MeshStandardMaterial;
+  private mageCrystalMat: THREE.MeshPhysicalMaterial;
+  private mageWireMat: THREE.LineBasicMaterial;
+
   // Dynamic Hand-Painted Layered Hair Cards (Camada 2 · Cabelo Pintado) GPU Resources
   private hairShellRef: HairShell | null = null;
   private hairTopoVer = -1;
@@ -728,6 +832,78 @@ export class StudioRenderer3D {
   private guideCenterMat: THREE.LineDashedMaterial;
   private guideHorizMat: THREE.LineBasicMaterial;
 
+  // 3D Live Armature Rig ("Palito no meio" + Joints & Floating Prop Bone)
+  private rigSkeletonGroup: THREE.Group;
+  private rigBoneGeo: THREE.CylinderGeometry;
+  private rigJointGeo: THREE.SphereGeometry;
+  private rigHatTetherGeo: THREE.BufferGeometry;
+  private rigSpineMat: THREE.MeshBasicMaterial;
+  private rigBridgeMat: THREE.MeshBasicMaterial;
+  private rigLeftMat: THREE.MeshBasicMaterial;
+  private rigRightMat: THREE.MeshBasicMaterial;
+  private rigJointGoldMat: THREE.MeshBasicMaterial;
+  private rigJointCyanMat: THREE.MeshBasicMaterial;
+  private rigJointLeftMat: THREE.MeshBasicMaterial;
+  private rigJointRightMat: THREE.MeshBasicMaterial;
+  private rigHatMat: THREE.MeshBasicMaterial;
+  private rigHatTetherMat: THREE.LineDashedMaterial;
+  private rigHatTetherLine: THREE.Line;
+  private rigStaffMat: THREE.MeshBasicMaterial;
+  private rigJointStaffMat: THREE.MeshBasicMaterial;
+  private boneSpinePW: THREE.Mesh;
+  private boneSpineWC: THREE.Mesh;
+  private boneSpineCN: THREE.Mesh;
+  private boneSpineNH: THREE.Mesh;
+  private boneSpineHT: THREE.Mesh;
+  private boneClavL: THREE.Mesh;
+  private boneClavR: THREE.Mesh;
+  private boneHipBridgeL: THREE.Mesh;
+  private boneHipBridgeR: THREE.Mesh;
+  private boneUpperArmL: THREE.Mesh;
+  private boneForearmL: THREE.Mesh;
+  private boneHandL: THREE.Mesh;
+  private boneUpperArmR: THREE.Mesh;
+  private boneForearmR: THREE.Mesh;
+  private boneHandR: THREE.Mesh;
+  private boneThighL: THREE.Mesh;
+  private boneShinL: THREE.Mesh;
+  private boneFootL: THREE.Mesh;
+  private boneThighR: THREE.Mesh;
+  private boneShinR: THREE.Mesh;
+  private boneFootR: THREE.Mesh;
+  private boneStaffLower: THREE.Mesh;
+  private boneStaffUpper: THREE.Mesh;
+  private fingerBonesL: Array<{ meta: THREE.Mesh; prox: THREE.Mesh; dist: THREE.Mesh }>;
+  private fingerBonesR: Array<{ meta: THREE.Mesh; prox: THREE.Mesh; dist: THREE.Mesh }>;
+  private fingerJointsL: Array<{ mcp: THREE.Mesh; pip: THREE.Mesh; tip: THREE.Mesh }>;
+  private fingerJointsR: Array<{ mcp: THREE.Mesh; pip: THREE.Mesh; tip: THREE.Mesh }>;
+  private jointPelvis: THREE.Mesh;
+  private jointWaist: THREE.Mesh;
+  private jointChest: THREE.Mesh;
+  private jointNeck: THREE.Mesh;
+  private jointHead: THREE.Mesh;
+  private jointHeadTop: THREE.Mesh;
+  private jointShL: THREE.Mesh;
+  private jointElL: THREE.Mesh;
+  private jointWrL: THREE.Mesh;
+  private jointHandL: THREE.Mesh;
+  private jointShR: THREE.Mesh;
+  private jointElR: THREE.Mesh;
+  private jointWrR: THREE.Mesh;
+  private jointHandR: THREE.Mesh;
+  private jointHipL: THREE.Mesh;
+  private jointKneeL: THREE.Mesh;
+  private jointAnkleL: THREE.Mesh;
+  private jointToeL: THREE.Mesh;
+  private jointHipR: THREE.Mesh;
+  private jointKneeR: THREE.Mesh;
+  private jointAnkleR: THREE.Mesh;
+  private jointToeR: THREE.Mesh;
+  private jointHatPivot: THREE.Mesh;
+  private jointStaffBase: THREE.Mesh;
+  private jointStaffGrip: THREE.Mesh;
+  private jointStaffTop: THREE.Mesh;
+
   // Dirty-tracking for vertex color updates (avoids recomputing static skin tint every frame)
   private activeFaceArtProfile: FaceArtProfile | null = null;
   private lastColorSig = '';
@@ -736,7 +912,8 @@ export class StudioRenderer3D {
   private height = 1;
   private disposed = false;
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, onAssetLoaded?: () => void) {
+    this.onAssetLoaded = onAssetLoaded ?? null;
     const canvas = document.createElement('canvas');
     const attrs: WebGLContextAttributes = {
       alpha: true,
@@ -859,6 +1036,7 @@ export class StudioRenderer3D {
       uStyleMode: { value: 0.0 },
       uFacePaintTex: { value: this.fallbackFacePaintTex },
       uFacePaintMix: { value: 0.0 },
+      uFlatQuadMix: { value: 0.0 },
     };
 
     this.bodyMat = new THREE.MeshPhysicalMaterial({
@@ -891,6 +1069,7 @@ export class StudioRenderer3D {
       shader.uniforms.uStyleMode = this.bodyUniforms.uStyleMode;
       shader.uniforms.uFacePaintTex = this.bodyUniforms.uFacePaintTex;
       shader.uniforms.uFacePaintMix = this.bodyUniforms.uFacePaintMix;
+      shader.uniforms.uFlatQuadMix = this.bodyUniforms.uFlatQuadMix;
 
       shader.vertexShader =
         `attribute float aSkinMix;\nattribute vec2 aFaceUv;\nattribute float aHeadMask;\nuniform vec3 uKeyDir;\nvarying float vSkinMix;\nvarying vec2 vFaceUv;\nvarying float vHeadMask;\nvarying vec3 vKeyView;\nvarying vec3 vBodyPosW;\n` +
@@ -917,6 +1096,7 @@ export class StudioRenderer3D {
          uniform float uStyleMode;
          uniform sampler2D uFacePaintTex;
          uniform float uFacePaintMix;
+         uniform float uFlatQuadMix;
          varying float vSkinMix;
          varying vec2 vFaceUv;
          varying float vHeadMask;
@@ -927,6 +1107,17 @@ export class StudioRenderer3D {
         shader.fragmentShader.replace(
           '#include <tonemapping_fragment>',
           `vec3 vn = normalize(normal);
+           if (uFlatQuadMix > 0.01) {
+             vec3 dPosX = dFdx(-vViewPosition);
+             vec3 dPosY = dFdy(-vViewPosition);
+             vec3 flatVn = cross(dPosX, dPosY);
+             float fLen = length(flatVn);
+             if (fLen > 1e-5) {
+               flatVn /= fLen;
+               if (dot(flatVn, vn) < 0.0) flatVn = -flatVn;
+               vn = normalize(mix(vn, flatVn, uFlatQuadMix));
+             }
+           }
            vec3 vv = normalize(vViewPosition);
            float wNdotL = dot(vn, normalize(vKeyView));
            float ncz = vn.z;
@@ -1034,7 +1225,9 @@ export class StudioRenderer3D {
                vec4 fp = texture2D(uFacePaintTex, vFaceUv);
                float fpMix = clamp(fp.a * vHeadMask * uFacePaintMix, 0.0, 1.0);
                vec3 fpSrgb = skinToSrgb(fp.rgb);
-               float paintLight = mix(0.88, 1.03, smoothstep(-0.42, 0.72, wNdotL));
+               float paintLight = uFlatQuadMix > 0.5
+                 ? mix(0.76, 1.07, smoothstep(-0.35, 0.55, wNdotL))
+                 : mix(0.88, 1.03, smoothstep(-0.42, 0.72, wNdotL));
                srgbFinal = mix(srgbFinal, clamp(fpSrgb * paintLight, vec3(0.0), vec3(1.0)), fpMix);
              }
              vec3 linSkin = skinToLin(srgbFinal);
@@ -1074,10 +1267,11 @@ export class StudioRenderer3D {
       vertexShader: `
         attribute float aSkinMix;
         uniform float uThickness;
+        uniform float uCustomOutline;
         void main() {
           vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
           float distScale = clamp(length(mvPos.xyz) / 920.0, 0.28, 1.65);
-          float nailMask = smoothstep(0.55, 0.85, aSkinMix);
+          float nailMask = mix(smoothstep(0.55, 0.85, aSkinMix), 0.78, uCustomOutline);
           vec3 extruded = position + normalize(normal) * (uThickness * distScale * nailMask);
           gl_Position = projectionMatrix * modelViewMatrix * vec4(extruded, 1.0);
         }
@@ -1194,13 +1388,108 @@ export class StudioRenderer3D {
       depthTest: true,
     });
 
+    // Procedural Astral Cape Materials (double-sided velvet/linen outer with gold trim + celestial inner lining)
+    this.capeOuterMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      map: this.clothWeaveTex,
+      roughness: 0.76,
+      metalness: 0.08,
+      sheen: 0.52,
+      sheenRoughness: 0.65,
+      sheenColor: new THREE.Color(0xc7d2fe),
+      envMapIntensity: 0.55,
+      side: THREE.FrontSide,
+    });
+    this.capeInnerMat = new THREE.MeshStandardMaterial({
+      color: 0x4b3882,
+      roughness: 0.84,
+      metalness: 0.06,
+      envMapIntensity: 0.35,
+      side: THREE.BackSide,
+    });
+    this.capeWireMat = new THREE.LineBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.52,
+      depthTest: true,
+    });
+
+    // Adaptive Mage Outfit Materials (velvety fabric, contrasting linings, antique metal, leather/wood, luminous crystal)
+    this.mageFabricMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      map: this.clothWeaveTex,
+      roughness: 0.80,
+      metalness: 0.0,
+      sheen: 0.48,
+      sheenRoughness: 0.72,
+      sheenColor: new THREE.Color(0xe9d5ff),
+      envMapIntensity: 0.52,
+      side: THREE.FrontSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    this.mageInnerMat = new THREE.MeshStandardMaterial({
+      color: 0x222a5c,
+      roughness: 0.88,
+      metalness: 0.02,
+      envMapIntensity: 0.28,
+      side: THREE.BackSide,
+    });
+    this.magePettiInnerMat = new THREE.MeshStandardMaterial({
+      color: 0xe6e0f2,
+      roughness: 0.90,
+      metalness: 0.0,
+      envMapIntensity: 0.30,
+      side: THREE.BackSide,
+    });
+    this.mageMetalMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.22,
+      metalness: 0.82,
+      envMapIntensity: 0.95,
+      side: THREE.FrontSide,
+    });
+    this.mageLeatherWoodMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.68,
+      metalness: 0.04,
+      envMapIntensity: 0.45,
+      side: THREE.FrontSide,
+    });
+    this.mageCrystalMat = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      roughness: 0.14,
+      metalness: 0.02,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: 1.15,
+      emissive: new THREE.Color(0x5e6cf2),
+      emissiveIntensity: 0.36,
+      side: THREE.FrontSide,
+    });
+    this.mageWireMat = new THREE.LineBasicMaterial({
+      color: 0xc4b5fd,
+      transparent: true,
+      opacity: 0.48,
+      depthTest: true,
+    });
+
     // Hand-Painted Gouache / Arcane / Spider-Verse Hair ShaderMaterial
     // Uses Unified Head-Dome Normals + 4-stop artist color ramp + 512x512 straight & curly/spray brush atlases
     // (Eliminates 3D clay/plastic shading completely!)
     this.hairAtlasTex = createPaintedHairCardAtlas(maxAniso);
     this.hairAfroAtlasTex = createPaintedAfroBrushAtlas(maxAniso);
     this.chanel2kHairPbr3d = new Chanel2KHairPbr3D(maxAniso);
+    this.scene.add(this.chanel2kHairPbr3d.scalpMesh);
+    this.scene.add(this.chanel2kHairPbr3d.volumeMesh);
     this.scene.add(this.chanel2kHairPbr3d.mesh);
+    this.scene.add(this.chanel2kHairPbr3d.wispyMesh);
     this.scene.add(this.chanel2kHairPbr3d.wireLines);
     this.hairUniforms = {
       uAtlas: { value: this.hairAtlasTex },
@@ -1525,6 +1814,148 @@ export class StudioRenderer3D {
     this.guidesGroup.add(new THREE.LineSegments(horizGeo, this.guideHorizMat));
     this.guidesGroup.visible = false;
     this.scene.add(this.guidesGroup);
+
+    // 3D X-Ray Armature Skeleton ("Palito no meio" + Limbs + Floating Hat Bone)
+    this.rigSkeletonGroup = new THREE.Group();
+    this.rigSkeletonGroup.renderOrder = 35;
+    this.rigBoneGeo = new THREE.CylinderGeometry(0.62, 1.05, 1, 8, 1, false);
+    this.rigJointGeo = new THREE.SphereGeometry(1, 10, 8);
+    const makeRigMat = (hex: number, opacity: number) =>
+      new THREE.MeshBasicMaterial({
+        color: hex,
+        transparent: true,
+        opacity,
+        depthTest: false,
+        depthWrite: false,
+      });
+
+    this.rigSpineMat = makeRigMat(0x22d3ee, 0.92);
+    this.rigBridgeMat = makeRigMat(0x5eead4, 0.78);
+    this.rigLeftMat = makeRigMat(0x38bdf8, 0.86);
+    this.rigRightMat = makeRigMat(0xfb923c, 0.86);
+    this.rigJointGoldMat = makeRigMat(0xfacc15, 0.98);
+    this.rigJointCyanMat = makeRigMat(0x22d3ee, 0.96);
+    this.rigJointLeftMat = makeRigMat(0x38bdf8, 0.95);
+    this.rigJointRightMat = makeRigMat(0xfb923c, 0.95);
+    this.rigHatMat = makeRigMat(0xf472b6, 0.95);
+    this.rigStaffMat = makeRigMat(0xc084fc, 0.90);
+    this.rigJointStaffMat = makeRigMat(0xfbbf24, 0.98);
+
+    const mkBone = (mat: THREE.Material) => {
+      const m = new THREE.Mesh(this.rigBoneGeo, mat);
+      m.renderOrder = 35;
+      m.frustumCulled = false;
+      this.rigSkeletonGroup.add(m);
+      return m;
+    };
+    const mkJoint = (mat: THREE.Material) => {
+      const m = new THREE.Mesh(this.rigJointGeo, mat);
+      m.renderOrder = 36;
+      m.frustumCulled = false;
+      this.rigSkeletonGroup.add(m);
+      return m;
+    };
+
+    this.boneSpinePW = mkBone(this.rigSpineMat);
+    this.boneSpineWC = mkBone(this.rigSpineMat);
+    this.boneSpineCN = mkBone(this.rigSpineMat);
+    this.boneSpineNH = mkBone(this.rigSpineMat);
+    this.boneSpineHT = mkBone(this.rigSpineMat);
+
+    this.boneClavL = mkBone(this.rigBridgeMat);
+    this.boneClavR = mkBone(this.rigBridgeMat);
+    this.boneHipBridgeL = mkBone(this.rigBridgeMat);
+    this.boneHipBridgeR = mkBone(this.rigBridgeMat);
+
+    this.boneUpperArmL = mkBone(this.rigLeftMat);
+    this.boneForearmL = mkBone(this.rigLeftMat);
+    this.boneHandL = mkBone(this.rigLeftMat);
+    this.boneUpperArmR = mkBone(this.rigRightMat);
+    this.boneForearmR = mkBone(this.rigRightMat);
+    this.boneHandR = mkBone(this.rigRightMat);
+
+    this.boneThighL = mkBone(this.rigLeftMat);
+    this.boneShinL = mkBone(this.rigLeftMat);
+    this.boneFootL = mkBone(this.rigLeftMat);
+    this.boneThighR = mkBone(this.rigRightMat);
+    this.boneShinR = mkBone(this.rigRightMat);
+    this.boneFootR = mkBone(this.rigRightMat);
+
+    this.boneStaffLower = mkBone(this.rigStaffMat);
+    this.boneStaffUpper = mkBone(this.rigStaffMat);
+
+    this.fingerBonesL = Array.from({ length: 5 }, () => ({
+      meta: mkBone(this.rigLeftMat),
+      prox: mkBone(this.rigLeftMat),
+      dist: mkBone(this.rigLeftMat),
+    }));
+    this.fingerBonesR = Array.from({ length: 5 }, () => ({
+      meta: mkBone(this.rigRightMat),
+      prox: mkBone(this.rigRightMat),
+      dist: mkBone(this.rigRightMat),
+    }));
+    this.fingerJointsL = Array.from({ length: 5 }, () => ({
+      mcp: mkJoint(this.rigJointLeftMat),
+      pip: mkJoint(this.rigJointLeftMat),
+      tip: mkJoint(this.rigJointCyanMat),
+    }));
+    this.fingerJointsR = Array.from({ length: 5 }, () => ({
+      mcp: mkJoint(this.rigJointRightMat),
+      pip: mkJoint(this.rigJointRightMat),
+      tip: mkJoint(this.rigJointGoldMat),
+    }));
+
+    this.jointPelvis = mkJoint(this.rigJointGoldMat);
+    this.jointWaist = mkJoint(this.rigJointCyanMat);
+    this.jointChest = mkJoint(this.rigJointGoldMat);
+    this.jointNeck = mkJoint(this.rigJointCyanMat);
+    this.jointHead = mkJoint(this.rigJointGoldMat);
+    this.jointHeadTop = mkJoint(this.rigJointCyanMat);
+
+    this.jointShL = mkJoint(this.rigJointLeftMat);
+    this.jointElL = mkJoint(this.rigJointLeftMat);
+    this.jointWrL = mkJoint(this.rigJointLeftMat);
+    this.jointHandL = mkJoint(this.rigJointLeftMat);
+    this.jointShR = mkJoint(this.rigJointRightMat);
+    this.jointElR = mkJoint(this.rigJointRightMat);
+    this.jointWrR = mkJoint(this.rigJointRightMat);
+    this.jointHandR = mkJoint(this.rigJointRightMat);
+
+    this.jointHipL = mkJoint(this.rigJointLeftMat);
+    this.jointKneeL = mkJoint(this.rigJointLeftMat);
+    this.jointAnkleL = mkJoint(this.rigJointLeftMat);
+    this.jointToeL = mkJoint(this.rigJointLeftMat);
+    this.jointHipR = mkJoint(this.rigJointRightMat);
+    this.jointKneeR = mkJoint(this.rigJointRightMat);
+    this.jointAnkleR = mkJoint(this.rigJointRightMat);
+    this.jointToeR = mkJoint(this.rigJointRightMat);
+
+    this.jointHatPivot = mkJoint(this.rigHatMat);
+    this.jointStaffBase = mkJoint(this.rigStaffMat);
+    this.jointStaffGrip = mkJoint(this.rigJointStaffMat);
+    this.jointStaffTop = mkJoint(this.rigStaffMat);
+
+    this.rigHatTetherGeo = new THREE.BufferGeometry();
+    this.rigHatTetherGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(6), 3)
+    );
+    this.rigHatTetherMat = new THREE.LineDashedMaterial({
+      color: 0xf472b6,
+      transparent: true,
+      opacity: 0.85,
+      dashSize: 5,
+      gapSize: 4,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.rigHatTetherLine = new THREE.Line(this.rigHatTetherGeo, this.rigHatTetherMat);
+    this.rigHatTetherLine.renderOrder = 34;
+    this.rigHatTetherLine.frustumCulled = false;
+    this.rigSkeletonGroup.add(this.rigHatTetherLine);
+
+    this.rigSkeletonGroup.visible = false;
+    this.scene.add(this.rigSkeletonGroup);
   }
 
   public setSize(w: number, h: number) {
@@ -1562,7 +1993,29 @@ export class StudioRenderer3D {
     return window.setTimeout(poll, 5);
   }
 
-  private disposeBodyMeshes() {
+  private parkOrDisposeActiveBodyMeshes() {
+    if (this.bodyShellRef && this.bodyGpuCache.has(this.bodyShellRef)) {
+      const cached = this.bodyGpuCache.get(this.bodyShellRef)!;
+      cached.lastIsolationPart = this.lastIsolationPart;
+      cached.lastColorSig = this.lastColorSig;
+      cached.bodyMesh.visible = false;
+      cached.bodyOutlineMesh.visible = false;
+      cached.bodyWireLines.visible = false;
+      cached.nailCavWireLines.visible = false;
+      cached.nailPlateWireLines.visible = false;
+      this.bodyMesh = null;
+      this.bodyOutlineMesh = null;
+      this.bodyWireLines = null;
+      this.nailCavWireLines = null;
+      this.nailPlateWireLines = null;
+      this.bodyGeo = null;
+      this.bodyPosAttr = null;
+      this.bodyNormAttr = null;
+      this.bodyColorAttr = null;
+      this.bodySkinMixAttr = null;
+      return;
+    }
+
     if (this.bodyMesh) {
       this.scene.remove(this.bodyMesh);
       this.bodyMesh = null;
@@ -1586,17 +2039,359 @@ export class StudioRenderer3D {
       this.nailPlateWireLines.geometry.dispose();
       this.nailPlateWireLines = null;
     }
+    if (this.wingMesh) {
+      this.scene.remove(this.wingMesh);
+      this.wingMesh = null;
+    }
+    if (this.wingGeo) {
+      this.wingGeo.dispose();
+      this.wingGeo = null;
+    }
     if (this.bodyGeo) {
       this.bodyGeo.dispose();
       this.bodyGeo = null;
     }
+    if (this.texturedMesh) {
+      this.scene.remove(this.texturedMesh);
+      this.texturedMesh = null;
+    }
+    if (this.texturedOutlineMesh) {
+      this.scene.remove(this.texturedOutlineMesh);
+      this.texturedOutlineMesh = null;
+    }
+    if (this.texturedOpaqueOutlineGeo) {
+      this.texturedOpaqueOutlineGeo.dispose();
+      this.texturedOpaqueOutlineGeo = null;
+    }
+    if (this.texturedGeo) {
+      this.texturedGeo.dispose();
+      this.texturedGeo = null;
+    }
+    this.texturedPosAttr = null;
+    this.texturedNormAttr = null;
+    for (let i = 0; i < this.texturedMaterials.length; i++) {
+      this.texturedMaterials[i].dispose();
+    }
+    this.texturedMaterials = [];
+    for (let i = 0; i < this.texturedTextures.length; i++) {
+      this.texturedTextures[i].dispose();
+    }
+    this.texturedTextures = [];
+  }
+
+  private disposeBodyMeshes() {
+    this.parkOrDisposeActiveBodyMeshes();
+    this.bodyGpuCache.forEach((cached) => {
+      this.scene.remove(cached.bodyMesh);
+      this.scene.remove(cached.bodyOutlineMesh);
+      this.scene.remove(cached.bodyWireLines);
+      this.scene.remove(cached.nailCavWireLines);
+      this.scene.remove(cached.nailPlateWireLines);
+      cached.bodyWireLines.geometry.dispose();
+      cached.nailCavWireLines.geometry.dispose();
+      cached.nailPlateWireLines.geometry.dispose();
+      cached.bodyGeo.dispose();
+    });
+    this.bodyGpuCache.clear();
   }
 
   private ensureBodyGeometry(shell: MeshShell) {
-    if (this.bodyShellRef === shell && this.bodyGeo) return;
-    this.disposeBodyMeshes();
+    if (this.bodyShellRef === shell && (this.bodyGeo || this.texturedGeo)) return;
+    this.parkOrDisposeActiveBodyMeshes();
     this.bodyShellRef = shell;
+
+    const cached = this.bodyGpuCache.get(shell);
+    if (cached) {
+      this.bodyGeo = cached.bodyGeo;
+      this.bodyPosAttr = cached.bodyPosAttr;
+      this.bodyNormAttr = cached.bodyNormAttr;
+      this.bodyColorAttr = cached.bodyColorAttr;
+      this.bodySkinMixAttr = cached.bodySkinMixAttr;
+      this.bodyMesh = cached.bodyMesh;
+      this.bodyOutlineMesh = cached.bodyOutlineMesh;
+      this.bodyWireLines = cached.bodyWireLines;
+      this.nailCavWireLines = cached.nailCavWireLines;
+      this.nailPlateWireLines = cached.nailPlateWireLines;
+      this.bodyPartIndices = cached.bodyPartIndices;
+      this.bodyPartWireIndices = cached.bodyPartWireIndices;
+      this.nailCavBySide = cached.nailCavBySide;
+      this.nailPlateBySide = cached.nailPlateBySide;
+      this.bodyVertNailTag = cached.bodyVertNailTag;
+      this.bodyVertLipTag = cached.bodyVertLipTag;
+      this.lastIsolationPart = cached.lastIsolationPart;
+      this.lastColorSig = cached.lastColorSig;
+      return;
+    }
+
     this.lastColorSig = '';
+
+    if (shell.texturedAsset) {
+      const asset = shell.texturedAsset;
+      const V = shell.verts.length;
+      const posArr = new Float32Array(V * 3);
+      const normArr = new Float32Array(V * 3);
+      for (let i = 0; i < V; i++) {
+        const i3 = i * 3;
+        const v = shell.verts[i];
+        posArr[i3] = v.x;
+        posArr[i3 + 1] = v.y;
+        posArr[i3 + 2] = v.z;
+        normArr[i3] = shell.vNorms[i3];
+        normArr[i3 + 1] = shell.vNorms[i3 + 1];
+        normArr[i3 + 2] = shell.vNorms[i3 + 2];
+      }
+
+      const triIndices: number[] = [];
+      const wireEdges: number[] = [];
+      for (let fi = 0; fi < shell.faces.length; fi++) {
+        const fv = shell.faces[fi].v;
+        for (let k = 1; k < fv.length - 1; k++) {
+          triIndices.push(fv[0], fv[k], fv[k + 1]);
+        }
+        for (let k = 0; k < fv.length; k++) {
+          const a = fv[k];
+          const b = fv[(k + 1) % fv.length];
+          if (a < b) wireEdges.push(a, b);
+        }
+      }
+
+      this.texturedPosAttr = new THREE.BufferAttribute(posArr, 3);
+      this.texturedPosAttr.setUsage(THREE.DynamicDrawUsage);
+      this.texturedNormAttr = new THREE.BufferAttribute(normArr, 3);
+      this.texturedNormAttr.setUsage(THREE.DynamicDrawUsage);
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', this.texturedPosAttr);
+      geo.setAttribute('normal', this.texturedNormAttr);
+      const uvBuf =
+        asset.uvs && asset.uvs.length === V * 2 ? asset.uvs : new Float32Array(V * 2);
+      geo.setAttribute('uv', new THREE.BufferAttribute(uvBuf, 2));
+
+      const hasVertexColors = Boolean(
+        asset.vertexColors && asset.vertexColors.length >= V * 3
+      );
+      if (hasVertexColors && asset.vertexColors) {
+        const colLinear = new Float32Array(V * 3);
+        const tmp = _tmpColor2;
+        for (let i = 0; i < V; i++) {
+          const i3 = i * 3;
+          tmp.setRGB(
+            asset.vertexColors[i3],
+            asset.vertexColors[i3 + 1],
+            asset.vertexColors[i3 + 2],
+            THREE.SRGBColorSpace
+          );
+          colLinear[i3] = tmp.r;
+          colLinear[i3 + 1] = tmp.g;
+          colLinear[i3 + 2] = tmp.b;
+        }
+        geo.setAttribute('color', new THREE.BufferAttribute(colLinear, 3));
+      }
+
+      geo.setIndex(triIndices);
+
+      const maxAniso = Math.min(8, Math.max(1, this.renderer.capabilities.getMaxAnisotropy()));
+      const mapWrap = (w?: number): THREE.Wrapping => {
+        if (w === 33071) return THREE.ClampToEdgeWrapping;
+        if (w === 33648) return THREE.MirroredRepeatWrapping;
+        return THREE.RepeatWrapping;
+      };
+
+      const isMagaAstral = asset.materials.some((m) => m.name === 'maga_face_tex');
+      const decodedTextures: THREE.Texture[] = [];
+      for (let ti = 0; ti < asset.textures.length; ti++) {
+        if (isMagaAstral && ti === 1) {
+          const entry = asset.textures[ti];
+          const { canvas } = updateMagaAstralExpressionCanvas(DEFAULT_FACE_POSE, 0);
+          const liveTex = new THREE.CanvasTexture(canvas);
+          const isNearest = entry.magFilter === 9728;
+          liveTex.flipY = false;
+          liveTex.colorSpace = THREE.SRGBColorSpace;
+          liveTex.magFilter = isNearest ? THREE.NearestFilter : THREE.LinearFilter;
+          liveTex.minFilter = isNearest ? THREE.NearestFilter : THREE.LinearMipmapLinearFilter;
+          liveTex.generateMipmaps = !isNearest;
+          liveTex.wrapS = mapWrap(entry.wrapS);
+          liveTex.wrapT = mapWrap(entry.wrapT);
+          liveTex.anisotropy = isNearest ? 1 : maxAniso;
+          const baseImg = new Image();
+          baseImg.onload = () => {
+            if (this.disposed) return;
+            setMagaAstralBaseImage(baseImg);
+            liveTex.needsUpdate = true;
+            this.onAssetLoaded?.();
+          };
+          baseImg.src = entry.dataUri;
+          decodedTextures.push(liveTex);
+          continue;
+        }
+        const entry = asset.textures[ti];
+        const img = new Image();
+        const tex = new THREE.Texture(img);
+        const isNearest = entry.magFilter === 9728;
+        tex.flipY = false;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.magFilter = isNearest ? THREE.NearestFilter : THREE.LinearFilter;
+        tex.minFilter = isNearest ? THREE.NearestFilter : THREE.LinearMipmapLinearFilter;
+        tex.generateMipmaps = !isNearest;
+        tex.wrapS = mapWrap(entry.wrapS);
+        tex.wrapT = mapWrap(entry.wrapT);
+        tex.anisotropy = isNearest ? 1 : maxAniso;
+        img.onload = () => {
+          if (this.disposed) return;
+          tex.needsUpdate = true;
+          this.onAssetLoaded?.();
+        };
+        img.src = entry.dataUri;
+        decodedTextures.push(tex);
+      }
+      this.texturedTextures = decodedTextures;
+
+      const matDefs =
+        asset.materials.length > 0
+          ? asset.materials
+          : [
+              {
+                name: 'Default',
+                baseColorFactor: [0.92, 0.9, 0.88, 1] as [number, number, number, number],
+                textureIndex: -1,
+                alphaMode: 'OPAQUE' as const,
+                alphaCutoff: 0.5,
+                doubleSided: false,
+                roughnessFactor: 0.72,
+                metalnessFactor: 0.0,
+              },
+            ];
+
+      const mats: THREE.Material[] = [];
+      const matIsOpaqueForOutline: boolean[] = [];
+      for (let mi = 0; mi < matDefs.length; mi++) {
+        const m = matDefs[mi];
+        const bcf = m.baseColorFactor;
+        const ef = m.emissiveFactor ?? [0, 0, 0];
+        const emTex =
+          m.emissiveTextureIndex !== undefined &&
+          m.emissiveTextureIndex >= 0 &&
+          m.emissiveTextureIndex < decodedTextures.length
+            ? decodedTextures[m.emissiveTextureIndex]
+            : null;
+        let mapTex =
+          m.textureIndex >= 0 && m.textureIndex < decodedTextures.length
+            ? decodedTextures[m.textureIndex]
+            : null;
+
+        // Many Blender / Blockbench exports store unlit alpha-masked textures in emissiveMap
+        // with baseColorFactor = [0, 0, 0, 1] and textureIndex = -1. Promote emTex to mapTex
+        // so its RGBA alpha channel properly clips transparent cutouts (e.g. staff wings)!
+        const isEmissiveBackedUnlit =
+          !mapTex &&
+          Boolean(emTex) &&
+          bcf[0] + bcf[1] + bcf[2] < 0.02 &&
+          ef[0] + ef[1] + ef[2] > 0.1;
+        if (isEmissiveBackedUnlit && emTex) {
+          mapTex = emTex;
+        }
+
+        const baseCol = isEmissiveBackedUnlit
+          ? new THREE.Color().setRGB(ef[0], ef[1], ef[2], THREE.SRGBColorSpace)
+          : new THREE.Color().setRGB(bcf[0], bcf[1], bcf[2], THREE.SRGBColorSpace);
+        const alpha = bcf[3] ?? 1;
+        const side = m.doubleSided ? THREE.DoubleSide : THREE.FrontSide;
+        const isMask = m.alphaMode === 'MASK' || isEmissiveBackedUnlit;
+        const isBlend = !isMask && (m.alphaMode === 'BLEND' || alpha < 0.995);
+        const alphaTest = isMask ? Math.max(0.05, m.alphaCutoff ?? 0.5) : isBlend ? 0.01 : 0;
+        matIsOpaqueForOutline.push(!isMask && !isBlend);
+
+        const isFaceUnlit = /nonshadow|hilight|_eyes/i.test(m.name || '');
+        if (m.unlit || isEmissiveBackedUnlit || isFaceUnlit) {
+          mats.push(
+            new THREE.MeshBasicMaterial({
+              color: baseCol,
+              map: mapTex,
+              opacity: alpha,
+              transparent: isBlend,
+              alphaTest,
+              depthWrite: !isBlend,
+              side,
+              vertexColors: hasVertexColors,
+              toneMapped: false,
+            })
+          );
+        } else {
+          const emCol = new THREE.Color().setRGB(ef[0], ef[1], ef[2], THREE.SRGBColorSpace);
+          const hasEmissive = Boolean(emTex) || ef[0] + ef[1] + ef[2] > 0.001;
+          mats.push(
+            new THREE.MeshStandardMaterial({
+              color: baseCol,
+              map: mapTex,
+              emissive: emCol,
+              emissiveMap: emTex,
+              emissiveIntensity: hasEmissive ? 1.0 : 0.0,
+              opacity: alpha,
+              transparent: isBlend,
+              alphaTest,
+              depthWrite: !isBlend,
+              roughness: Math.max(0.28, Math.min(1.0, m.roughnessFactor ?? 0.72)),
+              metalness: Math.max(0.0, Math.min(1.0, m.metalnessFactor ?? 0.0)),
+              envMapIntensity: 0.62,
+              side,
+              vertexColors: hasVertexColors,
+              flatShading: !this.lastSmoothSkin,
+            })
+          );
+        }
+      }
+      this.texturedMaterials = mats;
+
+      const groups =
+        asset.groups.length > 0
+          ? asset.groups
+          : [{ startTri: 0, triCount: Math.floor(triIndices.length / 3), materialIndex: 0 }];
+      const opaqueOutlineIndices: number[] = [];
+      for (let gi = 0; gi < groups.length; gi++) {
+        const g = groups[gi];
+        const matIdx = Math.max(0, Math.min(mats.length - 1, g.materialIndex));
+        const startIdx = g.startTri * 3;
+        const countIdx = g.triCount * 3;
+        if (countIdx <= 0 || startIdx >= triIndices.length) continue;
+        const clampedCount = Math.min(countIdx, triIndices.length - startIdx);
+        geo.addGroup(startIdx, clampedCount, matIdx);
+
+        if (matIsOpaqueForOutline[matIdx]) {
+          for (let k = startIdx; k < startIdx + clampedCount; k++) {
+            opaqueOutlineIndices.push(triIndices[k]);
+          }
+        }
+      }
+
+      this.texturedGeo = geo;
+      const mesh = new THREE.Mesh(geo, mats.length === 1 ? mats[0] : mats);
+      mesh.castShadow = !this.isSoftwareGl;
+      mesh.receiveShadow = !this.isSoftwareGl;
+      mesh.frustumCulled = false;
+      this.texturedMesh = mesh;
+      this.scene.add(mesh);
+
+      if (opaqueOutlineIndices.length > 0) {
+        const outGeo = new THREE.BufferGeometry();
+        outGeo.setAttribute('position', this.texturedPosAttr);
+        outGeo.setAttribute('normal', this.texturedNormAttr);
+        outGeo.setIndex(opaqueOutlineIndices);
+        this.texturedOpaqueOutlineGeo = outGeo;
+        this.texturedOutlineMesh = new THREE.Mesh(outGeo, this.outlineMat);
+        this.texturedOutlineMesh.frustumCulled = false;
+        this.scene.add(this.texturedOutlineMesh);
+      }
+
+      const wireGeo = new THREE.BufferGeometry();
+      wireGeo.setAttribute('position', this.texturedPosAttr);
+      wireGeo.setIndex(wireEdges);
+      this.bodyWireLines = new THREE.LineSegments(wireGeo, this.bodyWireMat);
+      this.bodyWireLines.frustumCulled = false;
+      this.bodyWireLines.visible = false;
+      this.bodyWireLines.renderOrder = 10;
+      this.scene.add(this.bodyWireLines);
+      return;
+    }
 
     const V = shell.verts.length;
     const posArr = new Float32Array(V * 3);
@@ -1722,17 +2517,22 @@ export class StudioRenderer3D {
 
     const geo = new THREE.BufferGeometry();
     const skinMixArr = new Float32Array(V);
-    skinMixArr.fill(1);
+    skinMixArr.fill(shell.customVertexColors ? 0 : 1);
     const faceUvArr = new Float32Array(V * 2);
     const headMaskArr = new Float32Array(V);
-    for (let i = 0; i < V; i++) {
-      const rx = shell.restX[i];
-      const ry = shell.restY[i];
-      const rz = shell.restZ[i];
-      const [fu, fv] = computeHeadFaceUV(rx, ry, rz);
-      faceUvArr[i * 2] = fu;
-      faceUvArr[i * 2 + 1] = fv;
-      headMaskArr[i] = smoothstep(82.0, 95.0, ry);
+    if (shell.customAtlasUv && shell.customAtlasMask) {
+      faceUvArr.set(shell.customAtlasUv);
+      headMaskArr.set(shell.customAtlasMask);
+    } else {
+      for (let i = 0; i < V; i++) {
+        const rx = shell.restX[i];
+        const ry = shell.restY[i];
+        const rz = shell.restZ[i];
+        const [fu, fv] = computeHeadFaceUV(rx, ry, rz);
+        faceUvArr[i * 2] = fu;
+        faceUvArr[i * 2 + 1] = fv;
+        headMaskArr[i] = smoothstep(82.0, 95.0, ry);
+      }
     }
 
     this.bodyPosAttr = new THREE.BufferAttribute(posArr, 3);
@@ -1763,6 +2563,58 @@ export class StudioRenderer3D {
     this.bodyOutlineMesh.frustumCulled = false;
     this.scene.add(this.bodyOutlineMesh);
 
+    if (shell.customWingCards && shell.customWingCards.length > 0) {
+      let totalVerts = 0;
+      for (let w = 0; w < shell.customWingCards.length; w++) {
+        totalVerts += shell.customWingCards[w].restPositions.length / 3;
+      }
+      const wPos = new Float32Array(totalVerts * 3);
+      const wUv = new Float32Array(totalVerts * 2);
+      const wNorm = new Float32Array(totalVerts * 3);
+      let vOff = 0;
+      for (let w = 0; w < shell.customWingCards.length; w++) {
+        const card = shell.customWingCards[w];
+        const count = card.restPositions.length / 3;
+        wPos.set(card.restPositions, vOff * 3);
+        wUv.set(card.uvs, vOff * 2);
+        for (let k = 0; k < count; k++) {
+          wNorm[(vOff + k) * 3] = 0;
+          wNorm[(vOff + k) * 3 + 1] = 0;
+          wNorm[(vOff + k) * 3 + 2] = 1;
+        }
+        vOff += count;
+      }
+      if (!this.wingTex) {
+        const tex = new THREE.CanvasTexture(createMiniMagaWingsCanvas());
+        tex.flipY = false;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = Math.min(8, Math.max(1, this.renderer.capabilities.getMaxAnisotropy()));
+        tex.needsUpdate = true;
+        this.wingTex = tex;
+      }
+      if (!this.wingMat) {
+        this.wingMat = new THREE.MeshStandardMaterial({
+          map: this.wingTex,
+          alphaTest: 0.42,
+          side: THREE.DoubleSide,
+          roughness: 0.34,
+          metalness: 0.25,
+          envMapIntensity: 0.85,
+        });
+      }
+      const wg = new THREE.BufferGeometry();
+      wg.setAttribute('position', new THREE.BufferAttribute(wPos, 3));
+      wg.setAttribute('normal', new THREE.BufferAttribute(wNorm, 3));
+      wg.setAttribute('uv', new THREE.BufferAttribute(wUv, 2));
+      this.wingGeo = wg;
+      const wm = new THREE.Mesh(wg, this.wingMat);
+      wm.castShadow = !this.isSoftwareGl;
+      wm.receiveShadow = !this.isSoftwareGl;
+      wm.frustumCulled = false;
+      this.wingMesh = wm;
+      this.scene.add(wm);
+    }
+
     const makeWire = (edges: number[], mat: THREE.LineBasicMaterial) => {
       const wg = new THREE.BufferGeometry();
       wg.setAttribute('position', this.bodyPosAttr!);
@@ -1778,6 +2630,51 @@ export class StudioRenderer3D {
     this.bodyWireLines = makeWire(this.bodyPartWireIndices.full, this.bodyWireMat);
     this.nailCavWireLines = makeWire(cavEdges, this.nailCavWireMat);
     this.nailPlateWireLines = makeWire(plateEdges, this.nailPlateWireMat);
+
+    if (!shell.customWingCards || shell.customWingCards.length === 0) {
+      const partIndicesCopy: Record<IsolationPart, number[]> = {
+        full: this.bodyPartIndices.full,
+        head: this.bodyPartIndices.head,
+        hands: this.bodyPartIndices.hands,
+        handR: this.bodyPartIndices.handR,
+        handL: this.bodyPartIndices.handL,
+        arms: this.bodyPartIndices.arms,
+        legs: this.bodyPartIndices.legs,
+        feet: this.bodyPartIndices.feet,
+      };
+      const partWireIndicesCopy: Record<IsolationPart, number[]> = {
+        full: this.bodyPartWireIndices.full,
+        head: this.bodyPartWireIndices.head,
+        hands: this.bodyPartWireIndices.hands,
+        handR: this.bodyPartWireIndices.handR,
+        handL: this.bodyPartWireIndices.handL,
+        arms: this.bodyPartWireIndices.arms,
+        legs: this.bodyPartWireIndices.legs,
+        feet: this.bodyPartWireIndices.feet,
+      };
+      this.bodyPartIndices = partIndicesCopy;
+      this.bodyPartWireIndices = partWireIndicesCopy;
+      this.bodyGpuCache.set(shell, {
+        bodyGeo: this.bodyGeo,
+        bodyPosAttr: this.bodyPosAttr,
+        bodyNormAttr: this.bodyNormAttr,
+        bodyColorAttr: this.bodyColorAttr,
+        bodySkinMixAttr: this.bodySkinMixAttr,
+        bodyMesh: this.bodyMesh,
+        bodyOutlineMesh: this.bodyOutlineMesh,
+        bodyWireLines: this.bodyWireLines,
+        nailCavWireLines: this.nailCavWireLines,
+        nailPlateWireLines: this.nailPlateWireLines,
+        bodyPartIndices: partIndicesCopy,
+        bodyPartWireIndices: partWireIndicesCopy,
+        nailCavBySide: this.nailCavBySide,
+        nailPlateBySide: this.nailPlateBySide,
+        bodyVertNailTag: this.bodyVertNailTag,
+        bodyVertLipTag: this.bodyVertLipTag,
+        lastIsolationPart: this.lastIsolationPart,
+        lastColorSig: this.lastColorSig,
+      });
+    }
   }
 
   private disposeClothMeshes() {
@@ -1992,6 +2889,198 @@ export class StudioRenderer3D {
     this.scene.add(this.shortsWireLines);
   }
 
+  private disposeCapeMeshes() {
+    if (this.capeOuterMesh) this.scene.remove(this.capeOuterMesh);
+    if (this.capeInnerMesh) this.scene.remove(this.capeInnerMesh);
+    if (this.capeOutlineMesh) this.scene.remove(this.capeOutlineMesh);
+    if (this.capeWireLines) this.scene.remove(this.capeWireLines);
+    this.capeOuterMesh = null;
+    this.capeInnerMesh = null;
+    this.capeOutlineMesh = null;
+    this.capeWireLines = null;
+
+    this.capeGeo?.dispose();
+    this.capeWireGeo?.dispose();
+    this.capeGeo = null;
+    this.capeWireGeo = null;
+    this.capePosAttr = null;
+    this.capeNormAttr = null;
+    this.capeColorAttr = null;
+  }
+
+  private ensureCapeGeometry(cape: AstralCapeShell) {
+    if (this.capeShellRef === cape && this.capeGeo) return;
+    this.disposeCapeMeshes();
+    this.capeShellRef = cape;
+    this.capeLastColorSig = '';
+
+    const V = cape.verts.length;
+    if (V === 0 || cape.faces.length === 0) return;
+
+    const posArr = new Float32Array(V * 3);
+    const normArr = new Float32Array(V * 3);
+    const colArr = new Float32Array(V * 3);
+    colArr.fill(1);
+
+    this.capePosAttr = new THREE.BufferAttribute(posArr, 3);
+    this.capePosAttr.setUsage(THREE.DynamicDrawUsage);
+    this.capeNormAttr = new THREE.BufferAttribute(normArr, 3);
+    this.capeNormAttr.setUsage(THREE.DynamicDrawUsage);
+    this.capeColorAttr = new THREE.BufferAttribute(colArr, 3);
+    this.capeColorAttr.setUsage(THREE.DynamicDrawUsage);
+    const uvAttr = new THREE.BufferAttribute(new Float32Array(cape.uvs), 2);
+
+    const triIndices: number[] = [];
+    const wireEdges: number[] = [];
+    for (let fi = 0; fi < cape.faces.length; fi++) {
+      const fv = cape.faces[fi].v;
+      triIndices.push(fv[0], fv[1], fv[2]);
+      wireEdges.push(fv[0], fv[1], fv[1], fv[2], fv[2], fv[0]);
+    }
+
+    this.capeGeo = new THREE.BufferGeometry();
+    this.capeGeo.setAttribute('position', this.capePosAttr);
+    this.capeGeo.setAttribute('normal', this.capeNormAttr);
+    this.capeGeo.setAttribute('color', this.capeColorAttr);
+    this.capeGeo.setAttribute('uv', uvAttr);
+    this.capeGeo.setIndex(triIndices);
+
+    this.capeWireGeo = new THREE.BufferGeometry();
+    this.capeWireGeo.setAttribute('position', this.capePosAttr);
+    this.capeWireGeo.setIndex(wireEdges);
+
+    this.capeOuterMesh = new THREE.Mesh(this.capeGeo, this.capeOuterMat);
+    this.capeOuterMesh.castShadow = !this.isSoftwareGl;
+    this.capeOuterMesh.receiveShadow = !this.isSoftwareGl;
+    this.capeOuterMesh.frustumCulled = false;
+    this.scene.add(this.capeOuterMesh);
+
+    this.capeInnerMesh = new THREE.Mesh(this.capeGeo, this.capeInnerMat);
+    this.capeInnerMesh.receiveShadow = !this.isSoftwareGl;
+    this.capeInnerMesh.frustumCulled = false;
+    this.scene.add(this.capeInnerMesh);
+
+    this.capeOutlineMesh = new THREE.Mesh(this.capeGeo, this.outlineMat);
+    this.capeOutlineMesh.frustumCulled = false;
+    this.scene.add(this.capeOutlineMesh);
+
+    this.capeWireLines = new THREE.LineSegments(this.capeWireGeo, this.capeWireMat);
+    this.capeWireLines.frustumCulled = false;
+    this.capeWireLines.visible = false;
+    this.capeWireLines.renderOrder = 11;
+    this.scene.add(this.capeWireLines);
+  }
+
+  private disposeMageOutfitMeshes() {
+    const keys = Object.keys(this.mageParts) as MagePartName[];
+    for (let i = 0; i < keys.length; i++) {
+      const g = this.mageParts[keys[i]];
+      if (!g) continue;
+      this.scene.remove(g.mesh);
+      if (g.innerMesh) this.scene.remove(g.innerMesh);
+      if (g.outlineMesh) this.scene.remove(g.outlineMesh);
+      this.scene.remove(g.wireLines);
+      g.geo.dispose();
+      if (g.innerGeo && g.innerGeo !== g.geo) g.innerGeo.dispose();
+      g.wireGeo.dispose();
+    }
+    this.mageParts = {};
+    this.mageShellRef = null;
+    this.mageLastColorSig = '';
+  }
+
+  private ensureMageOutfitGeometry(outfit: MageOutfitShell) {
+    if (this.mageShellRef === outfit && Object.keys(this.mageParts).length === outfit.partOrder.length) {
+      return;
+    }
+    this.disposeMageOutfitMeshes();
+    this.mageShellRef = outfit;
+
+    for (let i = 0; i < outfit.partOrder.length; i++) {
+      const partName = outfit.partOrder[i];
+      const part = outfit.parts[partName];
+      const V = part.vertCount;
+
+      const posAttr = new THREE.BufferAttribute(new Float32Array(V * 3), 3);
+      posAttr.setUsage(THREE.DynamicDrawUsage);
+      const normAttr = new THREE.BufferAttribute(new Float32Array(V * 3), 3);
+      normAttr.setUsage(THREE.DynamicDrawUsage);
+      const colAttr = new THREE.BufferAttribute(new Float32Array(V * 3), 3);
+      colAttr.setUsage(THREE.DynamicDrawUsage);
+      const uvAttr = new THREE.BufferAttribute(new Float32Array(part.uvs), 2);
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', posAttr);
+      geo.setAttribute('normal', normAttr);
+      geo.setAttribute('color', colAttr);
+      geo.setAttribute('uv', uvAttr);
+      geo.setIndex(new THREE.BufferAttribute(part.indices, 1));
+
+      const wireGeo = new THREE.BufferGeometry();
+      wireGeo.setAttribute('position', posAttr);
+      wireGeo.setIndex(new THREE.BufferAttribute(part.wireIndices, 1));
+
+      const mat =
+        partName === 'metal'
+          ? this.mageMetalMat
+          : partName === 'leatherWood'
+          ? this.mageLeatherWoodMat
+          : partName === 'crystal'
+          ? this.mageCrystalMat
+          : this.mageFabricMat;
+
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = !this.isSoftwareGl;
+      mesh.receiveShadow = !this.isSoftwareGl;
+      mesh.frustumCulled = false;
+      this.scene.add(mesh);
+
+      let innerGeo: THREE.BufferGeometry | null = null;
+      let innerMesh: THREE.Mesh | null = null;
+      if (part.doubleSided) {
+        if (part.innerIndices && part.innerIndices.length > 0 && part.innerIndices.length !== part.indices.length) {
+          innerGeo = new THREE.BufferGeometry();
+          innerGeo.setAttribute('position', posAttr);
+          innerGeo.setAttribute('normal', normAttr);
+          innerGeo.setIndex(new THREE.BufferAttribute(part.innerIndices, 1));
+        } else {
+          innerGeo = geo;
+        }
+        const innerMat = partName === 'petticoat' ? this.magePettiInnerMat : this.mageInnerMat;
+        innerMesh = new THREE.Mesh(innerGeo, innerMat);
+        innerMesh.receiveShadow = !this.isSoftwareGl;
+        innerMesh.frustumCulled = false;
+        this.scene.add(innerMesh);
+      }
+
+      let outlineMesh: THREE.Mesh | null = null;
+      if (partName !== 'crystal' && partName !== 'metal') {
+        outlineMesh = new THREE.Mesh(geo, this.outlineMat);
+        outlineMesh.frustumCulled = false;
+        this.scene.add(outlineMesh);
+      }
+
+      const wireLines = new THREE.LineSegments(wireGeo, this.mageWireMat);
+      wireLines.frustumCulled = false;
+      wireLines.visible = false;
+      wireLines.renderOrder = 11;
+      this.scene.add(wireLines);
+
+      this.mageParts[partName] = {
+        posAttr,
+        normAttr,
+        colAttr,
+        geo,
+        innerGeo,
+        wireGeo,
+        mesh,
+        innerMesh,
+        outlineMesh,
+        wireLines,
+      };
+    }
+  }
+
   private disposeHairMeshes() {
     const meshes = [this.hairMesh, this.hairWireLines];
     for (let i = 0; i < meshes.length; i++) {
@@ -2154,6 +3243,26 @@ export class StudioRenderer3D {
     smileAmt: number,
     showRebuildOverlay: boolean
   ) {
+    if (this.texturedPosAttr && this.texturedNormAttr) {
+      const V = shell.verts.length;
+      const pArr = this.texturedPosAttr.array as Float32Array;
+      const nArr = this.texturedNormAttr.array as Float32Array;
+      const verts = shell.verts;
+      const vNorms = shell.vNorms;
+      for (let i = 0; i < V; i++) {
+        const i3 = i * 3;
+        const v = verts[i];
+        pArr[i3] = v.x;
+        pArr[i3 + 1] = v.y;
+        pArr[i3 + 2] = v.z;
+        nArr[i3] = vNorms[i3];
+        nArr[i3 + 1] = vNorms[i3 + 1];
+        nArr[i3 + 2] = vNorms[i3 + 2];
+      }
+      this.texturedPosAttr.needsUpdate = true;
+      this.texturedNormAttr.needsUpdate = true;
+      return;
+    }
     if (!this.bodyPosAttr || !this.bodyNormAttr || !this.bodyColorAttr) return;
 
     const V = shell.verts.length;
@@ -2178,13 +3287,33 @@ export class StudioRenderer3D {
     const artProfile: FaceArtProfile | null = (this.activeFaceArtProfile ?? null);
     const colorSig = `${pal.label}|${skin.skinTone}|${skin.style}|${artProfile?.id ?? ''}|${Math.round(smileAmt * 20)}|${
       showRebuildOverlay ? 'heat' : 'std'
-    }`;
+    }|${shell.customPaintId ?? (shell.preserveRestGeometry ? 'custom' : 'base')}`;
     if (!showRebuildOverlay && colorSig === this.lastColorSig) return;
     this.lastColorSig = colorSig;
 
     const cArr = this.bodyColorAttr.array as Float32Array;
     const sArr = this.bodySkinMixAttr ? (this.bodySkinMixAttr.array as Float32Array) : null;
     const accentColor = _tmpColor2;
+
+    if (shell.customVertexColors) {
+      const customCols = shell.customVertexColors;
+      for (let i = 0; i < V; i++) {
+        const i3 = i * 3;
+        accentColor.setRGB(
+          customCols[i3],
+          customCols[i3 + 1],
+          customCols[i3 + 2],
+          THREE.SRGBColorSpace
+        );
+        cArr[i3] = accentColor.r;
+        cArr[i3 + 1] = accentColor.g;
+        cArr[i3 + 2] = accentColor.b;
+        if (sArr) sArr[i] = 0.0;
+      }
+      this.bodyColorAttr.needsUpdate = true;
+      if (this.bodySkinMixAttr) this.bodySkinMixAttr.needsUpdate = true;
+      return;
+    }
 
     const cheekRgb: [number, number, number] =
       skin.style === 'anime' ? [246, 126, 138] : [212, 86, 88];
@@ -2223,7 +3352,7 @@ export class StudioRenderer3D {
       } else if (lTag === 2 && !artProfile?.singleSourceLips) {
         setRgbSrgb(accentColor, pal.lipLo);
         skinMix = artProfile?.naturalPortraitLips ? 0.52 : 0.35;
-      } else {
+      } else if (!shell.preserveRestGeometry && !shell.customFlatQuads) {
         // Subtle anatomical facial blush & ear concha depth matching 2D skin shader
         const ry = restY[i];
         if (ry > 104 && ry < 146) {
@@ -2397,6 +3526,114 @@ export class StudioRenderer3D {
     if (this.shortsInnerMesh) this.shortsInnerMesh.visible = showShorts;
     if (this.shortsOutlineMesh) this.shortsOutlineMesh.visible = showShorts && opts.showInk;
     if (this.shortsWireLines) this.shortsWireLines.visible = showShorts && opts.showQuadsOverlay;
+  }
+
+  private syncCapeBuffers(cape: AstralCapeShell, opts: RenderOptions) {
+    if (!this.capePosAttr || !this.capeNormAttr || !this.capeColorAttr) return;
+
+    const V = cape.verts.length;
+    const pArr = this.capePosAttr.array as Float32Array;
+    const nArr = this.capeNormAttr.array as Float32Array;
+    const verts = cape.verts;
+    const vNorms = cape.vNorms;
+
+    for (let i = 0; i < V; i++) {
+      const i3 = i * 3;
+      const v = verts[i];
+      pArr[i3] = v.x;
+      pArr[i3 + 1] = v.y;
+      pArr[i3 + 2] = v.z;
+      nArr[i3] = vNorms[i3];
+      nArr[i3 + 1] = vNorms[i3 + 1];
+      nArr[i3 + 2] = vNorms[i3 + 2];
+    }
+    this.capePosAttr.needsUpdate = true;
+    this.capeNormAttr.needsUpdate = true;
+
+    const cState = opts.capeState ?? DEFAULT_ASTRAL_CAPE_LAYER;
+    const cPal = ASTRAL_CAPE_PALETTES[cState.color] || ASTRAL_CAPE_PALETTES.astral;
+    this.capeOuterMat.roughness = cPal.roughness;
+    this.capeOuterMat.sheen = cPal.sheen;
+    setRgbSrgb(this.capeInnerMat.color, cPal.innerMid);
+
+    if (cState.color !== this.capeLastColorSig) {
+      this.capeLastColorSig = cState.color;
+      const cArr = this.capeColorAttr.array as Float32Array;
+      const baseRgb: [number, number, number] = [
+        Math.round(cPal.outerLit[0] * 0.45 + cPal.outerMid[0] * 0.55),
+        Math.round(cPal.outerLit[1] * 0.45 + cPal.outerMid[1] * 0.55),
+        Math.round(cPal.outerLit[2] * 0.45 + cPal.outerMid[2] * 0.55),
+      ];
+      const vShade = cape.vShade;
+      const vTrim = cape.vTrim;
+
+      for (let i = 0; i < V; i++) {
+        setRgbSrgb(_tmpColor, baseRgb);
+        _tmpColor.multiplyScalar(vShade[i]);
+        if (vTrim[i] > 0.02) {
+          setRgbSrgb(_tmpColor2, cPal.trimGold);
+          _tmpColor.lerp(_tmpColor2, vTrim[i] * 0.86);
+        }
+        const i3 = i * 3;
+        cArr[i3] = _tmpColor.r;
+        cArr[i3 + 1] = _tmpColor.g;
+        cArr[i3 + 2] = _tmpColor.b;
+      }
+      this.capeColorAttr.needsUpdate = true;
+    }
+
+    const showCape = Boolean(cState.enabled);
+    if (this.capeOuterMesh) this.capeOuterMesh.visible = showCape;
+    if (this.capeInnerMesh) this.capeInnerMesh.visible = showCape;
+    if (this.capeOutlineMesh) this.capeOutlineMesh.visible = showCape && opts.showInk;
+    if (this.capeWireLines) this.capeWireLines.visible = showCape && opts.showQuadsOverlay;
+  }
+
+  private syncMageOutfitBuffers(outfit: MageOutfitShell, opts: RenderOptions) {
+    const mState = opts.mageOutfitState ?? DEFAULT_MAGE_OUTFIT_LAYER;
+    const mPal = MAGE_OUTFIT_PALETTES[mState.color] || MAGE_OUTFIT_PALETTES.ametista;
+    setRgbSrgb(this.mageInnerMat.color, mPal.innerNavy);
+    setRgbSrgb(this.mageCrystalMat.emissive, mPal.crystalEmissive);
+
+    const syncColors = outfit.lastColorSig !== this.mageLastColorSig;
+    if (syncColors) {
+      this.mageLastColorSig = outfit.lastColorSig;
+    }
+
+    const showAll = Boolean(mState.enabled);
+    for (let i = 0; i < outfit.partOrder.length; i++) {
+      const partName = outfit.partOrder[i];
+      const part = outfit.parts[partName];
+      const gpu = this.mageParts[partName];
+      if (!gpu) continue;
+
+      const vis = showAll && part.visible;
+      gpu.mesh.visible = vis;
+      if (gpu.innerMesh) gpu.innerMesh.visible = vis;
+      if (gpu.outlineMesh) gpu.outlineMesh.visible = vis && opts.showInk;
+      gpu.wireLines.visible = vis && opts.showQuadsOverlay;
+
+      if (!vis) continue;
+
+      (gpu.posAttr.array as Float32Array).set(part.pos);
+      (gpu.normAttr.array as Float32Array).set(part.norms);
+      gpu.posAttr.needsUpdate = true;
+      gpu.normAttr.needsUpdate = true;
+
+      if (syncColors) {
+        const srcCol = part.colors;
+        const dstCol = gpu.colAttr.array as Float32Array;
+        const V = part.vertCount;
+        for (let v = 0; v < V; v++) {
+          const i3 = v * 3;
+          _tmpColor.setRGB(srcCol[i3], srcCol[i3 + 1], srcCol[i3 + 2], THREE.SRGBColorSpace);
+          dstCol[i3] = _tmpColor.r;
+          dstCol[i3 + 1] = _tmpColor.g;
+          dstCol[i3 + 2] = _tmpColor.b;
+        }
+        gpu.colAttr.needsUpdate = true;
+      }
+    }
   }
 
   private syncHairBuffers(hair: HairShell, opts: RenderOptions, skin: SkinLayerState) {
@@ -2579,6 +3816,13 @@ export class StudioRenderer3D {
       this.lastSmoothSkin = opts.smoothSkin;
       this.bodyMat.flatShading = !opts.smoothSkin;
       this.bodyMat.needsUpdate = true;
+      for (let i = 0; i < this.texturedMaterials.length; i++) {
+        const m = this.texturedMaterials[i];
+        if (m instanceof THREE.MeshStandardMaterial) {
+          m.flatShading = !opts.smoothSkin;
+          m.needsUpdate = true;
+        }
+      }
     }
 
     // Outline settings (suppressed on body in Realistic PBR mode for clean physical realism!)
@@ -2608,6 +3852,10 @@ export class StudioRenderer3D {
 
     if (this.bodyMesh) this.bodyMesh.visible = !hairOnlyView;
     if (this.bodyOutlineMesh) this.bodyOutlineMesh.visible = opts.showInk && !hairOnlyView && !isPbrSkin;
+    if (this.texturedMesh) this.texturedMesh.visible = !hairOnlyView;
+    if (this.texturedOutlineMesh) {
+      this.texturedOutlineMesh.visible = opts.showInk && !hairOnlyView && !isPbrSkin;
+    }
     if (this.bodyWireLines) this.bodyWireLines.visible = opts.showQuadsOverlay && !hairOnlyView;
     if (this.nailCavWireLines) {
       this.nailCavWireLines.visible = hasDigits && opts.showQuadsOverlay && !hairOnlyView;
@@ -2615,9 +3863,10 @@ export class StudioRenderer3D {
     if (this.nailPlateWireLines) {
       this.nailPlateWireLines.visible = hasDigits && opts.showQuadsOverlay && !hairOnlyView;
     }
-    this.guidesGroup.visible = isFull && opts.showRedesenhoGLB && !hairOnlyView;
-    this.contactShadowMesh.visible = (isFull || isoPart === 'feet') && !hairOnlyView;
-    this.shadowReceiverMesh.visible = (isFull || isoPart === 'feet') && !hairOnlyView;
+    const isSoloBust = Boolean(this.bodyShellRef?.customSoloBust);
+    this.guidesGroup.visible = isFull && !isSoloBust && opts.showRedesenhoGLB && !hairOnlyView;
+    this.contactShadowMesh.visible = !isSoloBust && (isFull || isoPart === 'feet') && !hairOnlyView;
+    this.shadowReceiverMesh.visible = !isSoloBust && (isFull || isoPart === 'feet') && !hairOnlyView;
   }
 
   private configureCamera(
@@ -2670,18 +3919,34 @@ export class StudioRenderer3D {
     const skin = opts.skinLayer ?? DEFAULT_SKIN_LAYER;
     this.activeFaceArtProfile = opts.faceArtProfile ?? null;
     const paintCanvas = opts.facePaintCanvas ?? null;
+    const wantPixelArt = Boolean(shell.customPixelArtTex);
     if (paintCanvas) {
-      if (this.facePaintSourceCanvas !== paintCanvas) {
+      if (this.facePaintSourceCanvas !== paintCanvas || this.facePaintPixelArt !== wantPixelArt) {
         this.facePaintTex?.dispose();
         const tex = new THREE.CanvasTexture(paintCanvas);
         tex.flipY = false;
         tex.wrapS = THREE.ClampToEdgeWrapping;
         tex.wrapT = THREE.ClampToEdgeWrapping;
         tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = Math.min(8, Math.max(1, this.renderer.capabilities.getMaxAnisotropy()));
+        if (wantPixelArt) {
+          tex.magFilter = THREE.NearestFilter;
+          tex.minFilter = THREE.NearestFilter;
+          tex.generateMipmaps = false;
+        } else {
+          tex.anisotropy = Math.min(8, Math.max(1, this.renderer.capabilities.getMaxAnisotropy()));
+        }
         tex.needsUpdate = true;
         this.facePaintTex = tex;
         this.facePaintSourceCanvas = paintCanvas;
+        this.facePaintVersion = opts.facePaintVersion ?? 0;
+        this.facePaintPixelArt = wantPixelArt;
+      } else if (
+        this.facePaintTex &&
+        opts.facePaintVersion !== undefined &&
+        opts.facePaintVersion !== this.facePaintVersion
+      ) {
+        this.facePaintTex.needsUpdate = true;
+        this.facePaintVersion = opts.facePaintVersion;
       }
       this.bodyUniforms.uFacePaintTex.value = this.facePaintTex ?? this.fallbackFacePaintTex;
       this.bodyUniforms.uFacePaintMix.value = 1.0;
@@ -2689,6 +3954,8 @@ export class StudioRenderer3D {
       this.bodyUniforms.uFacePaintTex.value = this.fallbackFacePaintTex;
       this.bodyUniforms.uFacePaintMix.value = 0.0;
     }
+    this.bodyUniforms.uFlatQuadMix.value = shell.customFlatQuads ? 0.90 : 0.0;
+    this.outlineUniforms.uCustomOutline.value = shell.customPaintId || shell.texturedAsset ? 1.0 : 0.0;
     const basePal = PALETTES[opts.paletteKey] || PALETTES.paper;
     const pal = applyFaceArtProfileToPalette(
       resolveLayeredPalette(basePal, skin),
@@ -2701,6 +3968,16 @@ export class StudioRenderer3D {
     const hasHead = isoPart === 'full' || isoPart === 'head';
     const hairOnlyView = Boolean(opts.hairOnlyView && hasHead);
     this.ensureBodyGeometry(shell);
+    if (
+      shell.texturedAsset &&
+      this.texturedTextures.length > 1 &&
+      shell.texturedAsset.materials.some((m) => m.name === 'maga_face_tex')
+    ) {
+      const { changed } = updateMagaAstralExpressionCanvas(facePose, opts.autoBlinkAmount ?? 0);
+      if (changed && this.texturedTextures[1]) {
+        this.texturedTextures[1].needsUpdate = true;
+      }
+    }
     if (this.bodyGeo && this.lastIsolationPart !== isoPart) {
       this.lastIsolationPart = isoPart;
       this.bodyGeo.setIndex(this.bodyPartIndices[isoPart] || this.bodyPartIndices.full);
@@ -2750,6 +4027,31 @@ export class StudioRenderer3D {
       if (this.shortsWireLines) this.shortsWireLines.visible = false;
     }
 
+    if (isFull && !hairOnlyView && opts.cape && opts.capeState?.enabled && opts.cape.verts.length > 0) {
+      this.ensureCapeGeometry(opts.cape);
+      this.syncCapeBuffers(opts.cape, opts);
+    } else {
+      if (this.capeOuterMesh) this.capeOuterMesh.visible = false;
+      if (this.capeInnerMesh) this.capeInnerMesh.visible = false;
+      if (this.capeOutlineMesh) this.capeOutlineMesh.visible = false;
+      if (this.capeWireLines) this.capeWireLines.visible = false;
+    }
+
+    if (isFull && !hairOnlyView && opts.mageOutfit && opts.mageOutfitState?.enabled) {
+      this.ensureMageOutfitGeometry(opts.mageOutfit);
+      this.syncMageOutfitBuffers(opts.mageOutfit, opts);
+    } else {
+      const mKeys = Object.keys(this.mageParts) as MagePartName[];
+      for (let i = 0; i < mKeys.length; i++) {
+        const gpu = this.mageParts[mKeys[i]];
+        if (!gpu) continue;
+        gpu.mesh.visible = false;
+        if (gpu.innerMesh) gpu.innerMesh.visible = false;
+        if (gpu.outlineMesh) gpu.outlineMesh.visible = false;
+        gpu.wireLines.visible = false;
+      }
+    }
+
     const useChanel2KPbr3D =
       hasHead && Boolean(opts.hairState?.enabled) && opts.hairState?.style === 'chanel2k';
 
@@ -2787,6 +4089,183 @@ export class StudioRenderer3D {
       );
     } else {
       this.chanel2kHairPbr3d.hide();
+    }
+
+    this.syncRigSkeletonGroup(shell, opts, isoPart, hairOnlyView);
+  }
+
+  private placeRigBone(
+    mesh: THREE.Mesh,
+    a: [number, number, number],
+    b: [number, number, number],
+    radius: number,
+    visible: boolean
+  ) {
+    if (!visible) {
+      mesh.visible = false;
+      return;
+    }
+    _rigA.set(a[0], a[1], a[2]);
+    _rigB.set(b[0], b[1], b[2]);
+    _rigDir.subVectors(_rigB, _rigA);
+    const len = _rigDir.length();
+    if (len < 0.2) {
+      mesh.visible = false;
+      return;
+    }
+    _rigDir.multiplyScalar(1 / len);
+    _tmpPos.addVectors(_rigA, _rigB).multiplyScalar(0.5);
+    _tmpQuat.setFromUnitVectors(_rigUp, _rigDir);
+    mesh.position.copy(_tmpPos);
+    mesh.quaternion.copy(_tmpQuat);
+    mesh.scale.set(radius, len, radius);
+    mesh.visible = true;
+  }
+
+  private placeRigJoint(
+    mesh: THREE.Mesh,
+    p: [number, number, number],
+    radius: number,
+    visible: boolean
+  ) {
+    mesh.visible = visible;
+    if (!visible) return;
+    mesh.position.set(p[0], p[1], p[2]);
+    mesh.scale.set(radius, radius, radius);
+  }
+
+  private syncRigSkeletonGroup(
+    shell: MeshShell,
+    opts: RenderOptions,
+    isoPart: IsolationPart,
+    hairOnlyView: boolean
+  ) {
+    const lr = shell.liveRigPose;
+    const show = Boolean(opts.showRigSkeleton) && !hairOnlyView && Boolean(lr);
+    this.rigSkeletonGroup.visible = show;
+    if (!show || !lr) return;
+
+    const isFull = isoPart === 'full';
+    const showHead = isFull || isoPart === 'head';
+    const showArms = isFull || isoPart === 'arms';
+    const showHandL = showArms || isoPart === 'hands' || isoPart === 'handL';
+    const showHandR = showArms || isoPart === 'hands' || isoPart === 'handR';
+    const showLegs = isFull || isoPart === 'legs';
+    const showFeet = showLegs || isoPart === 'feet';
+
+    // Central Spine Stick ("Palito da Coluna")
+    this.placeRigBone(this.boneSpinePW, lr.pelvis, lr.waist, 3.2, isFull);
+    this.placeRigBone(this.boneSpineWC, lr.waist, lr.chest, 3.2, isFull);
+    this.placeRigBone(this.boneSpineCN, lr.chest, lr.neck, 2.9, isFull);
+    this.placeRigBone(this.boneSpineNH, lr.neck, lr.head, 2.7, showHead);
+    this.placeRigBone(this.boneSpineHT, lr.head, lr.headTop, 2.4, showHead);
+
+    // Shoulder / Pelvis Bridges
+    this.placeRigBone(this.boneClavL, lr.chest, lr.shL, 1.9, isFull || isoPart === 'arms');
+    this.placeRigBone(this.boneClavR, lr.chest, lr.shR, 1.9, isFull || isoPart === 'arms');
+    this.placeRigBone(this.boneHipBridgeL, lr.pelvis, lr.hipL, 1.9, isFull);
+    this.placeRigBone(this.boneHipBridgeR, lr.pelvis, lr.hipR, 1.9, isFull);
+
+    // Arms & Hands
+    this.placeRigBone(this.boneUpperArmL, lr.shL, lr.elL, 2.1, showArms);
+    this.placeRigBone(this.boneForearmL, lr.elL, lr.wrL, 1.9, showArms);
+    this.placeRigBone(this.boneHandL, lr.wrL, lr.handL, 1.15, showHandL);
+    this.placeRigBone(this.boneUpperArmR, lr.shR, lr.elR, 2.1, showArms);
+    this.placeRigBone(this.boneForearmR, lr.elR, lr.wrR, 1.9, showArms);
+    this.placeRigBone(this.boneHandR, lr.wrR, lr.handR, 1.15, showHandR);
+
+    for (let fi = 0; fi < 5; fi++) {
+      const fL = lr.fingersL[fi];
+      const bL = this.fingerBonesL[fi];
+      const jL = this.fingerJointsL[fi];
+      const hasFL = showHandL && Boolean(fL);
+      if (fL) {
+        this.placeRigBone(bL.meta, lr.wrL, fL.mcp, 0.65, hasFL);
+        this.placeRigBone(bL.prox, fL.mcp, fL.pip, 0.60, hasFL);
+        this.placeRigBone(bL.dist, fL.pip, fL.tip, 0.52, hasFL);
+        this.placeRigJoint(jL.mcp, fL.mcp, 1.35, hasFL);
+        this.placeRigJoint(jL.pip, fL.pip, 1.20, hasFL);
+        this.placeRigJoint(jL.tip, fL.tip, 1.55, hasFL);
+      } else {
+        bL.meta.visible = bL.prox.visible = bL.dist.visible = false;
+        jL.mcp.visible = jL.pip.visible = jL.tip.visible = false;
+      }
+
+      const fR = lr.fingersR[fi];
+      const bR = this.fingerBonesR[fi];
+      const jR = this.fingerJointsR[fi];
+      const hasFR = showHandR && Boolean(fR);
+      if (fR) {
+        this.placeRigBone(bR.meta, lr.wrR, fR.mcp, 0.65, hasFR);
+        this.placeRigBone(bR.prox, fR.mcp, fR.pip, 0.60, hasFR);
+        this.placeRigBone(bR.dist, fR.pip, fR.tip, 0.52, hasFR);
+        this.placeRigJoint(jR.mcp, fR.mcp, 1.35, hasFR);
+        this.placeRigJoint(jR.pip, fR.pip, 1.20, hasFR);
+        this.placeRigJoint(jR.tip, fR.tip, 1.55, hasFR);
+      } else {
+        bR.meta.visible = bR.prox.visible = bR.dist.visible = false;
+        jR.mcp.visible = jR.pip.visible = jR.tip.visible = false;
+      }
+    }
+
+    // Legs & Feet
+    this.placeRigBone(this.boneThighL, lr.hipL, lr.kneeL, 2.2, showLegs);
+    this.placeRigBone(this.boneShinL, lr.kneeL, lr.ankleL, 2.0, showLegs);
+    this.placeRigBone(this.boneFootL, lr.ankleL, lr.toeL, 1.5, showFeet);
+    this.placeRigBone(this.boneThighR, lr.hipR, lr.kneeR, 2.2, showLegs);
+    this.placeRigBone(this.boneShinR, lr.kneeR, lr.ankleR, 2.0, showLegs);
+    this.placeRigBone(this.boneFootR, lr.ankleR, lr.toeR, 1.5, showFeet);
+
+    // Staff Bone (Base -> Grip -> Top)
+    const showStaff = lr.hasStaff && (isFull || isoPart === 'arms');
+    this.placeRigBone(this.boneStaffLower, lr.staffBase, lr.staffGrip, 1.8, showStaff);
+    this.placeRigBone(this.boneStaffUpper, lr.staffGrip, lr.staffTop, 1.8, showStaff);
+    this.placeRigJoint(this.jointStaffBase, lr.staffBase, 3.2, showStaff);
+    this.placeRigJoint(this.jointStaffGrip, lr.staffGrip, 4.4, showStaff);
+    this.placeRigJoint(this.jointStaffTop, lr.staffTop, 3.8, showStaff);
+
+    // Joints
+    this.placeRigJoint(this.jointPelvis, lr.pelvis, 4.9, isFull);
+    this.placeRigJoint(this.jointWaist, lr.waist, 3.8, isFull);
+    this.placeRigJoint(this.jointChest, lr.chest, 4.8, isFull);
+    this.placeRigJoint(this.jointNeck, lr.neck, 3.6, showHead);
+    this.placeRigJoint(this.jointHead, lr.head, 4.4, showHead);
+    this.placeRigJoint(this.jointHeadTop, lr.headTop, 3.4, showHead);
+
+    this.placeRigJoint(this.jointShL, lr.shL, 3.8, showArms);
+    this.placeRigJoint(this.jointElL, lr.elL, 3.5, showArms);
+    this.placeRigJoint(this.jointWrL, lr.wrL, 3.1, showHandL);
+    this.placeRigJoint(this.jointHandL, lr.handL, 2.1, showHandL);
+    this.placeRigJoint(this.jointShR, lr.shR, 3.8, showArms);
+    this.placeRigJoint(this.jointElR, lr.elR, 3.5, showArms);
+    this.placeRigJoint(this.jointWrR, lr.wrR, 3.1, showHandR);
+    this.placeRigJoint(this.jointHandR, lr.handR, 2.1, showHandR);
+
+    this.placeRigJoint(this.jointHipL, lr.hipL, 3.9, showLegs);
+    this.placeRigJoint(this.jointKneeL, lr.kneeL, 3.6, showLegs);
+    this.placeRigJoint(this.jointAnkleL, lr.ankleL, 3.2, showFeet);
+    this.placeRigJoint(this.jointToeL, lr.toeL, 2.5, showFeet);
+    this.placeRigJoint(this.jointHipR, lr.hipR, 3.9, showLegs);
+    this.placeRigJoint(this.jointKneeR, lr.kneeR, 3.6, showLegs);
+    this.placeRigJoint(this.jointAnkleR, lr.ankleR, 3.2, showFeet);
+    this.placeRigJoint(this.jointToeR, lr.toeR, 2.5, showFeet);
+
+    // Floating Hat Prop Bone + Dashed Levitation Link
+    this.placeRigJoint(this.jointHatPivot, lr.hatPivot, 5.2, showHead && lr.hasHat);
+    if (showHead && lr.hasHat && lr.hatDetached) {
+      const tPos = this.rigHatTetherGeo.getAttribute('position') as THREE.BufferAttribute;
+      const arr = tPos.array as Float32Array;
+      arr[0] = lr.headTop[0];
+      arr[1] = lr.headTop[1];
+      arr[2] = lr.headTop[2];
+      arr[3] = lr.hatPivot[0];
+      arr[4] = lr.hatPivot[1];
+      arr[5] = lr.hatPivot[2];
+      tPos.needsUpdate = true;
+      this.rigHatTetherLine.computeLineDistances();
+      this.rigHatTetherLine.visible = true;
+    } else {
+      this.rigHatTetherLine.visible = false;
     }
   }
 
@@ -2854,6 +4333,58 @@ export class StudioRenderer3D {
     this.renderer.setScissorTest(false);
   }
 
+  public renderShowcase3(
+    totalW: number,
+    totalH: number,
+    slots: Array<{
+      shell: MeshShell;
+      vx: number;
+      vy: number;
+      vw: number;
+      vh: number;
+      yaw: number;
+      pitch: number;
+      dist: number;
+      targetX: number;
+      targetY: number;
+      targetZ: number;
+      ox: number;
+      oy: number;
+      opts: RenderOptions;
+    }>
+  ) {
+    if (this.disposed || totalW < 8 || totalH < 8) return;
+    this.setSize(totalW, totalH);
+
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, totalW, totalH);
+    this.renderer.clear();
+
+    this.renderer.setScissorTest(true);
+    for (let i = 0; i < slots.length; i++) {
+      const s = slots[i];
+      if (s.vw < 8 || s.vh < 8) continue;
+      this.syncSceneData(s.shell, s.opts);
+      const glY = totalH - (s.vy + s.vh);
+      this.renderer.setViewport(s.vx, glY, s.vw, s.vh);
+      this.renderer.setScissor(s.vx, glY, s.vw, s.vh);
+      this.configureCamera(
+        s.yaw,
+        s.pitch,
+        s.dist,
+        s.targetX,
+        s.targetY,
+        s.targetZ,
+        s.vw,
+        s.vh,
+        s.ox,
+        s.oy
+      );
+      this.renderer.render(this.scene, this.camera);
+    }
+    this.renderer.setScissorTest(false);
+  }
+
   public dispose() {
     if (this.disposed) return;
     this.disposed = true;
@@ -2873,6 +4404,8 @@ export class StudioRenderer3D {
     this.bodyMat.dispose();
     this.fallbackFacePaintTex.dispose();
     this.facePaintTex?.dispose();
+    this.wingMat?.dispose();
+    this.wingTex?.dispose();
     this.outlineMat.dispose();
     this.bodyWireMat.dispose();
     this.nailCavWireMat.dispose();
@@ -2888,6 +4421,20 @@ export class StudioRenderer3D {
     this.shortsOuterMat.dispose();
     this.shortsInnerMat.dispose();
     this.shortsWireMat.dispose();
+
+    this.disposeCapeMeshes();
+    this.capeOuterMat.dispose();
+    this.capeInnerMat.dispose();
+    this.capeWireMat.dispose();
+
+    this.disposeMageOutfitMeshes();
+    this.mageFabricMat.dispose();
+    this.mageInnerMat.dispose();
+    this.magePettiInnerMat.dispose();
+    this.mageMetalMat.dispose();
+    this.mageLeatherWoodMat.dispose();
+    this.mageCrystalMat.dispose();
+    this.mageWireMat.dispose();
 
     this.hairAtlasTex.dispose();
     this.hairAfroAtlasTex.dispose();
@@ -2907,6 +4454,22 @@ export class StudioRenderer3D {
     });
     this.guideCenterMat.dispose();
     this.guideHorizMat.dispose();
+
+    this.rigBoneGeo.dispose();
+    this.rigJointGeo.dispose();
+    this.rigHatTetherGeo.dispose();
+    this.rigSpineMat.dispose();
+    this.rigBridgeMat.dispose();
+    this.rigLeftMat.dispose();
+    this.rigRightMat.dispose();
+    this.rigJointGoldMat.dispose();
+    this.rigJointCyanMat.dispose();
+    this.rigJointLeftMat.dispose();
+    this.rigJointRightMat.dispose();
+    this.rigHatMat.dispose();
+    this.rigHatTetherMat.dispose();
+    this.rigStaffMat.dispose();
+    this.rigJointStaffMat.dispose();
 
     this.envRT?.dispose();
     this.renderer.dispose();

@@ -12,6 +12,7 @@ import type {
 
 export type FaceModelOption =
   | 'original'
+  | 'lowpoly_face'
   | 'anime2k'
   | 'anime2k_paint'
   | 'anime2k_sculpt'
@@ -86,7 +87,8 @@ export function FaceControlsPanel({
   onResetFace,
   onFocusCamera,
 }: FaceControlsPanelProps) {
-  const isAnime2K = faceModelOption !== 'original';
+  const isAnime2K = faceModelOption !== 'original' && faceModelOption !== 'lowpoly_face';
+  const isLowPolyFace = faceModelOption === 'lowpoly_face';
 
   return (
     <div className="space-y-2.5">
@@ -107,6 +109,24 @@ export function FaceControlsPanel({
             </button>
           )}
         </div>
+
+        <button
+          type="button"
+          onClick={() => onSelectFaceModel?.('lowpoly_face')}
+          className={`w-full py-2 px-2.5 rounded-lg text-[10.5px] font-semibold transition-all text-left flex items-center justify-between cursor-pointer border ${
+            isLowPolyFace
+              ? 'bg-sky-600 text-white border-transparent shadow-xs'
+              : 'bg-slate-900/[0.04] dark:bg-white/[0.06] border-slate-900/10 dark:border-white/10 text-slate-700 dark:text-slate-300 hover:bg-slate-900/8 dark:hover:bg-white/10'
+          }`}
+        >
+          <span className="flex flex-col">
+            <span className="font-bold">Rosto Low-Poly (Do Zero)</span>
+            <span className="text-[9px] opacity-80 font-normal">
+              Planar + Pescoço Contínuo (Sem Bola / Sem Cilindro)
+            </span>
+          </span>
+          {isLowPolyFace && <span className="w-1.5 h-1.5 rounded-full bg-amber-300 shrink-0" />}
+        </button>
 
         <div className="grid grid-cols-2 gap-1.5">
           <button
@@ -182,7 +202,7 @@ export function FaceControlsPanel({
           </button>
         </div>
 
-        {isAnime2K && (
+        {(isAnime2K || isLowPolyFace) && (
           <div className="flex items-center gap-1 pt-1.5 border-t border-slate-900/10 dark:border-white/10">
             {onToggleFacePaint3D && (
               <button
@@ -197,7 +217,7 @@ export function FaceControlsPanel({
                 Pintura 3D {showFacePaint3D ? 'ON' : 'OFF'}
               </button>
             )}
-            {onToggleFace2DOverlay && (
+            {isAnime2K && onToggleFace2DOverlay && (
               <button
                 type="button"
                 onClick={onToggleFace2DOverlay}

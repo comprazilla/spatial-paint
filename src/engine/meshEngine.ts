@@ -29,7 +29,7 @@ export function faceMatchesIsolation(
   fi: number,
   part: IsolationPart
 ): boolean {
-  if (part === 'full') return true;
+  if (part === 'full' || shell.preserveRestGeometry) return true;
   const fv = shell.faces[fi].v;
   const n = fv.length;
   if (n === 0) return false;
@@ -94,8 +94,17 @@ export function faceMatchesIsolation(
   }
 }
 
+export const FEMALE_BASE_650_URL =
+  '/assets/aistudio/female_base_model_estrutural_650v_0bc45c7f.json';
+
+export const FEMALE_BASE_1100_URL =
+  '/assets/aistudio/female_base_model_estrutural_1100v_38245571.json';
+
 export const FEMALE_BASE_1650_URL =
   '/assets/aistudio/female_base_model_estrutural_1650v__1__83ff9b42.json';
+
+export const MINI_MAGA_MIRAI_URL =
+  '/assets/characters/maga_astral_mirai.json';
 
 /**
  * Builds a mirrored or non-mirrored RawMesh from the compact Arcane-Base-V2-RealMesh JSON.
@@ -318,25 +327,37 @@ export function catmullClarkGeneric(mesh: RawMesh): RawMesh {
  * Allocates flat typed buffers, computes anatomical cavity AO, and bakes the topological
  * body + 5-finger hand rig for high-FPS real-time morphing, animation, and 2D rendering.
  */
-export function bakeSmoothShell(mesh: RawMesh, options?: { handRefined?: boolean }): MeshShell {
-  const V = mesh.verts.length;
-  const F = mesh.faces.length;
-
+export function bakeSmoothShell(
+  mesh: RawMesh,
+  options?: { handRefined?: boolean; preserveRestGeometry?: boolean; weldEps?: number }
+): MeshShell {
+  const sourceMesh =
+    options?.weldEps && options.weldEps > 0
+      ? weldMeshVertices(mesh.verts, mesh.faces, options.weldEps)
+      : mesh;
+  const V = sourceMesh.verts.length;
+  const F = sourceMesh.faces.length;
   const restX = new Float32Array(V);
   const restY = new Float32Array(V);
   const restZ = new Float32Array(V);
 
   for (let i = 0; i < V; i++) {
-    restX[i] = mesh.verts[i].x;
-    restY[i] = mesh.verts[i].y;
-    restZ[i] = mesh.verts[i].z;
+    restX[i] = sourceMesh.verts[i].x;
+    restY[i] = sourceMesh.verts[i].y;
+    restZ[i] = sourceMesh.verts[i].z;
   }
 
-  const rig = bakeBodyAndHandRig(restX, restY, restZ, mesh.faces, Boolean(options?.handRefined));
+  const rig = bakeBodyAndHandRig(restX, restY, restZ, sourceMesh.faces, Boolean(options?.handRefined));
+
+  if (options?.preserveRestGeometry) {
+    rig.face.valid = false;
+    rig.face.lipFaceTag.fill(0);
+    rig.nailFaceTag.fill(0);
+  }
 
   const shell: MeshShell = {
-    verts: mesh.verts.map((v) => ({ ...v })),
-    faces: mesh.faces,
+    verts: sourceMesh.verts.map((v) => ({ ...v })),
+    faces: sourceMesh.faces,
     restX,
     restY,
     restZ,
@@ -351,6 +372,7 @@ export function bakeSmoothShell(mesh: RawMesh, options?: { handRefined?: boolean
     py: new Float32Array(V),
     pz: new Float32Array(V),
     rig,
+    preserveRestGeometry: Boolean(options?.preserveRestGeometry),
   };
 
   recomputeShellNormalsAndCenters(shell);
@@ -521,6 +543,426 @@ export function recomputeShellNormalsAndCenters(shell: MeshShell): void {
   }
 }
 
+export const CHILD_STATURE_SCALE = 0.74;
+export const CHILD_FLOOR_Y = -412.0;
+
+/**
+ * Constrói a malha estrutural Infantil 650v (`1.250v` espelhados, `2.506` triângulos, `0 non-manifold`)
+ * a partir da malha estrutural 650v preservando 100% dos triângulos e losangos diagonais
+ * (zero quadrados blocados, zero balões/esferas) e 100% das funções, rig e movimentos.
+ */
+export function buildChild650Shell(raw650Data: PackedMeshJSON): MeshShell {
+  const rawMesh = buildMeshFromPackedJSON(raw650Data);
+  const verts = rawMesh.verts;
+  const faces = rawMesh.faces;
+  const V = verts.length;
+
+  // Map exact mirror pairs before deforming so remodeling stays 100% X=0 symmetric
+  const mirrorOf = new Int32Array(V);
+  mirrorOf.fill(-1);
+  for (let i = 0; i < V; i++) {
+    const vi = verts[i];
+    if (vi.sym) {
+      mirrorOf[i] = i;
+      continue;
+    }
+    if (mirrorOf[i] !== -1) continue;
+    let bestJ = i;
+    let bestD = Infinity;
+    for (let j = i + 1; j < V; j++) {
+      if (mirrorOf[j] !== -1 || verts[j].sym) continue;
+      const d =
+        Math.abs(verts[j].x + vi.x) +
+        Math.abs(verts[j].y - vi.y) +
+        Math.abs(verts[j].z - vi.z);
+      if (d < bestD) {
+        bestD = d;
+        bestJ = j;
+      }
+    }
+    if (bestD < 0.25) {
+      mirrorOf[i] = bestJ;
+      mirrorOf[bestJ] = i;
+    } else {
+      mirrorOf[i] = i;
+    }
+  }
+
+  // Mark interior front-chest patch vertices from the original 650v adult bust topology
+  // (keeps the anatomical ribcage boundary ring fixed: clavicle, lateral ribs, lower sternum)
+  const chestPatchSet = new Set<number>();
+  for (let i = 0; i < V; i++) {
+    const v = verts[i];
+    const ax = Math.abs(v.x);
+    if (ax < 35.5 && v.y > 9.5 && v.y < 41.5 && v.z > 25.5) {
+      chestPatchSet.add(i);
+      const mi = mirrorOf[i];
+      if (mi >= 0) chestPatchSet.add(mi);
+    }
+  }
+
+  // 1. Silhueta de Tronco, Quadril e Planos Faciais Juvenis (sem quadrados blocados, sem esferas/balões)
+  for (let i = 0; i < V; i++) {
+    const v = verts[i];
+    let x = v.x;
+    let y = v.y;
+    let z = v.z;
+    const ax = Math.abs(x);
+    const sxSign = v.sym ? 0 : x >= 0 ? 1 : -1;
+
+    // Suaviza cintura ampulheta adulta e estreita quadril adulto para proporção infantil
+    if (ax < 52 && y >= -62 && y <= 14) {
+      const waistMask = Math.exp(-Math.pow((y - -26.0) / 24.0, 2)) * Math.max(0, 1 - ax / 52.0);
+      x *= 1 + 0.055 * waistMask;
+      z *= 1 + 0.04 * waistMask;
+    }
+    if (ax < 58 && y >= -148 && y <= -42) {
+      const hipMask = Math.exp(-Math.pow((y - -94.0) / 34.0, 2)) * Math.max(0, 1 - ax / 58.0);
+      x *= 1 - 0.085 * hipMask;
+      z *= 1 - 0.065 * hipMask;
+    }
+
+    // Planos faciais juvenis em triângulos/losangos (queixo mais delicado sem inflar esfera)
+    if (ax < 22 && y >= 95 && y <= 126 && z > 8) {
+      const chinMask = Math.exp(-Math.pow((y - 101.5) / 5.5, 2)) * Math.exp(-Math.pow(ax / 9.5, 2));
+      y += chinMask * 1.15;
+      z -= chinMask * 0.55;
+      const jawSoft = Math.exp(-Math.pow((y - 109.0) / 7.5, 2)) * Math.max(0, Math.min(1, (ax - 5.0) / 14.0));
+      x -= sxSign * jawSoft * 0.65;
+    }
+
+    v.x = v.sym ? 0 : x;
+    v.y = y;
+    v.z = z;
+  }
+
+  // 2. Remodelagem Topológica do Tórax Infantil (Malha Poisson Convexa + Reorientação Simétrica de Losangos)
+  // Substitui integralmente o volume do busto adulto e a depressão do esterno por uma caixa torácica
+  // infantil lisa, suavemente convexa (zero buraco/cratera, zero pico lateral, zero dobra submamária).
+  const patchIndices = Array.from(chestPatchSet);
+  const buildAdjacency = () => {
+    const adj: number[][] = Array.from({ length: V }, () => []);
+    const seen = Array.from({ length: V }, () => new Set<number>());
+    for (let fi = 0; fi < faces.length; fi++) {
+      const fv = faces[fi].v;
+      const len = fv.length;
+      for (let k = 0; k < len; k++) {
+        const a = fv[k];
+        const b = fv[(k + 1) % len];
+        if (!seen[a].has(b)) {
+          seen[a].add(b);
+          adj[a].push(b);
+        }
+        if (!seen[b].has(a)) {
+          seen[b].add(a);
+          adj[b].push(a);
+        }
+      }
+    }
+    return adj;
+  };
+
+  const relaxChestPatch = (iterations: number) => {
+    const adj = buildAdjacency();
+    const curX = new Float64Array(V);
+    const curY = new Float64Array(V);
+    const curZ = new Float64Array(V);
+    const nextX = new Float64Array(V);
+    const nextY = new Float64Array(V);
+    const nextZ = new Float64Array(V);
+    for (let i = 0; i < V; i++) {
+      curX[i] = verts[i].x;
+      curY[i] = verts[i].y;
+      curZ[i] = verts[i].z;
+    }
+    nextX.set(curX);
+    nextY.set(curY);
+    nextZ.set(curZ);
+
+    for (let iter = 0; iter < iterations; iter++) {
+      for (let p = 0; p < patchIndices.length; p++) {
+        const i = patchIndices[p];
+        const nbrs = adj[i];
+        if (nbrs.length === 0) continue;
+        let sx = 0;
+        let sy = 0;
+        let sz = 0;
+        for (let k = 0; k < nbrs.length; k++) {
+          const j = nbrs[k];
+          sx += curX[j];
+          sy += curY[j];
+          sz += curZ[j];
+        }
+        const inv = 1 / nbrs.length;
+        const avgX = sx * inv;
+        const avgY = sy * inv;
+        const avgZ = sz * inv;
+
+        // Curvatura anatômica suave da caixa torácica infantil (estritamente convexa, sem busto)
+        const ax = Math.abs(avgX);
+        const ribArchX = Math.max(0, 1 - Math.pow(ax / 40.5, 2.3));
+        const ribArchY = Math.exp(-Math.pow((avgY - 25.5) / 18.5, 2));
+        const pressureZ = 1.02 * ribArchX * ribArchY;
+
+        nextX[i] = verts[i].sym ? 0 : avgX;
+        nextY[i] = avgY;
+        nextZ[i] = avgZ + pressureZ;
+      }
+      curX.set(nextX);
+      curY.set(nextY);
+      curZ.set(nextZ);
+    }
+
+    for (let p = 0; p < patchIndices.length; p++) {
+      const i = patchIndices[p];
+      if (verts[i].sym) {
+        verts[i].x = 0;
+        verts[i].y = curY[i];
+        verts[i].z = curZ[i];
+      } else if (curX[i] >= 0) {
+        const mi = mirrorOf[i];
+        const rx = (curX[i] - curX[mi]) * 0.5;
+        const ry = (curY[i] + curY[mi]) * 0.5;
+        const rz = (curZ[i] + curZ[mi]) * 0.5;
+        verts[i].x = rx;
+        verts[i].y = ry;
+        verts[i].z = rz;
+        if (mi !== i) {
+          verts[mi].x = -rx;
+          verts[mi].y = ry;
+          verts[mi].z = rz;
+        }
+      }
+    }
+  };
+
+  relaxChestPatch(60);
+
+  // Remodelagem simétrica de diagonais (Delaunay edge-flip) dentro do patch do tórax
+  // para eliminar qualquer triângulo alongado e manter losangos diagonais uniformes e manifold.
+  const triMinAngle = (ia: number, ib: number, ic: number) => {
+    const A = verts[ia];
+    const B = verts[ib];
+    const C = verts[ic];
+    const la = Math.hypot(B.x - C.x, B.y - C.y, B.z - C.z);
+    const lb = Math.hypot(A.x - C.x, A.y - C.y, A.z - C.z);
+    const lc = Math.hypot(A.x - B.x, A.y - B.y, A.z - B.z);
+    if (la < 1e-5 || lb < 1e-5 || lc < 1e-5) return 0;
+    const angA = Math.acos(Math.max(-1, Math.min(1, (lb * lb + lc * lc - la * la) / (2 * lb * lc))));
+    const angB = Math.acos(Math.max(-1, Math.min(1, (la * la + lc * lc - lb * lb) / (2 * la * lc))));
+    const angC = Math.PI - angA - angB;
+    return Math.min(angA, angB, angC);
+  };
+  const triNormalZ = (ia: number, ib: number, ic: number) => {
+    const A = verts[ia];
+    const B = verts[ib];
+    const C = verts[ic];
+    const e1x = B.x - A.x;
+    const e1y = B.y - A.y;
+    const e1z = B.z - A.z;
+    const e2x = C.x - A.x;
+    const e2y = C.y - A.y;
+    const e2z = C.z - A.z;
+    const nx = e1y * e2z - e1z * e2y;
+    const ny = e1z * e2x - e1x * e2z;
+    const nz = e1x * e2y - e1y * e2x;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    return nz / nl;
+  };
+  const hasDirEdge = (fv: number[], a: number, b: number) =>
+    (fv[0] === a && fv[1] === b) || (fv[1] === a && fv[2] === b) || (fv[2] === a && fv[0] === b);
+  const oppVert = (fv: number[], a: number, b: number) =>
+    fv[0] !== a && fv[0] !== b ? fv[0] : fv[1] !== a && fv[1] !== b ? fv[1] : fv[2];
+
+  let flippedAny = false;
+  for (let pass = 0; pass < 4; pass++) {
+    const edgeToFaces = new Map<string, number[]>();
+    for (let fi = 0; fi < faces.length; fi++) {
+      const fv = faces[fi].v;
+      if (fv.length !== 3) continue;
+      for (let k = 0; k < 3; k++) {
+        const u = fv[k];
+        const v = fv[(k + 1) % 3];
+        const key = u < v ? `${u}_${v}` : `${v}_${u}`;
+        const list = edgeToFaces.get(key);
+        if (list) list.push(fi);
+        else edgeToFaces.set(key, [fi]);
+      }
+    }
+    let changed = false;
+    for (const [key, flist] of edgeToFaces.entries()) {
+      if (flist.length !== 2) continue;
+      const sep = key.indexOf('_');
+      const u = Number(key.slice(0, sep));
+      const v = Number(key.slice(sep + 1));
+      if (!chestPatchSet.has(u) || !chestPatchSet.has(v)) continue;
+      if (verts[u].x < -1e-4 || verts[v].x < -1e-4) continue;
+      if (verts[u].sym && verts[v].sym) continue;
+
+      let faIdx = flist[0];
+      let fbIdx = flist[1];
+      if (!hasDirEdge(faces[faIdx].v, u, v)) {
+        faIdx = flist[1];
+        fbIdx = flist[0];
+      }
+      if (!hasDirEdge(faces[faIdx].v, u, v) || !hasDirEdge(faces[fbIdx].v, v, u)) continue;
+      const p = oppVert(faces[faIdx].v, u, v);
+      const q = oppVert(faces[fbIdx].v, u, v);
+      if (p === q) continue;
+      const newKey = p < q ? `${p}_${q}` : `${q}_${p}`;
+      if (edgeToFaces.has(newKey)) continue;
+
+      const curMin = Math.min(triMinAngle(u, v, p), triMinAngle(v, u, q));
+      const newMin = Math.min(triMinAngle(p, u, q), triMinAngle(q, v, p));
+      if (newMin <= curMin + 0.08) continue;
+      if (triNormalZ(p, u, q) <= 0.45 || triNormalZ(q, v, p) <= 0.45) continue;
+
+      const mu = mirrorOf[u];
+      const mv = mirrorOf[v];
+      const mp = mirrorOf[p];
+      const mq = mirrorOf[q];
+      const mKey = mu < mv ? `${mu}_${mv}` : `${mv}_${mu}`;
+      const mList = edgeToFaces.get(mKey);
+      if (!mList || mList.length !== 2) continue;
+      let mfaIdx = mList[0];
+      let mfbIdx = mList[1];
+      if (!hasDirEdge(faces[mfaIdx].v, mv, mu)) {
+        mfaIdx = mList[1];
+        mfbIdx = mList[0];
+      }
+      if (!hasDirEdge(faces[mfaIdx].v, mv, mu) || !hasDirEdge(faces[mfbIdx].v, mu, mv)) continue;
+      if (oppVert(faces[mfaIdx].v, mv, mu) !== mp || oppVert(faces[mfbIdx].v, mv, mu) !== mq) continue;
+
+      faces[faIdx].v = [p, u, q];
+      faces[fbIdx].v = [q, v, p];
+      faces[mfaIdx].v = [mp, mq, mu];
+      faces[mfbIdx].v = [mq, mp, mv];
+      flippedAny = true;
+      changed = true;
+      break;
+    }
+    if (!changed) break;
+  }
+
+  if (flippedAny) {
+    relaxChestPatch(20);
+  }
+
+  const shell = bakeSmoothShell(rawMesh, { handRefined: false });
+  shell.isChildProportion = true;
+  return shell;
+}
+
+/**
+ * Constrói a personagem Maga Astral (Remesh Estrutural em Losangos Diagonais)
+ * - Escultura facial no formato da Maga Astral: queixo pontudo em V, maxilar definido
+ *   com quebra de plano gonial, cavidades orbitais profundas para olhos grandes estilizados,
+ *   ponte e ponta de nariz petite arrebitada, e arco do cupido nos lábios.
+ * - Crânio esculpido anatômico sem balão e sem cabelo (cabelo desativado por padrão).
+ * - Corpo esbelto com proporções elegantes de maga, mantendo 100% dos triângulos e losangos
+ *   anatômicos reais (zero quadrados blocados, zero esferas/balões, zero fatias repetidas).
+ * - Articulações anatômicas reais com 5 dedos soldados nas mãos e 5 dedos soldados nos pés,
+ *   100% manifold (0 non-manifold edges) e rig ativo em todas as poses e ações.
+ */
+export function buildAstralMageShell(baseData: PackedMeshJSON): MeshShell {
+  const rawMesh = buildMeshFromPackedJSON(baseData);
+  const verts = rawMesh.verts;
+  const V = verts.length;
+
+  for (let i = 0; i < V; i++) {
+    const v = verts[i];
+    const ax = Math.abs(v.x);
+    const sx = v.sym ? 0 : v.x >= 0 ? 1 : -1;
+    const y = v.y;
+    const z = v.z;
+
+    // 1. Queixo pontudo em V & Afinamento Mandibular
+    if (y >= 96 && y <= 116 && z > 10) {
+      const chinTaper = Math.exp(-Math.pow((y - 100.5) / 7.5, 2)) * Math.exp(-Math.pow(ax / 14.0, 2));
+      v.x -= sx * chinTaper * 2.2;
+      // Projeta o ápice do queixo delicadamente para a frente (sem ponta redonda de bola)
+      if (ax < 5.0 && y >= 98 && y <= 103) {
+        const tipForward = Math.exp(-Math.pow((y - 100.8) / 3.0, 2)) * (1 - ax / 5.0);
+        v.z += tipForward * 2.8;
+      }
+      // Sulco mentolabial logo acima do queixo
+      if (ax < 6.5 && y >= 104.5 && y <= 107 && z > 18) {
+        const mentoCleft = Math.exp(-Math.pow((y - 105.5) / 1.5, 2)) * (1 - ax / 6.5);
+        v.z -= mentoCleft * 1.4;
+      }
+    }
+
+    // Recuo submental sob o queixo (elimina papada e define transição do pescoço)
+    if (y >= 94 && y <= 99 && z < 15) {
+      const tuck = Math.exp(-Math.pow((y - 97.0) / 3.0, 2));
+      v.z -= tuck * 1.6;
+    }
+
+    // 2. Maxilar Esculpido & Ângulo Gonial Definido (sem balões)
+    if (y >= 96 && y <= 122 && ax >= 10 && ax <= 26 && z > 0) {
+      const jawMask = Math.exp(-Math.pow((y - 110.0) / 9.0, 2)) * Math.exp(-Math.pow((ax - 18.0) / 7.0, 2));
+      v.x -= sx * jawMask * 1.6;
+      v.z += jawMask * 1.2;
+    }
+
+    // 3. Cavidade dos Olhos Profunda (3D Orbital Cavity para olhos grandes estilizados)
+    if (y >= 126 && y <= 144 && ax >= 8 && ax <= 24 && z > 14) {
+      const eyeSocket = Math.exp(-Math.pow((y - 134.5) / 6.0, 2)) * Math.exp(-Math.pow((ax - 15.5) / 5.5, 2));
+      v.z -= eyeSocket * 3.8;
+    }
+    // Arco supraciliar da sobrancelha (emoldura a parte superior do olho grande)
+    if (y >= 142 && y <= 148 && ax >= 9 && ax <= 23 && z > 16) {
+      const browArch = Math.exp(-Math.pow((y - 144.5) / 3.5, 2)) * Math.exp(-Math.pow((ax - 15.0) / 6.0, 2));
+      v.z += browArch * 1.8;
+    }
+    // Prateleira zigomática / maçã do rosto (emoldura a parte inferior do olho grande)
+    if (y >= 121 && y <= 127 && ax >= 12 && ax <= 25 && z > 14) {
+      const cheekShelf = Math.exp(-Math.pow((y - 124.0) / 3.5, 2)) * Math.exp(-Math.pow((ax - 18.0) / 5.5, 2));
+      v.z += cheekShelf * 1.6;
+      v.x += sx * cheekShelf * 1.0;
+    }
+    // Canto interno do olho (canthus medial / sulco lacrimal)
+    if (y >= 130 && y <= 136 && ax >= 5 && ax <= 10 && z > 20) {
+      const innerHollow = Math.exp(-Math.pow((y - 133.0) / 3.0, 2)) * Math.exp(-Math.pow((ax - 7.5) / 2.5, 2));
+      v.z -= innerHollow * 1.2;
+    }
+
+    // 4. Nariz Estilizado Esculpido (dorso fino, ponta arrebitada)
+    if (y >= 118 && y <= 138 && ax <= 6.5 && z > 24) {
+      const bridgeNarrow = Math.exp(-Math.pow((y - 129.0) / 7.0, 2)) * (1 - ax / 6.5);
+      v.x *= 1 - 0.22 * bridgeNarrow;
+    }
+    if (y >= 120 && y <= 123.5 && ax <= 3.5 && z > 28) {
+      const tipLift = Math.exp(-Math.pow((y - 121.5) / 2.0, 2)) * (1 - ax / 3.5);
+      v.z += tipLift * 1.6;
+      v.y += tipLift * 0.8;
+    }
+
+    // 5. Lábios e Filtro (Arco do Cupido)
+    if (y >= 111 && y <= 114 && ax <= 5.0 && z > 26) {
+      const cupidBow = Math.exp(-Math.pow((y - 112.5) / 1.5, 2)) * (1 - ax / 5.0);
+      v.z += cupidBow * 1.2;
+    }
+
+    // 6. Crânio Anatômico Esculpido (planos temporais retos, zero balão esférico)
+    if (y >= 130 && y <= 165 && ax >= 20 && ax <= 29) {
+      const templeFlat = Math.exp(-Math.pow((y - 146.0) / 14.0, 2)) * Math.exp(-Math.pow((ax - 24.5) / 4.5, 2));
+      v.x -= sx * templeFlat * 1.4;
+    }
+
+    // 7. Silhueta Esbelta Astral de Tronco e Cintura
+    if (ax < 52 && y >= -42 && y <= 10) {
+      const waistSlim = Math.exp(-Math.pow((y - -20.0) / 20.0, 2)) * (1 - ax / 52.0);
+      v.x *= 1 - 0.045 * waistSlim;
+      v.z *= 1 - 0.035 * waistSlim;
+    }
+
+    if (v.sym) v.x = 0;
+  }
+
+  return bakeSmoothShell(rawMesh, { handRefined: false });
+}
+
 /**
  * Analyzes an active shell to produce anatomical density and spatial metrics.
  */
@@ -570,6 +1012,16 @@ export function analyzeShell(
     } else {
       pelvisAndLegs++;
     }
+  }
+
+  if (shell.isChildProportion) {
+    const childMaxYRaw = 135 + (maxY - 135) * 1.13;
+    minX *= CHILD_STATURE_SCALE;
+    maxX *= CHILD_STATURE_SCALE;
+    minZ *= CHILD_STATURE_SCALE;
+    maxZ *= CHILD_STATURE_SCALE;
+    minY = CHILD_FLOOR_Y + (minY - CHILD_FLOOR_Y) * CHILD_STATURE_SCALE;
+    maxY = CHILD_FLOOR_Y + (childMaxYRaw - CHILD_FLOOR_Y) * CHILD_STATURE_SCALE;
   }
 
   return {

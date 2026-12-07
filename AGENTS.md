@@ -7,6 +7,7 @@ Este repositório contém o **Female Base Studio V2**, um estúdio interativo 3D
 > 2. `docs/02_HYBRID_RENDERING_AND_HAIR_2D_SKILL.md` — **Pipeline Híbrido WebGL + Canvas 2D + Engine de Cabelo 2D (`StudioHair2D`)**.
 > 3. `docs/03_UI_HONEYCOMB_AND_ISOLATION_SPEC.md` — **Interface Espacial em Colméia (`HoneycombNav`), Isolamento Anatômico e Regras de Design**.
 > 4. `docs/04_GAMEPLAN_E_PROXIMOS_PASSOS.md` — **Plano exato já aprovado pelo usuário para continuar imediatamente**.
+> 5. `docs/05_MALHA_GERADA_E_PROIBICAO_DE_BURLA.md` — **PROIBIÇÃO EXPLÍCITA (10ª VIOLAÇÃO REGISTRADA): Proibido usar cones, círculos/anéis empilhados (`drawSpatialAnatomicalRing`), tubos ou emendar a malha pronta `1650v`**.
 
 ---
 
@@ -26,14 +27,23 @@ Este repositório contém o **Female Base Studio V2**, um estúdio interativo 3D
 ## 2. Regras Inegociáveis de Engenharia e Modelagem (Zero Slop)
 
 ### A. Construção de Malha e Polígonos (PRIORIDADE MÁXIMA)
-1. **NUNCA repetir só tubos e cilindros** para braços, pernas, pescoço, tronco ou cabelo. Cada membro e articulação tem seção transversal anatômica variável, assimetria muscular, planos faciais escultóricos e dobras articulares contínuas.
-2. **NUNCA fazer bolas / esferas para agilizar o processo** (proibido colar esferas no ombro, cotovelo, joelho, cabeça, dedo ou cabelo afro 3D). Volume se constrói analisando o **encaixe topológico dos polígonos** com a vizinhança.
-3. **Analisar como encaixar os polígonos antes de gerar geometria**:
+0. **REGRA ZERO INEGOCIÁVEL — 100% 3D PROCEDURAL NO THREE.JS (IMAGEM É APENAS REFERÊNCIA, NUNCA O MODELO FINAL)**:
+   - **TODO personagem, criatura, roupa, cabelo, mão, rosto, boca e olho é construído em 3D PROCEDURAL VERDADEIRO no Three.js**, com geometria 3D real em 360° e articulação funcional real: **dedos individuais que dobram, boca 3D que abre/sorri/fala, olhos em órbitas 3D reais e membros articulados**.
+   - **IMAGEM É EXCLUSIVAMENTE REFERÊNCIA** (para extrair medidas, proporções, landmarks faciais/corporais e paleta de cores). **A imagem NUNCA é usada como malha final, textura recortada de corpo inteiro ou cartão 2D/2.5D.**
+   - **PROIBIÇÃO ABSOLUTA E PERMANENTE (ZERO BURLA)**: É estritamente PROIBIDO recortar imagem 2D (alpha/flood-fill) e inflar como almofada/biscoito (*visual hull* / EDT *inflation* / Monster Mash / placa extrudada frente-e-costas), fazer *billboard* ou cartão 2.5D/parallax fingindo que é 3D, ou colar cartões 2D de expressão facial em cima do rosto no lugar de modelar e articular boca/rosto em 3D real. Qualquer solução onde não seja possível mexer os dedos em 3D e mexer a boca em 3D viola esta regra e deve ser descartada imediatamente.
+1. **REGRA PERMANENTE — POLÍGONOS EFICIENTES TRIANGULADOS COM CURVAS (PADRÃO DA INDÚSTRIA, ZERO REPETIÇÃO INÚTIL, ZERO QUADRADOS BLOCADOS E ZERO BALÕES)**:
+   - Toda malha estrutural é construída com **polígonos eficientes triangulados ao longo das curvas anatômicas** (onde a triangulação entre curvas vizinhas segue o fluxo natural da forma, padrão clássico da indústria).
+   - **PROIBIDO repetir grades densas inúteis**: superfícies amplas usam poucos polígonos limpos; triângulos menores concentram-se apenas nas curvas de detalhe e articulações.
+   - **PROIBIDO fazer quadrados blocados** (grades ortogonais retas tipo voxel/Minecraft) e **PROIBIDO fazer balões / bolas / esferas infladas** para cabeça, rosto, tronco, articulações ou membros.
+2. **NUNCA repetir só tubos e cilindros** para braços, pernas, pescoço, tronco ou cabelo. Cada membro e articulação tem seção transversal anatômica variável, assimetria muscular, planos faciais escultóricos e dobras articulares contínuas.
+3. **NUNCA fazer bolas / esferas para agilizar o processo** (proibido colar esferas no ombro, cotovelo, joelho, cabeça, dedo ou cabelo afro 3D). Volume se constrói analisando o **encaixe topológico dos polígonos em curva** com a vizinhança.
+4. **Analisar como encaixar os polígonos antes de gerar ou redimensionar geometria**:
    - Manter malha **100% manifold** (`nonManifoldEdges === 0`) e **simetria em `X = 0`** (`sym: true`).
    - Preservar **costuras sem T-junctions** em qualquer subdivisão seletiva (`subdivideSelectedTriangles` divide vizinhos com 1 ou 2 arestas marcadas ao meio).
-   - Usar **retopologia híbrida intencional** (`convertHybridZonesToQuads`): **Quads** em crânio e eixos suaves; **Triângulos preservados** no terço médio do rosto (olhos, zigomático, nariz, lábios) e dígitos onde fluxo diagonal evita *pinching*.
+   - Usar **retopologia híbrida intencional** (`convertHybridZonesToQuads`): polígonos amplos no crânio e eixos suaves; triângulos curvos preservados no terço médio do rosto (olhos, zigomático, nariz, lábios) e dígitos onde o fluxo curvo evita *pinching*.
+   - Em reduções proporcionais (ex.: **`Infantil 650v`** a partir da `650v`), preservar 100% da conectividade topológica, ajustando proporções anatômicas juvenis (estatura ancorada no chão `Y = -412`, tórax infantil sem busto adulto, relação cabeça/corpo juvenil) sem quebrar o rig nem perder nenhum movimento.
    - Alinhar encaixes rígidos (ex.: 20 leitos/unhas em `buildCleanNailSockets`) via **raycast Möller–Trumbore** na superfície dorsal real + **cavidade côncava rebaixada na pele subjacente** para eliminar z-fighting e interpenetração.
-4. **A base mínima de qualidade é a malha atual** (`refineHandRegion` — modo `Anatômica Otimizada`). Qualquer nova peça anatômica, roupa ou acessório 3D deve igualar ou superar essa precisão de encaixe.
+5. **A base mínima de qualidade é a malha estrutural real** (`650v` / `1.100v` / `1.650v` e `refineHandRegion`). Qualquer nova peça anatômica, proporção infantil, roupa ou acessório 3D deve igualar ou superar essa precisão de encaixe.
 
 ### B. Renderização de Cabelo e Rosto (Arquitetura Híbrida)
 - Cabelo **NÃO é malha 3D de tubos ou esferas** (que parecem peruca/capacete/massinha). O render ativo de cabelo usa **`StudioHair2D`** em **2 camadas Canvas 2D (`#hairBackCanvas` atrás do WebGL e `#overlay2dCanvas` na frente do WebGL)** ancoradas em 5 vértices vivos do crânio 3D (`computeHeadFrame`).

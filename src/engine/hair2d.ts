@@ -1585,7 +1585,8 @@ export class StudioHair2D {
       action === 'clapFront' ||
       action === 'armsUp' ||
       action === 'heartHead' ||
-      action === 'armSeq';
+      action === 'armSeq' ||
+      action === 'staffSpin';
     const swayX = isCalm
       ? 0
       : (this.lagYaw * 0.65 + Math.sin(animTime * 4.4) * (isArm ? 1.1 : 3.6)) * motion;
@@ -2916,7 +2917,8 @@ export class StudioHair2D {
       action === 'clapFront' ||
       action === 'armsUp' ||
       action === 'heartHead' ||
-      action === 'armSeq';
+      action === 'armSeq' ||
+      action === 'staffSpin';
     const swayX = isCalm
       ? 0
       : (this.lagYaw * 0.62 + Math.sin(animTime * 4.4) * (isArm ? 1.0 : 3.2)) * motion;
@@ -4097,7 +4099,8 @@ export class StudioHair2D {
       params.action === 'clapFront' ||
       params.action === 'armsUp' ||
       params.action === 'heartHead' ||
-      params.action === 'armSeq';
+      params.action === 'armSeq' ||
+      params.action === 'staffSpin';
     const swayX = isCalm
       ? 0
       : (this.lagYaw * 0.55 + Math.sin(params.animTime * 4.4) * (isArm ? 0.9 : 2.8)) * motion;

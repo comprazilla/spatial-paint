@@ -1,4 +1,5 @@
 import {
+  WALK_OMEGA,
   applyPelvisTransform3D,
   applySpineTransform3D,
   clamp,
@@ -7,6 +8,7 @@ import {
   computeJumpingJackLegKinematics,
   computeLie2Kinematics,
   computeLieKinematics,
+  computeWalkTorsoKinematics,
   gauss,
   invertPelvisTransform3D,
   invertSpineTransform3D,
@@ -14,6 +16,7 @@ import {
   lerp,
   smoothstep,
 } from './deform';
+import { CHILD_FLOOR_Y, CHILD_STATURE_SCALE } from './meshEngine';
 import type {
   ActionType,
   ClothingColorId,
@@ -28,7 +31,7 @@ import type {
 
 export const DEFAULT_CLOTHING_LAYER: ClothingLayerState = {
   enabled: true,
-  color: 'linho',
+  color: 'azul',
   looseness: 0.45,
   breeze: 0.0, // Calm by default: idle moves ONLY with breathing!
   necklineStyle: 'redondo',
@@ -79,14 +82,14 @@ export const CLOTH_PALETTES: Record<ClothingColorId, ClothPalette> = {
     trim: [176, 88, 64],
   },
   azul: {
-    label: 'Azul Névoa',
-    swatch: '#7d9db8',
-    lit: [182, 208, 232],
-    mid: [130, 162, 190],
-    shd: [84, 112, 140],
-    deep: [52, 72, 96],
-    inner: [42, 58, 78],
-    trim: [108, 138, 168],
+    label: 'Azul Ardósia (Regata)',
+    swatch: '#36547a',
+    lit: [102, 142, 186],
+    mid: [62, 96, 140],
+    shd: [38, 62, 96],
+    deep: [22, 38, 64],
+    inner: [16, 28, 48],
+    trim: [78, 114, 158],
   },
   rosa: {
     label: 'Rosa Pétala',
@@ -547,16 +550,28 @@ export function updateTankTopPose(
 ): void {
   if (!clothState.enabled) return;
 
+  const isChild = Boolean(bodyShell.isChildProportion);
+  const bVerts = bodyShell.verts;
+  if (isChild) {
+    const invS = 1 / CHILD_STATURE_SCALE;
+    for (let i = 0; i < bVerts.length; i++) {
+      const v = bVerts[i];
+      v.x *= invS;
+      v.y = CHILD_FLOOR_Y + (v.y - CHILD_FLOOR_Y) * invS;
+      v.z *= invS;
+    }
+  }
+
   const cache = ensureTorsoCache(cloth, bodyShell);
   const locX = cloth._locX;
   const locY = cloth._locY;
   const locZ = cloth._locZ;
-  const bVerts = bodyShell.verts;
   const ry = bodyShell.restY;
 
-  const walkPhase = t * 5.2;
+  const walkPhase = t * WALK_OMEGA;
   const walkSin = Math.sin(walkPhase);
   const walkCos = Math.cos(walkPhase);
+  const walkTorso = action === 'walk' ? computeWalkTorsoKinematics(walkPhase) : null;
   const isJump = action === 'jump' || action === 'jump2';
   const jumpK = isJump ? computeJumpKinematics(t, action) : null;
   const lieK = action === 'lie' ? computeLieKinematics(t) : null;
@@ -574,8 +589,8 @@ export function updateTankTopPose(
   const tmpCloth3: [number, number, number] = [0, 0, 0];
 
   // 1. Measure exact live vertical displacement directly from the magnetic anchor vertices on
-  //    the bust tips, sternum, and upper back (or exact jjK.pelvisY for Polichinelo so spinePitch
-  //    never contaminates the vertical jump offset!).
+  //    the bust tips, sternum, and upper back (or exact jjK.pelvisY / walkTorso.pelvisY so spinePitch
+  //    never contaminates the vertical offset!).
   const anchorVerts = [
     cache.sternumVert,
     cache.bustPosVert,
@@ -586,6 +601,8 @@ export function updateTankTopPose(
   let liveShiftY = 0;
   if (jjK) {
     liveShiftY = jjK.pelvisY;
+  } else if (walkTorso) {
+    liveShiftY = walkTorso.pelvisY;
   } else if (!isLieAny && !armK) {
     let sumDy = 0;
     for (let k = 0; k < anchorVerts.length; k++) {
@@ -714,6 +731,21 @@ export function updateTankTopPose(
     } else if (armK && Math.abs(armK.spinePitch) > 1e-4) {
       const spineW = smoothstep(-96, 16, bodyShell.restY[vi]);
       invertSpineTransform3D(bv.x, bv.y - liveShiftY, bv.z, 0, armK.spinePitch, 0, spineW, tmpCloth3);
+      locX[vi] = tmpCloth3[0];
+      locY[vi] = tmpCloth3[1];
+      locZ[vi] = tmpCloth3[2];
+    } else if (walkTorso) {
+      const spineW = smoothstep(-96, 16, bodyShell.restY[vi]);
+      invertSpineTransform3D(
+        bv.x - walkTorso.pelvisX,
+        bv.y - liveShiftY,
+        bv.z,
+        walkTorso.spineRoll,
+        walkTorso.spinePitch,
+        walkTorso.spineYaw,
+        spineW,
+        tmpCloth3
+      );
       locX[vi] = tmpCloth3[0];
       locY[vi] = tmpCloth3[1];
       locZ[vi] = tmpCloth3[2];
@@ -1258,6 +1290,21 @@ export function updateTankTopPose(
         x = tmpCloth3[0];
         y = tmpCloth3[1] + liveShiftY;
         z = tmpCloth3[2];
+      } else if (walkTorso) {
+        const spineW = smoothstep(-96, 16, y);
+        applySpineTransform3D(
+          x,
+          y,
+          z,
+          walkTorso.spineRoll,
+          walkTorso.spinePitch,
+          walkTorso.spineYaw,
+          spineW,
+          tmpCloth3
+        );
+        x = tmpCloth3[0] + walkTorso.pelvisX;
+        y = tmpCloth3[1] + liveShiftY;
+        z = tmpCloth3[2];
       } else {
         y += liveShiftY;
       }
@@ -1316,6 +1363,19 @@ export function updateTankTopPose(
         }
         if (armK && Math.abs(armK.spinePitch) > 1e-4) {
           invertSpineTransform3D(v.x, v.y - liveShiftY, v.z, 0, armK.spinePitch, 0, 1.0, tmpCloth3);
+          return [tmpCloth3[0], tmpCloth3[1], tmpCloth3[2]];
+        }
+        if (walkTorso) {
+          invertSpineTransform3D(
+            v.x - walkTorso.pelvisX,
+            v.y - liveShiftY,
+            v.z,
+            walkTorso.spineRoll,
+            walkTorso.spinePitch,
+            walkTorso.spineYaw,
+            1.0,
+            tmpCloth3
+          );
           return [tmpCloth3[0], tmpCloth3[1], tmpCloth3[2]];
         }
         return [v.x, v.y - liveShiftY, v.z];
@@ -1418,6 +1478,20 @@ export function updateTankTopPose(
           sx = tmpCloth3[0];
           sy = tmpCloth3[1] + liveShiftY;
           sz = tmpCloth3[2];
+        } else if (walkTorso) {
+          applySpineTransform3D(
+            sx,
+            sy,
+            sz,
+            walkTorso.spineRoll,
+            walkTorso.spinePitch,
+            walkTorso.spineYaw,
+            1.0,
+            tmpCloth3
+          );
+          sx = tmpCloth3[0] + walkTorso.pelvisX;
+          sy = tmpCloth3[1] + liveShiftY;
+          sz = tmpCloth3[2];
         } else {
           sy += liveShiftY;
         }
@@ -1432,6 +1506,23 @@ export function updateTankTopPose(
 
   updateStrapSide(cloth._strapVertsPos, 1);
   updateStrapSide(cloth._strapVertsNeg, -1);
+
+  if (isChild) {
+    const s = CHILD_STATURE_SCALE;
+    const fy = CHILD_FLOOR_Y;
+    for (let i = 0; i < bVerts.length; i++) {
+      const v = bVerts[i];
+      v.x *= s;
+      v.y = fy + (v.y - fy) * s;
+      v.z *= s;
+    }
+    for (let i = 0; i < verts.length; i++) {
+      const v = verts[i];
+      v.x *= s;
+      v.y = fy + (v.y - fy) * s;
+      v.z *= s;
+    }
+  }
 
   // 7. Recompute smooth outward vertex normals & face centers
   recomputeClothNormals(cloth);

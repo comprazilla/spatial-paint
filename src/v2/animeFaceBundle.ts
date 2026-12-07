@@ -94,7 +94,10 @@ export async function loadOrGetAnime2KFaceBundle(): Promise<Anime2KFaceBundle> {
       };
       cachedBundle = bundle;
       return bundle;
-    })();
+    })().catch((err) => {
+      bundlePromise = null;
+      throw err;
+    });
   }
   return bundlePromise;
 }

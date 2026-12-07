@@ -4,17 +4,25 @@ Este documento define o **padrão técnico mínimo obrigatório** para qualquer 
 
 ---
 
-## 1. Proibições Absolutas ("Anti-Slop Geométrico")
+## 1. Proibições Absolutas e Regra Oficial de Forma Poligonal ("100% 3D Procedural Real, Zero Quadrados e Zero Balões")
 
+- **REGRA ZERO INEGOCIÁVEL — TUDO É 3D PROCEDURAL REAL NO THREE.JS (IMAGEM É APENAS REFERÊNCIA, NUNCA O MODELO FINAL)**:
+  - Toda construção de personagem, rosto, corpo, mãos, dedos, boca, olhos, cabelo e roupas é **geometria 3D procedural real no Three.js**, com volume verdadeiro em 360° e articulação real (**dedos individuais que dobram, boca 3D que abre/sorri/fala, olhos em órbitas 3D reais e membros articulados**).
+  - Imagens enviadas pelo usuário servem **EXCLUSIVAMENTE como referência** (landmarks, proporções, medidas e paleta). **Nunca** podem virar o modelo final.
+  - **PROIBIÇÃO PERMANENTE (SEM EXCEÇÕES)**: É proibido recortar imagem 2D (alpha/flood-fill) e inflar como almofada/biscoito (*visual hull* / EDT / placa frente-e-costas com textura colada), fazer *billboard* ou cartão 2.5D/parallax fingindo que é 3D, ou colar cartões 2D de expressão no rosto em vez de modelar e articular boca/rosto em 3D real.
+
+0. **REGRA OFICIAL DE FORMA — POLÍGONOS EFICIENTES TRIANGULADOS COM CURVAS (PADRÃO DA INDÚSTRIA)**:
+   - A topologia deve usar **polígonos eficientes**: a triangulação acompanha as **curvas anatômicas (*curved edge loops*)** ao redor dos olhos, nariz, boca, mandíbula, crânio, pescoço, clavículas, busto, tronco, articulações, dedos e roupas.
+   - **PROIBIDO repetir grades densas inúteis** (subdivisão uniforme cega): superfícies amplas usam poucos polígonos limpos e bem posicionados; densidade extra só existe onde há curvatura acentuada ou articulação.
+   - **PROIBIDO fazer quadrados blocados** (grades ortogonais retas tipo bloco/voxel) e **PROIBIDO fazer balões, bolas ou esferas infladas** para cabeça, bochechas, crânio, busto ou membros.
 1. **PROIBIDO construir partes com tubos ou cilindros repetidos**:
    - Nunca empilhe `CylinderGeometry`, prismas uniformes ou anéis idênticos para representar braços, antebraços, coxas, panturrilhas, dedos, pescoço ou mechas de cabelo.
    - Todo segmento orgânico tem **seção transversal anatômica assimétrica** (sulco deltóide-peitoral, achatamento dorsal do antebraço, crista tibial anterior, cavidade poplítea atrás do joelho, arco plantar do pé).
 2. **PROIBIDO usar esferas ou bolas como atalho de volume**:
    - Nunca insira esferas para simular ombros, rótulas, cabeças, pontas de dedos, articulações ou tufos/cachos de cabelo.
    - Esferas criam silhueta de boneco de massinha, geram interseções secas (*clipping*) e quebram a leitura de planos iluminados no shader *Fortiche*.
-3. **PROIBIDO ignorar o encaixe topológico entre polígonos**:
-   - Antes de adicionar ou mover vértices, analise como as arestas e anéis adjacentes (**edge loops**) fluem para os músculos/ossos vizinhos.
-   - Nunca deixe **T-junctions** (arestas partidas apenas de um lado criando micro-frestas), **arestas não-manifold** (3+ faces compartilhando a mesma aresta) ou **costura aberta em `X = 0`**.
+3. **PROIBIDO ignorar o encaixe topológico entre polígonos ou quebrar a malha ao redimensionar**:
+   - Antes de adicionar, mover ou redimensionar vértices (como na redução da `650v` para proporção de **personagem infantil**), preserve 100% da conectividade dos polígonos em curva, mantendo `nonManifoldEdges === 0`, costura simétrica `X = 0` (`sym: true`), zero T-junctions e 100% dos pivôs de rig e animações funcionais.
 
 ---
 

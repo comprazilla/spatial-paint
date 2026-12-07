@@ -2,14 +2,8 @@ import * as THREE from 'three';
 import { clamp, computeJumpKinematics, lerp, smoothstep } from './deform';
 import { HAIR_PALETTES } from './hairLayer';
 import type { ScannedHairOverlayV2, ScannedHairPaletteV2 } from './hair2d';
-import { evalHairlineMaxPolar } from './scalpLayer';
+import { extractHeadHairFitMap, type HeadHairFitMap, type Pt3 } from './headHairFitMap';
 import type { ActionType, HairColorId, HairLayerState, MeshShell, PaletteKey } from './types';
-
-interface Pt3 {
-  x: number;
-  y: number;
-  z: number;
-}
 
 interface HeadFrame3D {
   cx: number;
@@ -27,36 +21,93 @@ interface HeadFrame3D {
   scale: number;
 }
 
-interface SkullFitMetrics {
-  cy: number;
-  cz: number;
-  rx: number;
-  ry: number;
-  rzFront: number;
-  rzBack: number;
-  chinY: number;
-  foreheadZ: number;
-  isRemesh2K: boolean;
-}
-
 interface RibbonSpec {
   pts: Pt3[];
   wRoot: number;
   wMid: number;
   wTip: number;
-  arch: number; // convex cross-section bulge for true 3D volume (never flat paper!)
+  arch: number;
   stripIdx: 0 | 1 | 2 | 3;
-  layerAO: number; // 0.35 (deep inner shadow) .. 1.0 (outer lit hero lock)
-  swayW: number; // tip motion weight (always 0 in idle!)
+  layerAO: number;
+  swayW: number;
   seed: number;
+  phase?: number;
   nCross?: number;
   nLen?: number;
-  twistTip?: number; // subtle roll along length so lock hugs ear/jaw/crown organically
+  twistTip?: number;
+  layer: 'hero' | 'motion';
+  rootFade?: number;
+  alphaScale?: number;
+}
+
+interface MeshPassBuffers {
+  pos: number[];
+  norm: number[];
+  tan: number[];
+  uv: number[];
+  ao: number[];
+  seed: number[];
+  sway: number[];
+  phase: number[];
+  rootFade: number[];
+  alphaScale: number[];
+  idx: number[];
+  wire: number[];
+}
+
+interface LivePassData {
+  vertCount: number;
+  restLocalPos: Float32Array;
+  restLocalNorm: Float32Array;
+  restLocalTan: Float32Array;
+  swayWeights: Float32Array;
+  strandPhases: Float32Array;
+  posAttr: THREE.BufferAttribute | null;
+  normAttr: THREE.BufferAttribute | null;
+  tanAttr: THREE.BufferAttribute | null;
+}
+
+function createEmptyBuffers(): MeshPassBuffers {
+  return {
+    pos: [],
+    norm: [],
+    tan: [],
+    uv: [],
+    ao: [],
+    seed: [],
+    sway: [],
+    phase: [],
+    rootFade: [],
+    alphaScale: [],
+    idx: [],
+    wire: [],
+  };
+}
+
+function createEmptyLivePass(): LivePassData {
+  return {
+    vertCount: 0,
+    restLocalPos: new Float32Array(0),
+    restLocalNorm: new Float32Array(0),
+    restLocalTan: new Float32Array(0),
+    swayWeights: new Float32Array(0),
+    strandPhases: new Float32Array(0),
+    posAttr: null,
+    normAttr: null,
+    tanAttr: null,
+  };
 }
 
 function hash01(n: number): number {
   const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
   return x - Math.floor(x);
+}
+
+function wrapAngle(a: number): number {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
 }
 
 function catmullRomPt(p0: Pt3, p1: Pt3, p2: Pt3, p3: Pt3, t: number): Pt3 {
@@ -106,12 +157,63 @@ function setRgbSrgb(target: THREE.Color, rgb: [number, number, number]): void {
 }
 
 /**
- * Generates a high-resolution 1024x1024 procedural Realistic PBR Silky Hair Strand Texture Set:
- * - albedoAlphaTex (SRGBColorSpace): 4 U-strips of dense individual silky fibers + tapered razor-cut tips
- * - normalTex (NoColorSpace): tangent-space cylindrical micro-fiber normals for genuine fiber-by-fiber sheen
- * - roughnessTex (NoColorSpace): realistic glossy silk center fibers & deeper root/crevice roughness
+ * Layer 0 Painted Scalp Hair-Root Texture (512x512).
+ * Soft matte painted follicle base with fine combed root strokes so the scalp
+ * glued directly onto the head mesh blends imperceptibly into forehead skin.
  */
-function createRealisticHairPBRMaps(maxAnisotropy: number): {
+function createPaintedScalpTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const S = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = S;
+  canvas.height = S;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    const img = ctx.createImageData(S, S);
+    const data = img.data;
+    for (let py = 0; py < S; py++) {
+      const v = py / (S - 1);
+      for (let px = 0; px < S; px++) {
+        const u = px / (S - 1);
+        const stroke1 = 0.5 + 0.5 * Math.sin(u * Math.PI * 160.0 + Math.sin(v * 9.0) * 0.8);
+        const stroke2 = 0.5 + 0.5 * Math.sin(u * Math.PI * 340.0 + 1.5 + v * 5.0);
+        const grain = hash01(px * 19.3 + py * 47.1);
+        const rootDensity = lerp(0.56, 0.86, smoothstep(0.0, 0.35, v));
+        const tone = clamp(
+          rootDensity * (0.86 + stroke1 * 0.10 + stroke2 * 0.04 + (grain - 0.5) * 0.04),
+          0.26,
+          0.96
+        );
+        const edgeJitter = 0.84 + stroke1 * 0.12 + stroke2 * 0.04;
+        const idx = (py * S + px) * 4;
+        const tb = Math.round(tone * 255);
+        data[idx] = tb;
+        data[idx + 1] = tb;
+        data[idx + 2] = tb;
+        data[idx + 3] = Math.round(clamp(edgeJitter, 0, 1) * 255);
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.flipY = false;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Industry-Standard 1024x1024 Multi-Density Hair Card PBR Texture Atlas (4 U-strips):
+ * - Strip 0: Dense Base Clump Card (solid matte-silk body + soft feathered sides + clean tapered Chanel tip)
+ * - Strip 1: Medium Sculpting Clump Card (lush combed strands + smooth tapered tips)
+ * - Strip 2: Fine Breakup / Sheen Card (silky multi-strand separation + graceful razor-cut ends)
+ * - Strip 3: Airy Motion / Flyaway Card (delicate wispy filaments for Layer 3 motion points)
+ */
+function createIndustryHairCardAtlas(maxAnisotropy: number): {
   albedoAlphaTex: THREE.CanvasTexture;
   normalTex: THREE.CanvasTexture;
   roughnessTex: THREE.CanvasTexture;
@@ -156,11 +258,6 @@ function createRealisticHairPBRMaps(maxAnisotropy: number): {
       rough: number;
     }
 
-    // Build 4 specialized lock strips across U:
-    // 0: Dense inner curtain / scalp under-shell (full coverage + silky combed fibers + clean tapered hem)
-    // 1: Plush mid-body bob lock (layered overlapping multi-taper silk ribbons)
-    // 2: Hero sculpted bangs & crown lock (rich micro-strand separation + graceful razor-cut multi-tips)
-    // 3: Delicate outer wispy flyaway strands (airy fine fibers breaking silhouette naturally)
     const stripFibers: MicroFiber[][] = [[], [], [], []];
 
     const addFibers = (
@@ -181,44 +278,42 @@ function createRealisticHairPBRMaps(maxAnisotropy: number): {
         const h2 = hash01(i * 29.3 + seedOff * 2.1);
         const h3 = hash01(i * 47.1 + seedOff * 3.7);
         const h4 = hash01(i * 61.9 + seedOff * 5.3);
-        const uBase = 0.5 + (t - 0.5) * uSpread + (h1 - 0.5) * 0.045;
+        const uBase = 0.5 + (t - 0.5) * uSpread + (h1 - 0.5) * 0.024;
         const edgeDist = Math.abs(uBase - 0.5) * 2.0;
-        // Natural curved taper: center strands reach further down than outer edge wisps
         const vEnd = clamp(
           lerp(vEndMax, vEndMin, edgeDist * edgeDist * 0.72 + h2 * 0.28),
-          0.42,
-          0.995
+          0.44,
+          0.996
         );
         const uTip = clamp(
-          uBase + (0.5 - uBase) * (sIdx === 3 ? 0.14 : 0.26) + (h3 - 0.5) * 0.05,
-          0.05,
-          0.95
+          uBase + (0.5 - uBase) * (sIdx <= 1 ? 0.32 : 0.24) + (h3 - 0.5) * 0.032,
+          0.04,
+          0.96
         );
         list.push({
-          uRoot: clamp(uBase, 0.04, 0.96),
+          uRoot: clamp(uBase, 0.02, 0.98),
           uTip,
           halfW: lerp(wMin, wMax, h4),
-          vStart: sIdx === 3 ? h1 * 0.08 : 0.0,
+          vStart: sIdx === 3 ? h1 * 0.05 : 0.0,
           vEnd,
-          waveAmp: (0.004 + h2 * 0.011) * waveScale,
-          waveFreq: 3.0 + h3 * 4.5,
+          waveAmp: (0.002 + h2 * 0.0045) * waveScale,
+          waveFreq: 2.2 + h3 * 2.6,
           wavePhase: h4 * Math.PI * 2,
-          tone: 0.62 + h1 * 0.36,
-          rough: lerp(0.24, 0.46, h3),
+          tone: 0.68 + h1 * 0.28,
+          rough: lerp(0.28, 0.44, h3),
         });
       }
     };
 
-    // Strip 0: Dense inner curtain & scalp fiber bed (solid root-to-mid, crisp razor-cut tips)
-    addFibers(0, 74, 0.90, 0.016, 0.032, 0.84, 0.99, 0.7, 11.3);
-    // Strip 1: Layered mid-body bob curtain lock
-    addFibers(1, 68, 0.86, 0.013, 0.027, 0.74, 0.99, 0.95, 37.9);
-    // Strip 2: Hero sculpted front bangs & crown locks (silky fine strands + graceful tapered tips)
-    addFibers(2, 64, 0.82, 0.011, 0.024, 0.68, 0.99, 1.05, 73.1);
-    // Strip 3: Airy fine wispy flyaway locks
-    addFibers(3, 28, 0.76, 0.008, 0.017, 0.56, 0.98, 1.45, 119.7);
+    // Strip 0: Dense base clump (full silky coverage + smooth feathered taper at ends!)
+    addFibers(0, 96, 0.90, 0.009, 0.019, 0.82, 0.996, 0.42, 11.3);
+    // Strip 1: Medium sculpted hero clump (graceful tapered Chanel ends!)
+    addFibers(1, 78, 0.86, 0.0085, 0.017, 0.74, 0.995, 0.54, 37.9);
+    // Strip 2: Fine silk breakup / glossy top strand
+    addFibers(2, 60, 0.82, 0.0075, 0.0145, 0.66, 0.99, 0.68, 73.1);
+    // Strip 3: Delicate airy motion-tip & flyaway wisps
+    addFibers(3, 34, 0.76, 0.006, 0.0115, 0.52, 0.98, 0.90, 119.7);
 
-    // Pre-bin fibers by U buckets for ultra-fast texture generation (< 25ms once at startup!)
     const nBins = 32;
     for (let sIdx = 0; sIdx < 4; sIdx++) {
       const fibers = stripFibers[sIdx];
@@ -235,8 +330,7 @@ function createRealisticHairPBRMaps(maxAnisotropy: number): {
       const xOff = sIdx * stripW;
       for (let py = 0; py < H; py++) {
         const v = py / (H - 1);
-        // Smooth root-to-tip tonal body
-        const rootDark = smoothstep(0.0, 0.14, v);
+        const rootDark = smoothstep(0.0, 0.16, v);
         for (let px = 0; px < stripW; px++) {
           const u = px / (stripW - 1);
           const bin = bins[Math.min(nBins - 1, Math.floor(u * nBins))];
@@ -249,19 +343,21 @@ function createRealisticHairPBRMaps(maxAnisotropy: number): {
           let roughAcc = 0;
           let fiberCrevice = 0;
 
-          // Subtle cohesive satin base inside Strip 0 & 1 so inner bob never looks see-through
+          // Cohesive satin backing on Strip 0 & 1 so inner hair cards never leave thin see-through gaps!
           if (sIdx <= 1) {
             const edgeDist = Math.abs(u - 0.5) * 2.0;
+            const widthAtV = 1.0 - smoothstep(sIdx === 0 ? 0.62 : 0.52, 0.99, v) * (sIdx === 0 ? 0.78 : 0.88);
             const bodyAlpha =
-              (1.0 - smoothstep(sIdx === 0 ? 0.78 : 0.70, 0.98, edgeDist)) *
-              (1.0 - smoothstep(sIdx === 0 ? 0.78 : 0.66, sIdx === 0 ? 0.93 : 0.86, v));
+              (1.0 - smoothstep(widthAtV * (sIdx === 0 ? 0.74 : 0.62), widthAtV * 1.02, edgeDist)) *
+              (1.0 - smoothstep(sIdx === 0 ? 0.90 : 0.86, 0.995, v));
             if (bodyAlpha > 0.01) {
-              const fineWave = 0.5 + 0.5 * Math.sin(u * 170.0 + Math.sin(v * 9.0) * 1.4);
-              maxAlpha = bodyAlpha * (sIdx === 0 ? 0.96 : 0.84);
-              toneAcc += (0.58 + fineWave * 0.16) * maxAlpha;
+              const fine1 = 0.5 + 0.5 * Math.sin(u * 270.0 + Math.sin(v * 5.0) * 0.55);
+              const fine2 = 0.5 + 0.5 * Math.sin(u * 560.0 + 1.1);
+              maxAlpha = bodyAlpha * (sIdx === 0 ? 0.98 : 0.92);
+              toneAcc += (0.71 + fine1 * 0.10 + fine2 * 0.05) * maxAlpha;
               toneW += maxAlpha;
-              nxAcc += Math.cos(u * 170.0) * 0.25 * maxAlpha;
-              roughAcc += 0.44 * maxAlpha;
+              nxAcc += Math.cos(u * 270.0) * 0.14 * maxAlpha;
+              roughAcc += 0.37 * maxAlpha;
             }
           }
 
@@ -273,22 +369,24 @@ function createRealisticHairPBRMaps(maxAnisotropy: number): {
               lerp(fb.uRoot, fb.uTip, tv) +
               Math.sin(tv * fb.waveFreq + fb.wavePhase) * fb.waveAmp * smoothstep(0.0, 0.2, tv);
 
-            const tipTaper = 1.0 - smoothstep(0.64, 1.0, tv);
-            const hw = fb.halfW * (0.22 + 0.78 * Math.pow(tipTaper, 0.58));
+            const tipTaper = 1.0 - smoothstep(0.55, 1.0, tv);
+            const hw = fb.halfW * (0.20 + 0.80 * Math.pow(tipTaper, 0.62));
             const du = u - cU;
             const absDu = Math.abs(du);
-            if (absDu >= hw * 1.15) continue;
+            if (absDu >= hw * 1.2) continue;
 
             const normD = absDu / hw;
-            const cov = 1.0 - smoothstep(0.58, 1.05, normD);
+            const softStart = sIdx >= 2 ? 0.28 : 0.44;
+            const cov =
+              (1.0 - smoothstep(softStart, 1.08, normD)) *
+              (1.0 - smoothstep(0.78, 1.0, tv) * (sIdx >= 2 ? 0.48 : 0.22));
             if (cov <= 0.002) continue;
 
-            // Cylindrical fiber cross-section shading & tangent-space normal!
             const cyl = Math.sqrt(Math.max(0.0, 1.0 - clamp(normD * normD, 0, 1)));
-            const microTone = fb.tone * (0.76 + 0.28 * cyl);
-            const signedNx = clamp(du / hw, -1, 1) * 0.78;
+            const microTone = fb.tone * (0.85 + 0.16 * cyl);
+            const signedNx = clamp(du / hw, -1, 1) * 0.44;
             const waveSlopeY =
-              Math.cos(tv * fb.waveFreq + fb.wavePhase) * fb.waveAmp * fb.waveFreq * 1.6;
+              Math.cos(tv * fb.waveFreq + fb.wavePhase) * fb.waveAmp * fb.waveFreq * 1.1;
 
             if (cov > maxAlpha) maxAlpha = cov;
             toneAcc += microTone * cov;
@@ -296,20 +394,25 @@ function createRealisticHairPBRMaps(maxAnisotropy: number): {
             nxAcc += signedNx * cov;
             nyAcc += waveSlopeY * cov;
             roughAcc += fb.rough * cov;
-            if (normD > 0.62) {
-              fiberCrevice = Math.max(fiberCrevice, smoothstep(0.62, 0.94, normD) * cov);
+            if (normD > 0.64) {
+              fiberCrevice = Math.max(fiberCrevice, smoothstep(0.64, 0.96, normD) * cov);
             }
           }
 
           const idx = (py * W + (xOff + px)) * 4;
           const finalTone =
             toneW > 0.001
-              ? clamp((toneAcc / toneW) * (0.86 + 0.14 * rootDark) * (1.0 - fiberCrevice * 0.16), 0.14, 1.0)
-              : 0.55;
-          const finalRough = toneW > 0.001 ? clamp(roughAcc / toneW + fiberCrevice * 0.14, 0.20, 0.82) : 0.48;
-          const nx = toneW > 0.001 ? clamp(nxAcc / toneW, -0.85, 0.85) : 0;
-          const ny = toneW > 0.001 ? clamp(nyAcc / toneW, -0.35, 0.35) : 0;
-          const nz = Math.sqrt(Math.max(0.1, 1.0 - nx * nx - ny * ny));
+              ? clamp(
+                  (toneAcc / toneW) * (0.86 + 0.14 * rootDark) * (1.0 - fiberCrevice * 0.10),
+                  0.22,
+                  0.98
+                )
+              : 0.70;
+          const finalRough =
+            toneW > 0.001 ? clamp(roughAcc / toneW + fiberCrevice * 0.08, 0.26, 0.76) : 0.42;
+          const nx = toneW > 0.001 ? clamp(nxAcc / toneW, -0.48, 0.48) : 0;
+          const ny = toneW > 0.001 ? clamp(nyAcc / toneW, -0.18, 0.18) : 0;
+          const nz = Math.sqrt(Math.max(0.32, 1.0 - nx * nx - ny * ny));
 
           const toneByte = Math.round(finalTone * 255);
           aData[idx] = toneByte;
@@ -360,22 +463,40 @@ function createRealisticHairPBRMaps(maxAnisotropy: number): {
 }
 
 /**
- * True 3D PBR Sculpted & Mold-Traced Chanel 2K Hair Mesh for Three.js WebGL.
+ * Industry-Standard 4-Layer AAA 3D Hair Card Grooming System for Chanel 2K:
  *
- * Sculpted directly over the scanned portrait mold's exact front silhouette, off-center parting,
- * arched left cascade, diagonal right sweeping bangs, ±15° side-temple transitions, ear-clearing
- * rounded bob bells, and full 360° anatomical crown/occiput/nape continuation — with ZERO flat 2.5D
- * cutouts, ZERO spheres, and ZERO tubes!
+ * - Layer 0 (`scalpMesh`): Matte Painted Scalp Root Cap cloned directly from live `shell` triangles
+ *   (0.14u glued onto skin, feathered hairline margin — mathematically impossible to have bald spots!).
+ * - Layer 1 (`volumeMesh`): Recessed, watertight 360° Matte-Velvet Inner Volume Shell sitting strictly
+ *   INSIDE Layer 2 (`-1.4u` inset) so cards NEVER clip through it, with seam-free parted-crown UVs
+ *   (ZERO top-view pinwheel!) and full behind-ear/back coverage.
+ * - Layer 2 (`mesh`): 3 Concentric Tiers of Industry Layered Hair Cards (100+ curved skull-hugging
+ *   clump cards with **78% Unified Head-Dome Normal Blending** so all cards shade seamlessly as ONE
+ *   silky sculpted volume with zero card-seam stripes, zero back-center angle-wrap gap, clean off-center
+ *   parting, right diagonal brow-clearing sweep, left sleek temple tuck, and 360° behind-ear Chanel bell!).
+ * - Layer 3 (`wispyMesh`): Dedicated Lightweight Translucent Motion Layer at curved Chanel tips & outer
+ *   flyaways (`1.45x` fluid walking/turn responsiveness, strict ZERO artificial wind in `idle`!).
  */
 export class Chanel2KHairPbr3D {
+  public readonly scalpMesh: THREE.Mesh;
+  public readonly volumeMesh: THREE.Mesh;
   public readonly mesh: THREE.Mesh;
+  public readonly wispyMesh: THREE.Mesh;
   public readonly wireLines: THREE.LineSegments;
-  public readonly material: THREE.MeshPhysicalMaterial;
 
+  public readonly scalpMaterial: THREE.MeshStandardMaterial;
+  public readonly volumeMaterial: THREE.MeshPhysicalMaterial;
+  public readonly material: THREE.MeshPhysicalMaterial;
+  public readonly wispyMaterial: THREE.MeshPhysicalMaterial;
+
+  private readonly scalpGeo: THREE.BufferGeometry;
+  private readonly volumeGeo: THREE.BufferGeometry;
   private readonly geometry: THREE.BufferGeometry;
+  private readonly wispyGeo: THREE.BufferGeometry;
   private readonly wireGeo: THREE.BufferGeometry;
   private readonly wireMat: THREE.LineBasicMaterial;
 
+  private readonly scalpTex: THREE.CanvasTexture;
   private readonly albedoAlphaTex: THREE.CanvasTexture;
   private readonly normalTex: THREE.CanvasTexture;
   private readonly roughnessTex: THREE.CanvasTexture;
@@ -391,7 +512,11 @@ export class Chanel2KHairPbr3D {
     uRimStrength: { value: number };
   };
 
-  // Head-frame rigging (follows morphs, neck yaw, breathing & actions with zero allocations!)
+  private scalpBuiltShell: MeshShell | null = null;
+  private scalpOrigVerts: Int32Array = new Int32Array(0);
+  private scalpPosAttr: THREE.BufferAttribute | null = null;
+  private scalpNormAttr: THREE.BufferAttribute | null = null;
+
   private parentShell: MeshShell | null = null;
   private anchorIdx: [number, number, number, number, number] = [0, 0, 0, 0, 0];
   private anchorCenterRest: [number, number, number] = [0, 158, -6];
@@ -399,72 +524,57 @@ export class Chanel2KHairPbr3D {
   private restBasisU: [number, number, number] = [0, 1, 0];
   private restBasisF: [number, number, number] = [0, 0, 1];
   private anchorSpanRest = 50;
-  private skullFit: SkullFitMetrics = {
-    cy: 143.6,
-    cz: -5.8,
-    rx: 28.4,
-    ry: 37.2,
-    rzFront: 34.4,
-    rzBack: 37.2,
-    chinY: 102.5,
-    foreheadZ: 25.0,
-    isRemesh2K: false,
-  };
 
-  // Cached local rest geometry arrays for fast zero-GC per-frame deformation
   private builtKey = '';
-  private vertCount = 0;
-  private restLocalPos = new Float32Array(0);
-  private restLocalNorm = new Float32Array(0);
-  private restLocalTan = new Float32Array(0);
-  private swayWeights = new Float32Array(0);
+  private volumePass: LivePassData = createEmptyLivePass();
+  private heroPass: LivePassData = createEmptyLivePass();
+  private motionPass: LivePassData = createEmptyLivePass();
 
-  private posAttr: THREE.BufferAttribute | null = null;
-  private normAttr: THREE.BufferAttribute | null = null;
-  private tanAttr: THREE.BufferAttribute | null = null;
-
-  // Motion spring state (zero wind when idle!)
   private prevHeadYaw = 0;
   private lagYaw = 0;
   private lagVel = 0;
 
-  constructor(maxAnisotropy: number) {
-    const maps = createRealisticHairPBRMaps(maxAnisotropy);
-    this.albedoAlphaTex = maps.albedoAlphaTex;
-    this.normalTex = maps.normalTex;
-    this.roughnessTex = maps.roughnessTex;
+  private attachScalpShader(mat: THREE.MeshStandardMaterial): void {
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uDeep = this.uniforms.uDeep;
+      shader.uniforms.uShd = this.uniforms.uShd;
+      shader.uniforms.uMid = this.uniforms.uMid;
 
-    this.uniforms = {
-      uKeyDir: { value: new THREE.Vector3(-0.5, 0.56, 0.66).normalize() },
-      uDeep: { value: new THREE.Color(0x525762) },
-      uShd: { value: new THREE.Color(0x888f9b) },
-      uMid: { value: new THREE.Color(0xc4cad4) },
-      uLit: { value: new THREE.Color(0xe8ecf2) },
-      uSpec: { value: new THREE.Color(0xf8fbff) },
-      uRimColor: { value: new THREE.Color(0xdbeafe) },
-      uRimStrength: { value: 0.35 },
+      shader.vertexShader =
+        `attribute float aScalpAlpha;
+         attribute float aPartShadow;
+         varying float vScalpAlpha;
+         varying float vPartShadow;\n` +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           vScalpAlpha = aScalpAlpha;
+           vPartShadow = aPartShadow;`
+        );
+
+      shader.fragmentShader =
+        `uniform vec3 uDeep;
+         uniform vec3 uShd;
+         uniform vec3 uMid;
+         varying float vScalpAlpha;
+         varying float vPartShadow;\n` +
+        shader.fragmentShader.replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+           float strokeVal = clamp(diffuseColor.r, 0.0, 1.0);
+           vec3 rootCol = mix(uDeep, mix(uShd, uMid, 0.58), strokeVal);
+           diffuseColor.rgb = rootCol * vPartShadow;
+           float feathered = smoothstep(0.04, 0.90, vScalpAlpha * (0.74 + 0.34 * diffuseColor.a));
+           diffuseColor.a = feathered;`
+        );
     };
+  }
 
-    // Realistic Physical PBR Hair Material with Dual-Lobe Anisotropic Kajiya-Kay / Marschner Silk Sheen!
-    this.material = new THREE.MeshPhysicalMaterial({
-      color: 0xffffff,
-      map: this.albedoAlphaTex,
-      normalMap: this.normalTex,
-      normalScale: new THREE.Vector2(0.85, 0.55),
-      roughnessMap: this.roughnessTex,
-      roughness: 0.38,
-      metalness: 0.04,
-      sheen: 0.42,
-      sheenRoughness: 0.36,
-      sheenColor: new THREE.Color(0xf4f7fb),
-      envMapIntensity: 0.88,
-      side: THREE.DoubleSide,
-      alphaTest: 0.34,
-      transparent: false,
-      depthWrite: true,
-    });
-
-    this.material.onBeforeCompile = (shader) => {
+  private attachHairShader(
+    mat: THREE.MeshPhysicalMaterial,
+    tier: 'volume' | 'hero' | 'motion'
+  ): void {
+    mat.onBeforeCompile = (shader) => {
       shader.uniforms.uKeyDir = this.uniforms.uKeyDir;
       shader.uniforms.uDeep = this.uniforms.uDeep;
       shader.uniforms.uShd = this.uniforms.uShd;
@@ -475,7 +585,19 @@ export class Chanel2KHairPbr3D {
       shader.uniforms.uRimStrength = this.uniforms.uRimStrength;
 
       shader.vertexShader =
-        `attribute vec3 aHairTangent;\nattribute float aLayerAO;\nattribute float aStrandSeed;\nuniform vec3 uKeyDir;\nvarying vec3 vHairTanV;\nvarying vec3 vKeyDirV;\nvarying float vLayerAO;\nvarying float vStrandSeed;\nvarying vec2 vHairUv;\n` +
+        `attribute vec3 aHairTangent;
+         attribute float aLayerAO;
+         attribute float aStrandSeed;
+         attribute float aRootFade;
+         attribute float aAlphaScale;
+         uniform vec3 uKeyDir;
+         varying vec3 vHairTanV;
+         varying vec3 vKeyDirV;
+         varying float vLayerAO;
+         varying float vStrandSeed;
+         varying float vRootFade;
+         varying float vAlphaScale;
+         varying vec2 vHairUv;\n` +
         shader.vertexShader.replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
@@ -483,8 +605,25 @@ export class Chanel2KHairPbr3D {
            vKeyDirV = normalize((viewMatrix * vec4(uKeyDir, 0.0)).xyz);
            vLayerAO = aLayerAO;
            vStrandSeed = aStrandSeed;
+           vRootFade = aRootFade;
+           vAlphaScale = aAlphaScale;
            vHairUv = uv;`
         );
+
+      const alphaExtra =
+        tier === 'motion'
+          ? `float rootSoft = mix(1.0, smoothstep(0.0, 0.28, vHairUv.y), vRootFade);
+             float tipAiry = 1.0 - smoothstep(0.74, 1.0, vHairUv.y) * 0.36;
+             diffuseColor.a *= rootSoft * tipAiry * vAlphaScale;`
+          : tier === 'hero'
+          ? `float rootSoft = mix(1.0, smoothstep(0.0, 0.14, vHairUv.y), vRootFade);
+             diffuseColor.a *= rootSoft * vAlphaScale;`
+          : `diffuseColor.a = 1.0;`;
+
+      const pigmentToneMul = tier === 'volume' ? '0.84' : '1.0';
+      const specPrimMul = tier === 'volume' ? '0.08' : tier === 'hero' ? '0.36' : '0.40';
+      const specSecMul = tier === 'volume' ? '0.06' : '0.20';
+      const rimMul = tier === 'volume' ? '0.10' : '0.24';
 
       shader.fragmentShader =
         `uniform vec3 uDeep;
@@ -498,83 +637,359 @@ export class Chanel2KHairPbr3D {
          varying vec3 vKeyDirV;
          varying float vLayerAO;
          varying float vStrandSeed;
+         varying float vRootFade;
+         varying float vAlphaScale;
          varying vec2 vHairUv;\n` +
         shader.fragmentShader
           .replace(
             '#include <map_fragment>',
             `#include <map_fragment>
-             // Map fiber grayscale value through exact realistic 4-stop hair pigment palette + subtle per-strand variation
-             float fiberVal = clamp(diffuseColor.r + (vStrandSeed - 0.5) * 0.12, 0.0, 1.0);
-             float rootShadow = mix(0.68, 1.0, smoothstep(0.0, 0.22, vHairUv.y));
-             float tipSoft = mix(1.0, 0.92, smoothstep(0.76, 1.0, vHairUv.y));
-             float aoFactor = clamp(vLayerAO * rootShadow * tipSoft, 0.28, 1.0);
+             float fiberVal = clamp(diffuseColor.r + (vStrandSeed - 0.5) * 0.07, 0.0, 1.0);
+             float rootShadow = mix(0.78, 1.0, smoothstep(0.0, 0.18, vHairUv.y));
+             float aoFactor = clamp(vLayerAO * rootShadow * ${pigmentToneMul}, 0.28, 1.0);
              vec3 hairPigment;
-             if (fiberVal < 0.36) {
-               hairPigment = mix(uDeep, uShd, fiberVal / 0.36);
+             if (fiberVal < 0.35) {
+               hairPigment = mix(uDeep, uShd, fiberVal / 0.35);
              } else if (fiberVal < 0.72) {
-               hairPigment = mix(uShd, uMid, (fiberVal - 0.36) / 0.36);
+               hairPigment = mix(uShd, uMid, (fiberVal - 0.35) / 0.37);
              } else {
                hairPigment = mix(uMid, uLit, (fiberVal - 0.72) / 0.28);
              }
-             diffuseColor.rgb = hairPigment * aoFactor;`
+             diffuseColor.rgb = hairPigment * aoFactor;
+             ${alphaExtra}`
           )
           .replace(
             '#include <lights_fragment_end>',
             `#include <lights_fragment_end>
-             // Kajiya-Kay / Marschner Dual-Lobe Anisotropic Silky Hair Specular (pure view-space!)
              vec3 hT = normalize(vHairTanV);
              vec3 hN = normalize(normal);
              vec3 hV = normalize(vViewPosition);
              vec3 hL = normalize(vKeyDirV);
              vec3 hH = normalize(hL + hV);
 
-             // Shift tangent along surface normal to simulate real tilted hair cuticles
-             float microShift = (diffuseColor.r - 0.5) * 0.22 + (vStrandSeed - 0.5) * 0.14;
-             vec3 T1 = normalize(hT + hN * (-0.10 + microShift));
-             vec3 T2 = normalize(hT + hN * (0.14 + microShift * 1.2));
+             float microShift = (diffuseColor.r - 0.5) * 0.14 + (vStrandSeed - 0.5) * 0.08;
+             vec3 T1 = normalize(hT + hN * (-0.08 + microShift));
+             vec3 T2 = normalize(hT + hN * (0.14 + microShift));
 
              float dotTH1 = dot(T1, hH);
              float sinTH1 = sqrt(max(0.0, 1.0 - dotTH1 * dotTH1));
-             float dirAtten1 = smoothstep(-1.0, 0.0, dotTH1);
-             float primarySpec = dirAtten1 * pow(sinTH1, 52.0);
+             float primarySpec = smoothstep(-0.85, 0.08, dotTH1) * pow(sinTH1, 38.0);
 
              float dotTH2 = dot(T2, hH);
              float sinTH2 = sqrt(max(0.0, 1.0 - dotTH2 * dotTH2));
-             float secondarySpec = pow(sinTH2, 16.0);
+             float secondarySpec = pow(sinTH2, 14.0);
 
-             float wrapLit = smoothstep(-0.35, 0.55, dot(hN, hL));
-             float anisoMask = smoothstep(0.04, 0.22, vHairUv.y) * (1.0 - smoothstep(0.84, 1.0, vHairUv.y)) * vLayerAO;
+             float wrapLit = smoothstep(-0.40, 0.58, dot(hN, hL));
+             float anisoMask = smoothstep(0.03, 0.16, vHairUv.y) * (1.0 - smoothstep(0.90, 1.0, vHairUv.y)) * vLayerAO;
 
              reflectedLight.directSpecular +=
-               uSpec * primarySpec * 0.62 * wrapLit * anisoMask +
-               mix(uLit, uSpec, 0.45) * secondarySpec * 0.30 * wrapLit * anisoMask;
+               uSpec * primarySpec * ${specPrimMul} * wrapLit * anisoMask +
+               mix(uLit, uSpec, 0.45) * secondarySpec * ${specSecMul} * wrapLit * anisoMask;
 
-             // Soft realistic studio edge sheen / rim catchlight on outer silky fibers
-             float fresnel = pow(1.0 - clamp(abs(dot(hN, hV)), 0.0, 1.0), 3.2);
+             float fresnel = pow(1.0 - clamp(abs(dot(hN, hV)), 0.0, 1.0), 3.4);
              reflectedLight.indirectSpecular +=
-               mix(uLit, uRimColor, 0.35) * fresnel * (0.24 + 0.48 * uRimStrength) * vLayerAO;`
+               mix(uLit, uRimColor, 0.20) * fresnel * (${rimMul} * (0.55 + uRimStrength)) * vLayerAO;`
           );
     };
+  }
 
+  constructor(maxAnisotropy: number) {
+    this.scalpTex = createPaintedScalpTexture(maxAnisotropy);
+    const maps = createIndustryHairCardAtlas(maxAnisotropy);
+    this.albedoAlphaTex = maps.albedoAlphaTex;
+    this.normalTex = maps.normalTex;
+    this.roughnessTex = maps.roughnessTex;
+
+    this.uniforms = {
+      uKeyDir: { value: new THREE.Vector3(-0.42, 0.62, 0.66).normalize() },
+      uDeep: { value: new THREE.Color(0x4e5561) },
+      uShd: { value: new THREE.Color(0x848b98) },
+      uMid: { value: new THREE.Color(0xc2c8d1) },
+      uLit: { value: new THREE.Color(0xe0e4eb) },
+      uSpec: { value: new THREE.Color(0xf6f8fb) },
+      uRimColor: { value: new THREE.Color(0xedf0f5) },
+      uRimStrength: { value: 0.24 },
+    };
+
+    // LAYER 0: Soft Matte Painted Scalp Root Material (glued directly onto head mesh!)
+    this.scalpMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: this.scalpTex,
+      roughness: 0.82,
+      metalness: 0.0,
+      envMapIntensity: 0.30,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+      side: THREE.FrontSide,
+    });
+    this.attachScalpShader(this.scalpMaterial);
+
+    // LAYER 1: Recessed Matte-Velvet Inner Volume Blockout Material (strictly INSIDE Layer 2!)
+    this.volumeMaterial = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      map: this.scalpTex,
+      roughness: 0.78,
+      metalness: 0.0,
+      sheen: 0.14,
+      sheenRoughness: 0.65,
+      sheenColor: new THREE.Color(0xd8dde6),
+      envMapIntensity: 0.34,
+      side: THREE.DoubleSide,
+      transparent: false,
+      depthWrite: true,
+    });
+    this.attachHairShader(this.volumeMaterial, 'volume');
+
+    // LAYER 2: Industry-Standard Layered Hair Cards Material (Unified Dome Normals + Silky PBR Sheen!)
+    this.material = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      map: this.albedoAlphaTex,
+      normalMap: this.normalTex,
+      normalScale: new THREE.Vector2(0.28, 0.16),
+      roughnessMap: this.roughnessTex,
+      roughness: 0.38,
+      metalness: 0.02,
+      sheen: 0.44,
+      sheenRoughness: 0.34,
+      sheenColor: new THREE.Color(0xf4f6f9),
+      envMapIntensity: 0.56,
+      side: THREE.DoubleSide,
+      alphaTest: 0.32,
+      transparent: false,
+      depthWrite: true,
+    });
+    this.attachHairShader(this.material, 'hero');
+
+    // LAYER 3: Lightweight Translucent Motion Layer (feathered tips & airy outer flyaways!)
+    this.wispyMaterial = new THREE.MeshPhysicalMaterial({
+      color: 0xffffff,
+      map: this.albedoAlphaTex,
+      normalMap: this.normalTex,
+      normalScale: new THREE.Vector2(0.24, 0.14),
+      roughnessMap: this.roughnessTex,
+      roughness: 0.36,
+      metalness: 0.02,
+      sheen: 0.48,
+      sheenRoughness: 0.32,
+      sheenColor: new THREE.Color(0xf8f9fb),
+      envMapIntensity: 0.60,
+      side: THREE.DoubleSide,
+      alphaTest: 0.015,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    });
+    this.attachHairShader(this.wispyMaterial, 'motion');
+
+    this.scalpGeo = new THREE.BufferGeometry();
+    this.volumeGeo = new THREE.BufferGeometry();
     this.geometry = new THREE.BufferGeometry();
+    this.wispyGeo = new THREE.BufferGeometry();
     this.wireGeo = new THREE.BufferGeometry();
     this.wireMat = new THREE.LineBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.38,
+      opacity: 0.34,
       depthTest: true,
     });
+
+    this.scalpMesh = new THREE.Mesh(this.scalpGeo, this.scalpMaterial);
+    this.scalpMesh.castShadow = false;
+    this.scalpMesh.receiveShadow = true;
+    this.scalpMesh.frustumCulled = false;
+    this.scalpMesh.renderOrder = 2;
+    this.scalpMesh.visible = false;
+
+    this.volumeMesh = new THREE.Mesh(this.volumeGeo, this.volumeMaterial);
+    this.volumeMesh.castShadow = true;
+    this.volumeMesh.receiveShadow = true;
+    this.volumeMesh.frustumCulled = false;
+    this.volumeMesh.renderOrder = 3;
+    this.volumeMesh.visible = false;
 
     this.mesh = new THREE.Mesh(this.geometry, this.material);
     this.mesh.castShadow = true;
     this.mesh.receiveShadow = true;
     this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 4;
     this.mesh.visible = false;
+
+    this.wispyMesh = new THREE.Mesh(this.wispyGeo, this.wispyMaterial);
+    this.wispyMesh.castShadow = false;
+    this.wispyMesh.receiveShadow = true;
+    this.wispyMesh.frustumCulled = false;
+    this.wispyMesh.renderOrder = 6;
+    this.wispyMesh.visible = false;
 
     this.wireLines = new THREE.LineSegments(this.wireGeo, this.wireMat);
     this.wireLines.frustumCulled = false;
     this.wireLines.visible = false;
     this.wireLines.renderOrder = 12;
+  }
+
+  /**
+   * LAYER 0: Extracts actual scalp triangles directly from `shell`!
+   * Glued 0.14u directly onto real skin with feathered painted hairline margin.
+   */
+  private ensurePaintedScalpMesh(shell: MeshShell, fit: HeadHairFitMap, partTheta: number): void {
+    if (this.scalpBuiltShell === shell && this.scalpOrigVerts.length > 0) return;
+    this.scalpBuiltShell = shell;
+
+    const V = shell.verts.length;
+    const rxArr = shell.restX;
+    const ryArr = shell.restY;
+    const rzArr = shell.restZ;
+
+    const vAlpha = new Float32Array(V);
+    const vPartShd = new Float32Array(V);
+    const vU = new Float32Array(V);
+    const vV = new Float32Array(V);
+
+    const frontHairlinePolar = Math.acos(
+      clamp((fit.hairlineFrontY - fit.cy) / Math.max(18, fit.crownTopY - fit.cy), -0.95, 0.98)
+    );
+
+    for (let i = 0; i < V; i++) {
+      const x = rxArr[i];
+      const y = ryArr[i];
+      const z = rzArr[i];
+      if (y < fit.napeY - 12) continue;
+
+      const dx = x - fit.cx;
+      const dy = y - fit.cy;
+      const dz = z - fit.cz;
+      const r = Math.hypot(dx, dy, dz);
+      if (r < 10) continue;
+
+      const polar = Math.acos(clamp(dy / r, -1, 1));
+      const theta = Math.atan2(dx, dz);
+      const absT = Math.abs(theta);
+
+      const templeDip = smoothstep(0.38, 1.08, absT) * 0.22;
+      const earLift = Math.exp(-Math.pow((absT - 1.46) / 0.22, 2)) * 0.22;
+      const backDrop = smoothstep(1.65, 2.35, absT) * 0.72;
+      // Pull center-front hairline slightly tighter so painted roots tuck invisibly beneath hair cards
+      const maxPolar = frontHairlinePolar - 0.01 + templeDip - earLift + backDrop;
+
+      let alpha = smoothstep(maxPolar + 0.12, maxPolar - 0.08, polar);
+
+      if (z > 4 && y < fit.browY + 5.0 && absT < 1.0) {
+        alpha *= smoothstep(fit.browY + 3.0, fit.browY + 7.2, y);
+      }
+
+      const ax = Math.abs(x);
+      if (
+        ax > fit.earX - 5.2 &&
+        y < fit.earTopY + 1.5 &&
+        y > fit.earLobeY - 3.0 &&
+        z > fit.earBackZ - 1.5 &&
+        z < fit.earFrontZ + 3.5
+      ) {
+        const earExclude =
+          smoothstep(fit.earX - 5.2, fit.earX - 2.0, ax) *
+          smoothstep(fit.earTopY + 1.5, fit.earTopY - 1.5, y);
+        alpha *= 1.0 - earExclude;
+      }
+
+      if (alpha > 0.004) {
+        vAlpha[i] = alpha;
+        const dPart = Math.abs(wrapAngle(theta - partTheta));
+        const partRootDark = Math.exp(-Math.pow(dPart / 0.15, 2)) * smoothstep(0.02, 0.22, polar) * 0.20;
+        vPartShd[i] = clamp(0.86 - partRootDark - smoothstep(1.8, Math.PI, absT) * 0.10, 0.50, 0.94);
+        vU[i] = ((theta + Math.PI) / (Math.PI * 2)) * 4.0;
+        vV[i] = clamp(polar / Math.max(0.4, maxPolar), 0, 1);
+      }
+    }
+
+    const remap = new Int32Array(V).fill(-1);
+    const origVerts: number[] = [];
+    const pos: number[] = [];
+    const norm: number[] = [];
+    const uv: number[] = [];
+    const alphaAttr: number[] = [];
+    const partShdAttr: number[] = [];
+    const idx: number[] = [];
+
+    const ensureVert = (vi: number): number => {
+      let ni = remap[vi];
+      if (ni !== -1) return ni;
+      ni = origVerts.length;
+      remap[vi] = ni;
+      origVerts.push(vi);
+      pos.push(rxArr[vi], ryArr[vi], rzArr[vi]);
+      norm.push(shell.restNorms[vi * 3], shell.restNorms[vi * 3 + 1], shell.restNorms[vi * 3 + 2]);
+      uv.push(vU[vi], vV[vi]);
+      alphaAttr.push(vAlpha[vi]);
+      partShdAttr.push(vPartShd[vi]);
+      return ni;
+    };
+
+    const faces = shell.faces;
+    for (let f = 0; f < faces.length; f++) {
+      const fv = faces[f].v;
+      let anyHit = false;
+      for (let k = 0; k < fv.length; k++) {
+        if (vAlpha[fv[k]] > 0.01) {
+          anyHit = true;
+          break;
+        }
+      }
+      if (!anyHit) continue;
+      const i0 = ensureVert(fv[0]);
+      for (let k = 1; k < fv.length - 1; k++) {
+        const i1 = ensureVert(fv[k]);
+        const i2 = ensureVert(fv[k + 1]);
+        idx.push(i0, i1, i2);
+      }
+    }
+
+    this.scalpOrigVerts = new Int32Array(origVerts);
+    this.scalpPosAttr = new THREE.BufferAttribute(new Float32Array(pos), 3);
+    this.scalpPosAttr.setUsage(THREE.DynamicDrawUsage);
+    this.scalpNormAttr = new THREE.BufferAttribute(new Float32Array(norm), 3);
+    this.scalpNormAttr.setUsage(THREE.DynamicDrawUsage);
+
+    this.scalpGeo.setAttribute('position', this.scalpPosAttr);
+    this.scalpGeo.setAttribute('normal', this.scalpNormAttr);
+    this.scalpGeo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2));
+    this.scalpGeo.setAttribute('aScalpAlpha', new THREE.BufferAttribute(new Float32Array(alphaAttr), 1));
+    this.scalpGeo.setAttribute('aPartShadow', new THREE.BufferAttribute(new Float32Array(partShdAttr), 1));
+    this.scalpGeo.setIndex(idx);
+    this.scalpGeo.computeBoundingSphere();
+  }
+
+  private syncPaintedScalpToLiveShell(shell: MeshShell): void {
+    if (!this.scalpPosAttr || !this.scalpNormAttr) return;
+    const orig = this.scalpOrigVerts;
+    const count = orig.length;
+    if (count === 0) return;
+
+    const pArr = this.scalpPosAttr.array as Float32Array;
+    const nArr = this.scalpNormAttr.array as Float32Array;
+    const verts = shell.verts;
+    const vNorms = shell.vNorms;
+
+    for (let k = 0; k < count; k++) {
+      const oi = orig[k];
+      const oi3 = oi * 3;
+      const k3 = k * 3;
+      const nx = vNorms[oi3];
+      const ny = vNorms[oi3 + 1];
+      const nz = vNorms[oi3 + 2];
+      const v = verts[oi];
+      pArr[k3] = v.x + nx * 0.14;
+      pArr[k3 + 1] = v.y + ny * 0.14;
+      pArr[k3 + 2] = v.z + nz * 0.14;
+      nArr[k3] = nx;
+      nArr[k3 + 1] = ny;
+      nArr[k3 + 2] = nz;
+    }
+
+    this.scalpPosAttr.needsUpdate = true;
+    this.scalpNormAttr.needsUpdate = true;
   }
 
   private buildCraniumBasis(
@@ -595,7 +1010,7 @@ export class Chanel2KHairPbr3D {
     bz: number
   ): HeadFrame3D {
     const cx = (lx + rx + fx + bx) * 0.25;
-    const cy = (lx * 0 + ly + ry + fy + by) * 0.25;
+    const cy = (ly + ry + fy + by) * 0.25;
     const cz = (lz + rz + fz + bz) * 0.25;
 
     let rX = rx - lx;
@@ -692,39 +1107,6 @@ export class Chanel2KHairPbr3D {
       }
     }
 
-    let chinY = 102.5;
-    let foreheadZ = 25.0;
-    let minChinY = 1e9;
-    let maxForeZ = -1e9;
-    for (let i = 0; i < V; i++) {
-      const rx = shell.restX[i];
-      const ry = shell.restY[i];
-      const rz = shell.restZ[i];
-      if (ry < 94) continue;
-      if (Math.abs(rx) < 8 && rz > 10 && ry < 120 && ry < minChinY) minChinY = ry;
-      if (Math.abs(rx) < 10 && ry > 150 && ry < 166 && rz > maxForeZ) maxForeZ = rz;
-    }
-    if (minChinY < 1e8) chinY = minChinY;
-    if (maxForeZ > -1e8) foreheadZ = maxForeZ;
-
-    const fitRx = clamp((maxX - minX) * 0.5, 22.0, 32.0);
-    const fitCy = clamp(maxY - 37.0, 134.0, 147.0);
-    const fitRy = clamp(maxY - fitCy, 32.0, 41.0);
-    const fitCz = clamp((maxZ + minZ) * 0.5, -12.0, -2.0);
-    const fitRzFront = clamp(maxZ - fitCz, 27.0, 38.0);
-    const fitRzBack = clamp(fitCz - minZ, 29.0, 41.0);
-    this.skullFit = {
-      cy: fitCy,
-      cz: fitCz,
-      rx: fitRx,
-      ry: fitRy,
-      rzFront: fitRzFront,
-      rzBack: fitRzBack,
-      chinY,
-      foreheadZ,
-      isRemesh2K: maxY < 177.5 || fitRx < 26.8,
-    };
-
     this.anchorIdx = [iTop, iLeft, iRight, iFront, iBack];
     const restBasis = this.buildCraniumBasis(
       shell.restX[iTop],
@@ -782,19 +1164,72 @@ export class Chanel2KHairPbr3D {
     };
   }
 
-  /**
-   * Builds the full sculpted 3D Chanel 2K hair geometry directly traced over the scanned mold landmarks:
-   * - Tier 0: Fibrous anatomical root-to-crown under-shell (zero bald scalp gaps, clears both ears)
-   * - Tier 1: Exact mold-traced front-left arched cascade + broad diagonal right sweeping bangs
-   * - Tier 2: ±15° / ±30° side-temple bridge ribbons sweeping continuously behind both ears
-   * - Tier 3: Chin-length rounded bob bell curtains (left & right behind ears, curling softly inward)
-   * - Tier 4: Full procedural 360° back-of-head crown, occiput, nape tuck & outer glossy hero locks
-   */
-  private rebuildGeometry(volume: number, scannedOverlay?: ScannedHairOverlayV2 | null): void {
-    const fit = this.skullFit;
-    const vol = clamp(volume, 0, 1);
+  private uploadPassToGeometry(
+    buf: MeshPassBuffers,
+    geo: THREE.BufferGeometry,
+    wireGeo?: THREE.BufferGeometry
+  ): LivePassData {
+    const vertCount = buf.pos.length / 3;
+    const restLocalPos = new Float32Array(buf.pos);
+    const restLocalNorm = new Float32Array(buf.norm);
+    const restLocalTan = new Float32Array(buf.tan);
+    const swayWeights = new Float32Array(buf.sway);
+    const strandPhases = new Float32Array(buf.phase);
 
-    // Extract landmark targets from scanned hair mold (or exact portrait defaults)
+    const posAttr = new THREE.BufferAttribute(new Float32Array(buf.pos), 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    const normAttr = new THREE.BufferAttribute(new Float32Array(buf.norm), 3);
+    normAttr.setUsage(THREE.DynamicDrawUsage);
+    const tanAttr = new THREE.BufferAttribute(new Float32Array(buf.tan), 3);
+    tanAttr.setUsage(THREE.DynamicDrawUsage);
+
+    geo.setAttribute('position', posAttr);
+    geo.setAttribute('normal', normAttr);
+    geo.setAttribute('aHairTangent', tanAttr);
+    geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(buf.uv), 2));
+    geo.setAttribute('aLayerAO', new THREE.BufferAttribute(new Float32Array(buf.ao), 1));
+    geo.setAttribute('aStrandSeed', new THREE.BufferAttribute(new Float32Array(buf.seed), 1));
+    geo.setAttribute('aRootFade', new THREE.BufferAttribute(new Float32Array(buf.rootFade), 1));
+    geo.setAttribute('aAlphaScale', new THREE.BufferAttribute(new Float32Array(buf.alphaScale), 1));
+    geo.setIndex(buf.idx);
+    geo.computeBoundingSphere();
+
+    if (wireGeo) {
+      wireGeo.setAttribute('position', posAttr);
+      wireGeo.setIndex(buf.wire);
+    }
+
+    return {
+      vertCount,
+      restLocalPos,
+      restLocalNorm,
+      restLocalTan,
+      swayWeights,
+      strandPhases,
+      posAttr,
+      normAttr,
+      tanAttr,
+    };
+  }
+
+  /**
+   * Builds the Industry-Standard 3-Tier Hair Groom over Layer 0 Painted Scalp:
+   * - Layer 1 (`volBuf`): Recessed watertight inner blockout shell (`-1.4u` strictly INSIDE Layer 2,
+   *   so Layer 2 cards NEVER clip into it! Uses parted planar UVs at top to eliminate pinwheel star!)
+   * - Layer 2 (`heroBuf`): 3 concentric tiers of curved, skull-hugging Hair Cards (Base Clumps ->
+   *   Mid Hero Sculpting -> Outer Glossy Sheen) with **78% Unified Head-Dome Normal Blending** and
+   *   3D Euclidean crown-whorl rooting (100% continuous back coverage at `theta = +-PI` — ZERO gap!)
+   * - Layer 3 (`motionBuf`): Lightweight translucent motion-point tips & outer flyaways!
+   */
+  private rebuildLayers123(
+    fit: HeadHairFitMap,
+    volume: number,
+    partTheta: number,
+    scannedOverlay?: ScannedHairOverlayV2 | null
+  ): void {
+    const vol = clamp(volume, 0, 1);
+    const volScale = 1.0 + (vol - 0.58) * 0.18;
+
     const lmMap = new Map<string, { x: number; y: number }>();
     if (scannedOverlay?.hairLandmarks && scannedOverlay.hairLandmarks.length > 0) {
       const ws = scannedOverlay.worldScale;
@@ -809,184 +1244,69 @@ export class Chanel2KHairPbr3D {
     }
 
     const lmApex = lmMap.get('hairCrownApex');
-    const lmPart = lmMap.get('hairPartRoot');
-    const lmVolMidR = lmMap.get('hairVolumeMidRight');
-    const lmVolMidL = lmMap.get('hairVolumeMidLeft');
     const lmVolLowR = lmMap.get('hairVolumeLowRight');
     const lmVolLowL = lmMap.get('hairVolumeLowLeft');
     const lmBobTipR = lmMap.get('hairBobTipRight');
     const lmBobTipL = lmMap.get('hairBobTipLeft');
-    const lmNeckInR = lmMap.get('hairNeckInnerRight');
-    const lmNeckInL = lmMap.get('hairNeckInnerLeft');
 
-    const crownTopTarget = lmApex ? clamp(lmApex.y, fit.cy + fit.ry + 3.5, fit.cy + fit.ry + 10.5) : fit.cy + fit.ry + 6.8;
-    const baseLoft = clamp(crownTopTarget - (fit.cy + fit.ry) + (vol - 0.58) * 3.8, 3.8, 10.2);
+    const baseLoft = clamp(
+      (lmApex ? clamp(lmApex.y - fit.crownTopY, 3.6, 7.6) : 5.4) + (vol - 0.58) * 2.6,
+      3.2,
+      7.8
+    );
 
-    // Off-center part on viewer's left (-X), matching mold exact part u ≈ 0.422
-    const partX = lmPart ? clamp(lmPart.x, -10.5, -3.5) : -6.4;
-    const partTheta = clamp(Math.atan2(partX, fit.rzFront * 0.65), -0.44, -0.14);
-
-    // Exact bell width & bob chin-tip drop from mold landmarks
     const sideTipY =
       lmBobTipR && lmBobTipL
-        ? clamp((lmBobTipR.y + lmBobTipL.y) * 0.5, fit.chinY - 4.0, fit.chinY + 8.0)
-        : fit.chinY + 2.5;
-    const napeCenterY =
-      lmNeckInR && lmNeckInL
-        ? clamp(Math.max(sideTipY + 2.5, (lmNeckInR.y + lmNeckInL.y) * 0.5 + 3.0), fit.chinY + 3.5, fit.chinY + 12.0)
-        : fit.chinY + 6.5;
-    const moldMaxSideX =
-      lmVolLowR && lmVolLowL && lmVolMidR && lmVolMidL
+        ? clamp((lmBobTipR.y + lmBobTipL.y) * 0.5, fit.chinY - 1.5, fit.chinY + 6.5)
+        : fit.chinY + 2.4;
+    const napeCenterY = clamp(sideTipY + 4.4, fit.chinY + 5.0, fit.napeY + 4.0);
+    const maxBellX =
+      lmVolLowR && lmVolLowL
         ? clamp(
-            (Math.abs(lmVolLowR.x) +
-              Math.abs(lmVolLowL.x) +
-              Math.abs(lmVolMidR.x) +
-              Math.abs(lmVolMidL.x)) *
-              0.25,
-            fit.rx + 4.5,
-            fit.rx + 12.5
-          )
-        : fit.rx + 8.4;
-    const moldTipX =
+            (Math.abs(lmVolLowR.x) + Math.abs(lmVolLowL.x)) * 0.5,
+            fit.skullRx + 5.8,
+            fit.skullRx + 10.4
+          ) * volScale
+        : (fit.skullRx + 8.0) * volScale;
+    const tipBellX =
       lmBobTipR && lmBobTipL
-        ? clamp((Math.abs(lmBobTipR.x) + Math.abs(lmBobTipL.x)) * 0.5, fit.rx - 2.5, fit.rx + 6.5)
-        : fit.rx + 1.2;
+        ? clamp((Math.abs(lmBobTipR.x) + Math.abs(lmBobTipL.x)) * 0.5, fit.skullRx - 0.8, fit.skullRx + 4.4) *
+          volScale
+        : (fit.skullRx + 1.8) * volScale;
 
-    // Anatomical skull helper matching the active head shell
-    const skullPt = (theta: number, phi: number, loft: number): Pt3 => {
-      const sinT = Math.sin(theta);
-      const cosT = Math.cos(theta);
-      const absT = Math.abs(theta > Math.PI ? theta - Math.PI * 2 : theta);
-      const backMask = smoothstep(1.65, 2.75, absT);
-      const maxPolar = evalHairlineMaxPolar(absT);
-      const polar = phi * maxPolar;
-      const sinP = Math.sin(polar);
-      const cosP = Math.cos(polar);
-      const lowerTaper = smoothstep(0.68, 1.0, phi);
-      const sidePinch = 1.0 - lowerTaper * (0.05 + 0.14 * backMask);
-      const rzBase =
-        cosT >= 0 ? fit.rzFront : fit.rzBack * (1.0 - lowerTaper * 0.12 * backMask);
-      const rx = fit.rx + Math.sin(phi * Math.PI) * 0.8 + loft * 0.92;
-      const ry = fit.ry + loft * (0.88 - 0.18 * phi);
-      const rz = rzBase + loft * (cosT >= 0 ? 0.78 : 0.95);
-      return {
-        x: sinT * sinP * rx * sidePinch,
-        y: fit.cy + cosP * ry,
-        z: fit.cz + cosT * sinP * rz,
-      };
+    const volBuf = createEmptyBuffers();
+    const heroBuf = createEmptyBuffers();
+    const motionBuf = createEmptyBuffers();
+
+    // Smooth asymmetric Chanel crown profile (periodic wrapAngle -> ZERO discontinuity at back!)
+    const evalCrownLoft = (theta: number, phi: number): number => {
+      const t = wrapAngle(theta);
+      const dPart = wrapAngle(t - partTheta);
+      const partDip = Math.exp(-Math.pow(dPart / 0.16, 2)) * 1.35 * smoothstep(0.06, 0.28, phi);
+      const rightSwell =
+        Math.exp(-Math.pow(wrapAngle(t - 0.36) / 0.68, 2)) *
+        2.25 *
+        smoothstep(0.04, 0.36, phi) *
+        smoothstep(1.15, 0.55, phi);
+      const leftSlope =
+        Math.exp(-Math.pow(wrapAngle(t + 0.72) / 0.58, 2)) * 0.55 * smoothstep(0.08, 0.38, phi);
+      return Math.max(1.1, baseLoft * (0.94 - 0.12 * phi) + rightSwell + leftSlope - partDip);
     };
 
-    // Ear clearance helper: guarantees side curtains tuck cleanly BEHIND protruding ears
-    // while keeping front bangs/temples smoothly arched over & around the ear helix!
-    const enforceBehindEarClearance = (p: Pt3, behindEar: boolean): Pt3 => {
-      const ax = Math.abs(p.x);
-      if (!behindEar) return p;
-      if (ax > fit.rx - 5.0 && p.y < fit.cy + 4.5 && p.y > fit.cy - 22.0 && p.z > -9.0 && p.z < 6.5) {
-        const earW =
-          smoothstep(fit.rx - 5.0, fit.rx - 0.5, ax) *
-          smoothstep(fit.cy + 4.5, fit.cy - 2.0, p.y) *
-          smoothstep(fit.cy - 22.0, fit.cy - 14.0, p.y);
-        return {
-          x: p.x + Math.sign(p.x) * earW * 2.2,
-          y: p.y,
-          z: Math.min(p.z, lerp(p.z, -7.8, earW)),
-        };
-      }
-      return p;
-    };
-
-    const posList: number[] = [];
-    const normList: number[] = [];
-    const tanList: number[] = [];
-    const uvList: number[] = [];
-    const aoList: number[] = [];
-    const seedList: number[] = [];
-    const swayList: number[] = [];
-    const idxList: number[] = [];
-    const wireList: number[] = [];
-
-    // =========================================================================
-    // 0. FIBROUS ANATOMICAL ROOT-TO-CROWN UNDER-SHELL (ZERO BALD SCALP GAPS!)
-    //    Hugs the skull tightly beneath the sculpted ribbons, arches OVER & BEHIND
-    //    both ears cleanly, and uses Strip 0 combed micro-fiber PBR texture.
-    // =========================================================================
-    {
-      const nTheta = 36;
-      const nPhi = 12;
-      const baseV = posList.length / 3;
-      const uStart = 0.02;
-      const uEnd = 0.23;
-
-      for (let ip = 0; ip <= nPhi; ip++) {
-        const phi = lerp(0.04, 0.94, ip / nPhi);
-        for (let it = 0; it <= nTheta; it++) {
-          const tFrac = it / nTheta;
-          const theta = tFrac * Math.PI * 2 - Math.PI;
-          const absT = Math.abs(theta);
-          // Slight natural crown lift, tapering tight to scalp at hairline so roots melt naturally
-          const edgeTuck = 1.0 - smoothstep(0.65, 0.96, phi);
-          const localLoft = 1.2 + (baseLoft * 0.52) * edgeTuck;
-          let p = skullPt(theta, phi, localLoft);
-
-          // Keep ear helix cleanly uncovered by lifting hairline slightly over ear pocket
-          if (absT > 1.15 && absT < 1.75 && phi > 0.72) {
-            const earArch = Math.exp(-Math.pow((absT - 1.46) / 0.22, 2)) * smoothstep(0.72, 0.94, phi);
-            p.y += earArch * 4.5;
-            p.z -= earArch * 2.5;
-          }
-
-          const nxRaw = p.x;
-          const nyRaw = p.y - fit.cy;
-          const nzRaw = p.z - fit.cz;
-          const nl = Math.hypot(nxRaw, nyRaw, nzRaw) || 1;
-          const nx = nxRaw / nl;
-          const ny = nyRaw / nl;
-          const nz = nzRaw / nl;
-
-          // Tangent flowing downward from crown toward hairline along meridian
-          const pNext = skullPt(theta, Math.min(0.98, phi + 0.05), localLoft);
-          let tx = pNext.x - p.x;
-          let ty = pNext.y - p.y;
-          let tz = pNext.z - p.z;
-          const tl = Math.hypot(tx, ty, tz) || 1;
-          tx /= tl;
-          ty /= tl;
-          tz /= tl;
-
-          posList.push(p.x, p.y, p.z);
-          normList.push(nx, ny, nz);
-          tanList.push(tx, ty, tz);
-
-          // Tile silky fiber Strip 0 seamlessly around crown (v stays in dense 0.04..0.68 range)
-          const tileU = lerp(uStart, uEnd, (tFrac * 8.0) % 1.0);
-          uvList.push(tileU, lerp(0.04, 0.66, ip / nPhi));
-          aoList.push(lerp(0.62, 0.42, smoothstep(0.4, 1.0, phi)));
-          seedList.push(0.45);
-          swayList.push(0.0);
-        }
-      }
-
-      const rowStride = nTheta + 1;
-      for (let ip = 0; ip < nPhi; ip++) {
-        for (let it = 0; it < nTheta; it++) {
-          const a = baseV + ip * rowStride + it;
-          const b = a + 1;
-          const c = a + rowStride;
-          const d = c + 1;
-          idxList.push(a, c, b, b, c, d);
-        }
-      }
-    }
-
-    // Helper: tessellate a sculpted 3D convex-arched hair ribbon into the BufferGeometry
-    const addSculptedRibbon = (spec: RibbonSpec) => {
+    // Helper: Industry-standard curved hair card builder with **78% Unified Head-Dome Normal Blending**
+    // so overlapping hair cards shade seamlessly as ONE silky sculpted volume (ZERO harsh card edges!)
+    const addHairCard = (spec: RibbonSpec) => {
+      const target = spec.layer === 'motion' ? motionBuf : heroBuf;
       const nLen = spec.nLen ?? 16;
       const nCross = spec.nCross ?? 5;
       const curve = sampleSmoothCurve(spec.pts, nLen);
-      const baseV = posList.length / 3;
+      const baseV = target.pos.length / 3;
 
       const uMin = spec.stripIdx * 0.25 + 0.008;
       const uMax = (spec.stripIdx + 1) * 0.25 - 0.008;
+      const strandPhase = spec.phase ?? spec.seed * Math.PI * 2;
+      const rootFade = spec.rootFade ?? 0.0;
+      const alphaScale = spec.alphaScale ?? 1.0;
 
       for (let i = 0; i < nLen; i++) {
         const tv = i / (nLen - 1);
@@ -994,7 +1314,6 @@ export class Chanel2KHairPbr3D {
         const pPrev = curve[Math.max(0, i - 1)];
         const pNext = curve[Math.min(nLen - 1, i + 1)];
 
-        // Hair flow tangent T (root -> tip)
         let tx = pNext.x - pPrev.x;
         let ty = pNext.y - pPrev.y;
         let tz = pNext.z - pPrev.z;
@@ -1003,16 +1322,14 @@ export class Chanel2KHairPbr3D {
         ty /= tl;
         tz /= tl;
 
-        // Outward radial normal from skull center orthogonalized against tangent T
         let ox = p.x;
-        let oy = (p.y - (fit.cy - 4.0)) * 0.85;
+        let oy = (p.y - (fit.cy - 4.0)) * 0.88;
         let oz = p.z - fit.cz;
         const ol = Math.hypot(ox, oy, oz) || 1;
         ox /= ol;
         oy /= ol;
         oz /= ol;
 
-        // Side width axis B = normalize(cross(T, Out))
         let bx = ty * oz - tz * oy;
         let by = tz * ox - tx * oz;
         let bz = tx * oy - ty * ox;
@@ -1021,7 +1338,6 @@ export class Chanel2KHairPbr3D {
         by /= bl;
         bz /= bl;
 
-        // True orthogonal surface normal N = normalize(cross(B, T))
         let nx = by * tz - bz * ty;
         let ny = bz * tx - bx * tz;
         let nz = bx * ty - by * tx;
@@ -1030,7 +1346,6 @@ export class Chanel2KHairPbr3D {
         ny /= nl;
         nz /= nl;
 
-        // Optional gentle organic twist along ribbon length
         if (spec.twistTip) {
           const ang = spec.twistTip * smoothstep(0.15, 1.0, tv);
           const ca = Math.cos(ang);
@@ -1049,41 +1364,58 @@ export class Chanel2KHairPbr3D {
           nz = nnz;
         }
 
-        // Variable anatomical width: narrow at root, full body through mid, graceful taper to tip
         const halfW =
-          tv < 0.45
-            ? lerp(spec.wRoot, spec.wMid, smoothstep(0.0, 0.45, tv))
-            : lerp(spec.wMid, spec.wTip, smoothstep(0.45, 1.0, tv));
-        const archAmp = spec.arch * Math.sin(clamp(tv, 0.06, 0.96) * Math.PI);
+          tv < 0.40
+            ? lerp(spec.wRoot, spec.wMid, smoothstep(0.0, 0.40, tv))
+            : lerp(spec.wMid, spec.wTip, smoothstep(0.40, 1.0, tv));
+        // Conform card curvature tightly around skull/bell radius so edges NEVER dip inward through Layer 1!
+        const skullR = Math.max(24, Math.hypot(p.x, p.y - fit.cy, p.z - fit.cz));
+        const chordSag = (halfW * halfW) / (2.0 * skullR);
+        const archAmp = spec.arch * Math.sin(clamp(tv, 0.04, 0.96) * Math.PI) + chordSag * 0.72;
 
         for (let j = 0; j < nCross; j++) {
           const uFrac = j / (nCross - 1);
-          const s = uFrac * 2.0 - 1.0; // -1 .. +1 across ribbon width
-          // Convex parabolic arch across cross-section gives genuine 3D sculpted volume!
-          const archOffset = (1.0 - s * s) * archAmp;
+          const s = uFrac * 2.0 - 1.0;
+          // Parabolic outward arch lifts center AND keeps outer edges above inner volume!
+          const archOffset = (1.0 - s * s) * archAmp - s * s * chordSag * 0.25;
 
           const vx = p.x + bx * (s * halfW) + nx * archOffset;
           const vy = p.y + by * (s * halfW) + ny * archOffset;
           const vz = p.z + bz * (s * halfW) + nz * archOffset;
 
-          // Curved smooth normal fanning gently across ribbon cross-section
-          const fan = s * 0.42;
-          let vnx = nx + bx * fan;
-          let vny = ny + by * fan;
-          let vnz = nz + bz * fan;
+          // INDUSTRY SECRET: Unified Head-Dome Normal Transfer (78% smooth dome normal + 22% local card normal!)
+          // Makes all 100+ hair cards shade seamlessly as ONE cohesive sculpted silky hairstyle!
+          const dnx = vx;
+          const dny = (vy - (fit.cy - 4.0)) * 0.90;
+          const dnz = vz - fit.cz;
+          const dnl = Math.hypot(dnx, dny, dnz) || 1;
+          const domeNx = dnx / dnl;
+          const domeNy = dny / dnl;
+          const domeNz = dnz / dnl;
+
+          const localNx = nx + bx * (s * 0.30);
+          const localNy = ny + by * (s * 0.30);
+          const localNz = nz + bz * (s * 0.30);
+          const lnl = Math.hypot(localNx, localNy, localNz) || 1;
+
+          let vnx = lerp(localNx / lnl, domeNx, 0.78);
+          let vny = lerp(localNy / lnl, domeNy, 0.78);
+          let vnz = lerp(localNz / lnl, domeNz, 0.78);
           const vnl = Math.hypot(vnx, vny, vnz) || 1;
           vnx /= vnl;
           vny /= vnl;
           vnz /= vnl;
 
-          posList.push(vx, vy, vz);
-          normList.push(vnx, vny, vnz);
-          tanList.push(tx, ty, tz);
-          uvList.push(lerp(uMin, uMax, uFrac), tv);
-          // Subtle darker crevices on outer ribbon edges & inner depth tiers
-          aoList.push(spec.layerAO * (1.0 - s * s * 0.10));
-          seedList.push(spec.seed);
-          swayList.push(spec.swayW * Math.pow(tv, 1.45));
+          target.pos.push(vx, vy, vz);
+          target.norm.push(vnx, vny, vnz);
+          target.tan.push(tx, ty, tz);
+          target.uv.push(lerp(uMin, uMax, uFrac), tv);
+          target.ao.push(spec.layerAO * (1.0 - s * s * 0.06));
+          target.seed.push(spec.seed);
+          target.sway.push(spec.swayW * Math.pow(tv, 1.45));
+          target.phase.push(strandPhase);
+          target.rootFade.push(rootFade);
+          target.alphaScale.push(alphaScale);
         }
       }
 
@@ -1093,592 +1425,614 @@ export class Chanel2KHairPbr3D {
           const b = a + 1;
           const c = a + nCross;
           const d = c + 1;
-          idxList.push(a, c, b, b, c, d);
+          target.idx.push(a, c, b, b, c, d);
         }
-        // Clean wireframe along ribbon center spine & borders
-        const leftA = baseV + i * nCross;
-        const leftC = leftA + nCross;
-        const rightA = baseV + i * nCross + (nCross - 1);
-        const rightC = rightA + nCross;
-        wireList.push(leftA, leftC, rightA, rightC);
+        if (spec.layer === 'hero') {
+          const leftA = baseV + i * nCross;
+          const leftC = leftA + nCross;
+          const rightA = baseV + i * nCross + (nCross - 1);
+          const rightC = rightA + nCross;
+          target.wire.push(leftA, leftC, rightA, rightC);
+        }
       }
     };
 
-    const ribbons: RibbonSpec[] = [];
-    const volScale = 1.0 + (vol - 0.58) * 0.22;
-    const frontLoft = clamp(baseLoft * 0.62, 2.2, 4.8);
-
-    // Helper for smooth skull-hugging forehead/temple points (guarantees ZERO floating loops or horns!)
-    const foreheadPt = (theta: number, phi: number, loftAdd: number): Pt3 =>
-      skullPt(theta, phi, frontLoft + loftAdd);
-
     // =========================================================================
-    // 1. MOLD-TRACED HERO FRONT-RIGHT SWEEPING DIAGONAL BANGS (+X side)
-    //    Hugs the exact curved crown dome from the off-center part, glides smoothly
-    //    diagonally across the forehead above the right brow, and tucks behind the ear!
+    // LAYER 1: RECESSED WATERTIGHT 360° INNER VOLUME BLOCKOUT SHELL (`volBuf`)
+    //   - Strictly INSET (`-1.4u`) inside Layer 2's hair cards so cards NEVER clip through!
+    //   - Sealed closed at crown apex (`phi = 0`, ZERO bald hole!)
+    //   - Parted planar crown UVs (ZERO umbrella pinwheel star on top!)
+    //   - Pulls slightly behind forehead hairline so NO hard dark crease line appears on forehead!
     // =========================================================================
-    const rightBangLayers = [
-      // Main lush outer sweeping bang ribbon (glossy diagonal sweep across right forehead)
-      {
-        phiStart: 0.42,
-        loftAdd: 1.0,
-        thMid: 0.34,
-        phiMid: 0.86,
-        thTurn: 0.86,
-        endX: fit.rx + 2.2,
-        endY: fit.cy - 6.0,
-        endZ: -4.5,
-        wRoot: 4.8,
-        wMid: 8.6,
-        wTip: 3.8,
-        arch: 1.05,
-        strip: 2 as const,
-        ao: 1.0,
-      },
-      // Inner lower diagonal forehead edge sweep (clean diagonal hairline arch above right brow)
-      {
-        phiStart: 0.60,
-        loftAdd: 0.55,
-        thMid: 0.28,
-        phiMid: 0.96,
-        thTurn: 0.80,
-        endX: fit.rx + 1.0,
-        endY: fit.cy - 2.5,
-        endZ: 0.5,
-        wRoot: 4.2,
-        wMid: 6.8,
-        wTip: 2.5,
-        arch: 0.80,
-        strip: 2 as const,
-        ao: 0.96,
-      },
-      // Upper-mid crown sweeping layer bridging smoothly from high part over right temple behind ear
-      {
-        phiStart: 0.22,
-        loftAdd: 1.35,
-        thMid: 0.46,
-        phiMid: 0.72,
-        thTurn: 1.02,
-        endX: fit.rx + 4.4,
-        endY: fit.cy - 11.5,
-        endZ: -8.8,
-        wRoot: 5.4,
-        wMid: 9.8,
-        wTip: 5.0,
-        arch: 1.15,
-        strip: 1 as const,
-        ao: 0.98,
-      },
-      // Mid-forehead layered sheen lock (adds glossy layered depth along diagonal right sweep)
-      {
-        phiStart: 0.32,
-        loftAdd: 1.20,
-        thMid: 0.40,
-        phiMid: 0.79,
-        thTurn: 0.94,
-        endX: fit.rx + 3.4,
-        endY: fit.cy - 8.5,
-        endZ: -6.5,
-        wRoot: 4.6,
-        wMid: 7.8,
-        wTip: 3.4,
-        arch: 0.95,
-        strip: 2 as const,
-        ao: 0.98,
-      },
-      // Fine delicate tapered inner forehead wisp along the diagonal edge
-      {
-        phiStart: 0.68,
-        loftAdd: 1.25,
-        thMid: 0.24,
-        phiMid: 0.98,
-        thTurn: 0.72,
-        endX: fit.rx - 2.5,
-        endY: fit.cy + 1.0,
-        endZ: 9.5,
-        wRoot: 2.6,
-        wMid: 3.8,
-        wTip: 1.2,
-        arch: 0.65,
-        strip: 3 as const,
-        ao: 0.95,
-      },
-    ];
+    {
+      const nU = 64;
+      const nV = 20;
+      const inset = 1.45; // sits strictly beneath Layer 2 hair cards!
+      const apexPt = fit.sampleRawPolar(partTheta, 0.002, Math.max(0.7, baseLoft * 0.72));
 
-    for (let i = 0; i < rightBangLayers.length; i++) {
-      const b = rightBangLayers[i];
-      const p0 = foreheadPt(partTheta - 0.04, b.phiStart, b.loftAdd * 0.45);
-      const p1 = foreheadPt(lerp(partTheta, b.thMid, 0.55), lerp(b.phiStart, b.phiMid, 0.46), b.loftAdd * 0.90);
-      const p2 = foreheadPt(b.thMid, b.phiMid, b.loftAdd * 1.05);
-      // Slight gentle downward sweep past brow tail hugging curved temple
-      const p3 = foreheadPt(b.thTurn, Math.min(1.04, b.phiMid + 0.14), b.loftAdd * 0.85);
-      p3.y -= 4.2;
-      const p4 = enforceBehindEarClearance(
-        {
-          x: lerp(p3.x, b.endX * volScale, 0.62),
-          y: lerp(p3.y, b.endY, 0.58),
-          z: lerp(p3.z, b.endZ, 0.58),
-        },
-        b.endZ < 0
-      );
-      const p5 = enforceBehindEarClearance(
-        {
-          x: b.endX * volScale,
-          y: b.endY,
-          z: b.endZ,
-        },
-        b.endZ < 0
-      );
+      const outerPts: Pt3[][] = [];
+      const outerAO: number[][] = [];
+      const outerSW: number[][] = [];
+      const outerPH: number[][] = [];
 
-      ribbons.push({
-        pts: [p0, p1, p2, p3, p4, p5],
-        wRoot: b.wRoot,
-        wMid: b.wMid * volScale,
-        wTip: b.wTip,
-        arch: b.arch,
-        stripIdx: b.strip,
-        layerAO: b.ao,
-        swayW: 0.24 + i * 0.04,
-        seed: 0.22 + i * 0.14,
-        nLen: 18,
-        nCross: 5,
-        twistTip: -0.14,
-      });
-    }
+      const innerPts: Pt3[][] = [];
+      const innerAO: number[][] = [];
+      const innerSW: number[][] = [];
+      const innerPH: number[][] = [];
 
-    // =========================================================================
-    // 2. MOLD-TRACED HERO FRONT-LEFT SLEEK TEMPLE SWEEP (-X side)
-    //    Hugs the curved crown dome from the part smoothly down along the left
-    //    forehead & temple hairline (covering any temple hairline seam cleanly!)
-    //    and flows seamlessly behind the left ear into the rounded bob!
-    // =========================================================================
-    const leftCascadeLayers = [
-      // Inner hairline-hugging left temple sweep (seals left temple hairline above ear cleanly!)
-      {
-        phiStart: 0.58,
-        loftAdd: 0.55,
-        thMid: -0.62,
-        phiMid: 0.94,
-        thTurn: -0.96,
-        endX: -(fit.rx + 1.0),
-        endY: fit.cy - 9.0,
-        endZ: -2.0,
-        wRoot: 4.4,
-        wMid: 7.4,
-        wTip: 3.2,
-        arch: 0.80,
-        strip: 2 as const,
-        ao: 0.96,
-      },
-      // Hero front-left sweeping lock framing outer left brow & cheekbone sleekly
-      {
-        phiStart: 0.42,
-        loftAdd: 1.00,
-        thMid: -0.68,
-        phiMid: 0.86,
-        thTurn: -1.04,
-        endX: -(fit.rx + 2.2),
-        endY: fit.cy - 13.5,
-        endZ: 1.5,
-        wRoot: 4.8,
-        wMid: 8.2,
-        wTip: 3.0,
-        arch: 1.05,
-        strip: 2 as const,
-        ao: 1.0,
-      },
-      // Upper-crown volumetric left sweep bridging part -> high left temple -> behind left ear
-      {
-        phiStart: 0.22,
-        loftAdd: 1.35,
-        thMid: -0.78,
-        phiMid: 0.72,
-        thTurn: -1.16,
-        endX: -(fit.rx + 4.4),
-        endY: fit.cy - 15.0,
-        endZ: -8.5,
-        wRoot: 5.4,
-        wMid: 9.6,
-        wTip: 4.8,
-        arch: 1.15,
-        strip: 1 as const,
-        ao: 0.98,
-      },
-      // Fine delicate front-left wisp framing outer left brow/cheek
-      {
-        phiStart: 0.64,
-        loftAdd: 1.25,
-        thMid: -0.66,
-        phiMid: 0.95,
-        thTurn: -0.98,
-        endX: -(fit.rx + 0.8),
-        endY: fit.cy - 14.5,
-        endZ: 4.8,
-        wRoot: 2.4,
-        wMid: 3.6,
-        wTip: 1.2,
-        arch: 0.65,
-        strip: 3 as const,
-        ao: 0.95,
-      },
-    ];
+      const meridianOuter: Pt3[][] = [];
+      const meridianInner: Pt3[][] = [];
+      const colBobF = new Float32Array(nU + 1);
+      const colTheta = new Float32Array(nU + 1);
 
-    for (let i = 0; i < leftCascadeLayers.length; i++) {
-      const l = leftCascadeLayers[i];
-      const p0 = foreheadPt(partTheta + 0.05, l.phiStart, l.loftAdd * 0.45);
-      const p1 = foreheadPt(lerp(partTheta, l.thMid, 0.56), lerp(l.phiStart, l.phiMid, 0.48), l.loftAdd * 0.90);
-      const p2 = foreheadPt(l.thMid, l.phiMid, l.loftAdd * 1.05);
-      const p3 = foreheadPt(l.thTurn, Math.min(1.04, l.phiMid + 0.14), l.loftAdd * 0.85);
-      p3.y -= 4.8;
-      const p4 = enforceBehindEarClearance(
-        {
-          x: lerp(p3.x, l.endX * volScale, 0.62),
-          y: lerp(p3.y, l.endY, 0.58),
-          z: lerp(p3.z, l.endZ, 0.58),
-        },
-        l.endZ < 0
-      );
-      const p5 = enforceBehindEarClearance(
-        {
-          x: l.endX * volScale,
-          y: l.endY,
-          z: l.endZ,
-        },
-        l.endZ < 0
-      );
-
-      ribbons.push({
-        pts: [p0, p1, p2, p3, p4, p5],
-        wRoot: l.wRoot,
-        wMid: l.wMid * volScale,
-        wTip: l.wTip,
-        arch: l.arch,
-        stripIdx: l.strip,
-        layerAO: l.ao,
-        swayW: 0.30 + i * 0.05,
-        seed: 0.35 + i * 0.16,
-        nLen: 18,
-        nCross: 5,
-        twistTip: 0.14,
-      });
-    }
-
-    // =========================================================================
-    // 3. ±15° & ±30° SIDE-TEMPLE BRIDGE RIBBONS (BOTH LEFT & RIGHT!)
-    //    Directly solves the gap seen in image_2ca844f8.png when turning ±15°..45°:
-    //    flows continuously from the upper crown over both temples and tucks
-    //    smoothly BEHIND both ears into the rounded bob curtains!
-    // =========================================================================
-    for (const sgn of [-1, 1] as const) {
-      const bridgeAngles = [0.68, 0.92, 1.15, 1.38];
-      for (let k = 0; k < bridgeAngles.length; k++) {
-        const th = sgn * bridgeAngles[k];
-        const pRoot = skullPt(lerp(partTheta, th, 0.32), 0.14 + k * 0.03, baseLoft * 0.96);
-        const pCrown = skullPt(lerp(partTheta, th, 0.72), 0.42, baseLoft * 1.02);
-        const pTemple = skullPt(th, 0.74, baseLoft * 0.92);
-        // Curve cleanly over & behind the ear!
-        const pBehindEar = enforceBehindEarClearance(
-          {
-            x: sgn * (fit.rx + 4.8 + k * 0.9) * volScale,
-            y: fit.cy - 4.0 - k * 2.5,
-            z: lerp(-4.5, -12.0, k / 3),
-          },
-          true
-        );
-        const pMidBob: Pt3 = {
-          x: sgn * (moldMaxSideX - 0.8 + k * 0.5) * volScale,
-          y: lerp(fit.cy - 12.0, sideTipY, 0.54),
-          z: lerp(-4.2, -13.5, k / 3),
-        };
-        const pTipBob: Pt3 = {
-          x: sgn * (moldTipX + 1.5 - k * 0.4) * volScale,
-          y: sideTipY + (3 - k) * 1.2,
-          z: lerp(-3.0, -13.0, k / 3),
-        };
-
-        ribbons.push({
-          pts: [pRoot, pCrown, pTemple, pBehindEar, pMidBob, pTipBob],
-          wRoot: 5.6,
-          wMid: 9.8 * volScale,
-          wTip: 4.8,
-          arch: 2.2,
-          stripIdx: k % 2 === 0 ? 1 : 2,
-          layerAO: 0.94 + (k % 2) * 0.04,
-          swayW: 0.62,
-          seed: hash01((sgn + 2) * 19.3 + k * 7.1),
-          nLen: 18,
-          nCross: 5,
-        });
-      }
-    }
-
-    // =========================================================================
-    // 4. FULL 360° PROCEDURAL ANATOMICAL CHANEL BOB CURTAINS (3 DEPTH TIERS)
-    //    Sweeps behind both ears (left & right rounded bells) and continues
-    //    seamlessly all the way across the back crown, occiput & nape!
-    // =========================================================================
-    const tiers = [
-      // Tier A: Deep inner shadow volume curtain (fills behind-jaw & nape with rich depth)
-      {
-        count: 24,
-        loftMul: 0.70,
-        flareAdd: -1.8,
-        tipDropOff: 2.8,
-        wRoot: 5.8,
-        wMid: 9.2,
-        wTip: 5.4,
-        arch: 1.5,
-        strip: 0 as const,
-        ao: 0.64,
-        sway: 0.55,
-      },
-      // Tier B: Plush mid-body rounded Chanel bell curtains (iconic curved-in bob silhouette!)
-      {
-        count: 30,
-        loftMul: 0.98,
-        flareAdd: 1.2,
-        tipDropOff: 0.0,
-        wRoot: 5.4,
-        wMid: 9.4,
-        wTip: 4.4,
-        arch: 2.3,
-        strip: 1 as const,
-        ao: 0.92,
-        sway: 0.78,
-      },
-      // Tier C: Outer silky sculpted hero locks & feathered razor-cut tips catching studio sheen
-      {
-        count: 22,
-        loftMul: 1.12,
-        flareAdd: 2.4,
-        tipDropOff: -1.4,
-        wRoot: 4.2,
-        wMid: 6.8,
-        wTip: 2.4,
-        arch: 2.0,
-        strip: 2 as const,
-        ao: 1.0,
-        sway: 0.92,
-      },
-      // Tier D: Delicate outer wispy flyaway strands breaking silhouette organically
-      {
-        count: 14,
-        loftMul: 1.18,
-        flareAdd: 3.2,
-        tipDropOff: -2.2,
-        wRoot: 2.4,
-        wMid: 3.8,
-        wTip: 1.4,
-        arch: 1.2,
-        strip: 3 as const,
-        ao: 0.98,
-        sway: 1.0,
-      },
-    ];
-
-    const thetaMin = 1.28; // starts cleanly right behind right ear
-    const thetaMax = Math.PI * 2 - 1.28; // wraps completely around 180° back to right behind left ear
-
-    for (let ti = 0; ti < tiers.length; ti++) {
-      const tier = tiers[ti];
-      for (let i = 0; i < tier.count; i++) {
-        const u = tier.count > 1 ? i / (tier.count - 1) : 0.5;
-        const jitter = (hash01(ti * 97.1 + i * 17.3) - 0.5) * (0.45 / tier.count);
-        const rawTheta = lerp(thetaMin, thetaMax, clamp(u + jitter, 0, 1));
-        const theta = rawTheta > Math.PI ? rawTheta - Math.PI * 2 : rawTheta;
+      for (let iu = 0; iu <= nU; iu++) {
+        const uFrac = iu / nU;
+        const theta = uFrac * Math.PI * 2 - Math.PI;
         const absT = Math.abs(theta);
-        const backMask = smoothstep(1.65, Math.PI, absT);
-        const sideBellMask = 1.0 - smoothstep(1.75, 2.55, absT);
+        colTheta[iu] = theta;
 
-        const seed = hash01(ti * 41.7 + i * 13.9);
-        const loftLocal = baseLoft * tier.loftMul * (0.94 + seed * 0.14);
+        const bobFactor = smoothstep(1.12, 1.56, absT);
+        colBobF[iu] = bobFactor;
+        const backMask = smoothstep(1.75, Math.PI, absT);
 
-        // Start cleanly from the off-center crown parting so top view looks 100% rooted & natural!
-        const rootTheta = lerp(partTheta, theta, 0.36 + backMask * 0.25);
-        const pRoot = skullPt(rootTheta, 0.08 + ti * 0.04, loftLocal * 0.92);
-        const pCrown = skullPt(lerp(rootTheta, theta, 0.65), 0.38, loftLocal * 1.02);
-        const pShoulder = enforceBehindEarClearance(
-          skullPt(theta, 0.68, loftLocal * (1.02 + sideBellMask * 0.12)),
-          absT < 1.85
+        // Recessed forehead edge stays comfortably behind Layer 2's bangs sweep!
+        const foreEdge = fit.clampEyeClearance(
+          fit.sampleSkull(theta, 0.84, 0.45),
+          3.4
         );
 
+        const pShoulder = fit.guideBehindEar(
+          fit.sampleSkull(theta, 0.66, Math.max(0.7, evalCrownLoft(theta, 0.66) - inset)),
+          absT < 1.92
+        );
         const rXZ = Math.hypot(pShoulder.x, pShoulder.z - fit.cz) || 1;
         const ux = pShoulder.x / rXZ;
         const uz = (pShoulder.z - fit.cz) / rXZ;
 
-        // Rounded bell swell outward at mid-jaw, then classic Chanel inward curl at the tips!
-        const baseSideFlare = clamp(moldMaxSideX - rXZ, 2.5, 11.5);
-        const midFlare =
-          (lerp(baseSideFlare, 5.2, backMask) + tier.flareAdd + (vol - 0.58) * 4.5) *
-          (0.92 + seed * 0.16);
-        const tipInward =
-          (lerp(moldTipX - rXZ, -1.8, backMask) + tier.flareAdd * 0.45 + (vol - 0.58) * 2.2) *
-          (0.92 + seed * 0.16);
+        const targetMidR = lerp(maxBellX - inset * 1.15, rXZ + 4.4 * volScale, backMask);
+        const targetTipR = lerp(tipBellX - inset * 0.85, rXZ - 2.2, backMask);
+        // Slightly shorter than Layer 2's feathered hem tips so bottom edge is 100% soft cards!
+        const lockDropY = lerp(sideTipY + 2.6, napeCenterY + 2.2, smoothstep(1.80, Math.PI, absT));
 
-        const lockDrop =
-          lerp(sideTipY, napeCenterY, smoothstep(1.80, Math.PI, absT)) +
-          tier.tipDropOff +
-          (seed - 0.5) * 3.4;
-
-        const pUpperDrape = enforceBehindEarClearance(
+        const bobUpper = fit.guideBehindEar(
           {
-            x: pShoulder.x + ux * (midFlare * 0.68),
-            y: lerp(pShoulder.y, lockDrop, 0.28),
-            z: pShoulder.z + uz * (midFlare * 0.68) - backMask * 0.6,
+            x: pShoulder.x + ux * (targetMidR - rXZ) * 0.62,
+            y: lerp(pShoulder.y, lockDropY, 0.30),
+            z: Math.min(absT < 1.68 ? fit.earBackZ + 0.8 : 1e9, pShoulder.z + uz * (targetMidR - rXZ) * 0.62),
           },
-          absT < 1.85
+          absT < 1.88
         );
-        const pMidDrape: Pt3 = {
-          x: pShoulder.x + ux * midFlare,
-          y: lerp(pShoulder.y, lockDrop, 0.60),
-          z: pShoulder.z + uz * midFlare - backMask * 1.0,
+        const bobMid: Pt3 = {
+          x: pShoulder.x + ux * (targetMidR - rXZ),
+          y: lerp(pShoulder.y, lockDropY, 0.64),
+          z: pShoulder.z + uz * (targetMidR - rXZ) - backMask * 0.8,
         };
-        const pTip: Pt3 = {
-          x: pShoulder.x + ux * tipInward,
-          y: lockDrop,
-          z: pShoulder.z + uz * (tipInward * 0.90) - backMask * 1.4,
+        const bobTip: Pt3 = {
+          x: pShoulder.x + ux * (targetTipR - rXZ),
+          y: lockDropY,
+          z: pShoulder.z + uz * ((targetTipR - rXZ) * 0.92) - backMask * 1.4,
         };
 
-        ribbons.push({
-          pts: [pRoot, pCrown, pShoulder, pUpperDrape, pMidDrape, pTip],
-          wRoot: tier.wRoot,
-          wMid: tier.wMid * volScale,
-          wTip: tier.wTip,
-          arch: tier.arch,
-          stripIdx: tier.strip,
-          layerAO: tier.ao * (0.94 + seed * 0.08),
-          swayW: tier.sway,
-          seed,
-          nLen: 16,
-          nCross: 5,
-        });
+        const pCrown1 = fit.sampleSkull(theta, 0.26, Math.max(0.7, evalCrownLoft(theta, 0.26) - inset));
+        const pCrown2 = fit.sampleSkull(theta, 0.50, Math.max(0.7, evalCrownLoft(theta, 0.50) - inset));
+
+        const p3: Pt3 = {
+          x: lerp(foreEdge.x, pShoulder.x, bobFactor),
+          y: lerp(foreEdge.y, pShoulder.y, bobFactor),
+          z: lerp(foreEdge.z, pShoulder.z, bobFactor),
+        };
+        const p4: Pt3 = {
+          x: lerp(foreEdge.x, bobUpper.x, bobFactor),
+          y: lerp(foreEdge.y, bobUpper.y, bobFactor),
+          z: lerp(foreEdge.z, bobUpper.z, bobFactor),
+        };
+        const p5: Pt3 = {
+          x: lerp(foreEdge.x, bobMid.x, bobFactor),
+          y: lerp(foreEdge.y, bobMid.y, bobFactor),
+          z: lerp(foreEdge.z, bobMid.z, bobFactor),
+        };
+        const p6: Pt3 = {
+          x: lerp(foreEdge.x, bobTip.x, bobFactor),
+          y: lerp(foreEdge.y, bobTip.y, bobFactor),
+          z: lerp(foreEdge.z, bobTip.z, bobFactor),
+        };
+
+        const colOuter = sampleSmoothCurve([apexPt, pCrown1, pCrown2, p3, p4, p5, p6], nV + 1);
+        colOuter[0] = apexPt;
+        meridianOuter.push(colOuter);
+
+        const colInner: Pt3[] = [];
+        for (let iv = 0; iv <= nV; iv++) {
+          const vf = iv / nV;
+          const op = colOuter[iv];
+          const thick = 2.8 * bobFactor * Math.sin(clamp((vf - 0.30) / 0.70, 0, 1) * Math.PI);
+          const rxI = op.x;
+          const rzI = op.z - fit.cz;
+          const rlI = Math.hypot(rxI, rzI) || 1;
+          colInner.push({
+            x: op.x - (rxI / rlI) * thick,
+            y: op.y,
+            z: op.z - (rzI / rlI) * thick,
+          });
+        }
+        meridianInner.push(colInner);
       }
+
+      const addVolGrid = (grid: Pt3[][], flip: boolean, aoBase: number) => {
+        const baseV = volBuf.pos.length / 3;
+        for (let iv = 0; iv <= nV; iv++) {
+          const vf = iv / nV;
+          for (let iu = 0; iu <= nU; iu++) {
+            const theta = colTheta[iu];
+            const bobF = colBobF[iu];
+            const p = grid[iu][iv];
+            const pV0 = grid[iu][Math.max(0, iv - 1)];
+            const pV1 = grid[iu][Math.min(nV, iv + 1)];
+
+            let tx = pV1.x - pV0.x;
+            let ty = pV1.y - pV0.y;
+            let tz = pV1.z - pV0.z;
+            const tl = Math.hypot(tx, ty, tz) || 1;
+            tx /= tl;
+            ty /= tl;
+            tz /= tl;
+
+            let nx = p.x;
+            let ny = (p.y - fit.cy) * 0.9;
+            let nz = p.z - fit.cz;
+            const nl = Math.hypot(nx, ny, nz) || 1;
+            nx = (nx / nl) * (flip ? -1 : 1);
+            ny = (ny / nl) * (flip ? -1 : 1);
+            nz = (nz / nl) * (flip ? -1 : 1);
+
+            // Smooth parted planar UV on top crown (ZERO umbrella star pinwheel!)
+            const uPlanar = (p.z - fit.cz) * 0.045 + 0.5;
+            const uRadial = (iu / nU) * 6.0;
+            const uFinal = lerp(uPlanar, uRadial, smoothstep(0.18, 0.45, vf));
+
+            const sway = bobF * (vf > 0.42 ? Math.pow((vf - 0.42) / 0.58, 1.55) * 0.68 : 0.0);
+
+            volBuf.pos.push(p.x, p.y, p.z);
+            volBuf.norm.push(nx, ny, nz);
+            volBuf.tan.push(tx, ty, tz);
+            volBuf.uv.push(uFinal, vf);
+            volBuf.ao.push(flip ? lerp(0.36, 0.50, vf) : aoBase * lerp(0.76, 0.92, vf));
+            volBuf.seed.push(0.45);
+            volBuf.sway.push(sway);
+            volBuf.phase.push(theta * 1.45);
+            volBuf.rootFade.push(0.0);
+            volBuf.alphaScale.push(1.0);
+          }
+        }
+        const rowStride = nU + 1;
+        for (let iv = 0; iv < nV; iv++) {
+          for (let iu = 0; iu < nU; iu++) {
+            const a = baseV + iv * rowStride + iu;
+            const b = a + 1;
+            const c = a + rowStride;
+            const d = c + 1;
+            if (flip) {
+              volBuf.idx.push(a, b, c, b, d, c);
+            } else {
+              volBuf.idx.push(a, c, b, b, c, d);
+            }
+          }
+        }
+      };
+
+      // Note: meridianOuter is indexed [iu][iv], pass directly to addVolGrid!
+      addVolGrid(meridianOuter, false, 0.88);
+      addVolGrid(meridianInner, true, 0.46);
+      void outerPts;
+      void outerAO;
+      void outerSW;
+      void outerPH;
+      void innerPts;
+      void innerAO;
+      void innerSW;
+      void innerPH;
     }
 
-    // Tessellate all sculpted ribbons into the shared GPU geometry
+    // =========================================================================
+    // LAYER 2: INDUSTRY-STANDARD CONCENTRIC LAYERED HAIR CARDS (`heroBuf`)
+    //   ZERO back-center wrap bug! Every single back/side card roots smoothly to
+    //   the 3D Euclidean crown whorl point (`whorlPt`) and drapes along its OWN
+    //   continuous azimuth across the ENTIRE 360° including dead-center back `theta = PI`!
+    // =========================================================================
+    const ribbons: RibbonSpec[] = [];
+
+    // 3D Euclidean crown parting line & back whorl points (NEVER affected by +-PI angle wrap!)
+    const partFrontPt = fit.sampleSkull(partTheta, 0.86, 0.85);
+    const partMidPt = fit.sampleSkull(partTheta, 0.44, evalCrownLoft(partTheta, 0.44) - 0.15);
+    const partApexPt = fit.sampleRawPolar(partTheta, 0.04, baseLoft * 0.96);
+    const whorlPt = fit.sampleRawPolar(Math.PI, 0.24, baseLoft * 0.94);
+
+    // Helper: builds a full continuous behind-ear & 360° back Chanel bob card at ANY rawTheta in [1.18 .. 2*PI-1.18]
+    const buildBackAndSideCard = (
+      rawTheta: number,
+      loftAdd: number,
+      flareAdd: number,
+      dropOffset: number,
+      wRoot: number,
+      wMid: number,
+      wTip: number,
+      arch: number,
+      stripIdx: 0 | 1 | 2 | 3,
+      layerAO: number,
+      swayW: number,
+      seed: number,
+      layer: 'hero' | 'motion',
+      alphaScale: number
+    ) => {
+      const theta = wrapAngle(rawTheta);
+      const absT = Math.abs(theta);
+      const backMask = smoothstep(1.65, Math.PI, absT);
+
+      // Root smoothly in 3D EUCLIDEAN SPACE between crown apex & back whorl (ZERO +-PI split!)
+      const pCrownTarget = fit.sampleSkull(theta, 0.36, evalCrownLoft(theta, 0.36) + loftAdd);
+      const rootAnchor = backMask > 0.35 ? whorlPt : partApexPt;
+      const p0: Pt3 = {
+        x: lerp(rootAnchor.x, pCrownTarget.x, 0.14),
+        y: lerp(rootAnchor.y, pCrownTarget.y, 0.10) + loftAdd * 0.45,
+        z: lerp(rootAnchor.z, pCrownTarget.z, 0.14),
+      };
+      const p1: Pt3 = {
+        x: lerp(rootAnchor.x, pCrownTarget.x, 0.56),
+        y: lerp(rootAnchor.y, pCrownTarget.y, 0.52) + loftAdd * 0.72,
+        z: lerp(rootAnchor.z, pCrownTarget.z, 0.56),
+      };
+
+      const p2 = fit.guideBehindEar(
+        fit.sampleSkull(theta, 0.64, evalCrownLoft(theta, 0.64) + loftAdd),
+        absT < 1.88
+      );
+
+      const rXZ = Math.hypot(p2.x, p2.z - fit.cz) || 1;
+      const ux = p2.x / rXZ;
+      const uz = (p2.z - fit.cz) / rXZ;
+
+      const midR = lerp(maxBellX, rXZ + 5.8 * volScale, backMask) + flareAdd + (seed - 0.5) * 0.7;
+      const tipR = lerp(tipBellX, rXZ - 1.6, backMask) + flareAdd * 0.45 + (seed - 0.5) * 0.5;
+      const dropY =
+        lerp(sideTipY, napeCenterY, smoothstep(1.78, Math.PI, absT)) +
+        dropOffset +
+        (seed - 0.5) * 1.8;
+
+      const p3 = fit.guideBehindEar(
+        {
+          x: p2.x + ux * (midR - rXZ) * 0.64,
+          y: lerp(p2.y, dropY, 0.28),
+          z: Math.min(absT < 1.68 ? fit.earBackZ + 1.2 : 1e9, p2.z + uz * (midR - rXZ) * 0.64),
+        },
+        absT < 1.86
+      );
+      const p4: Pt3 = {
+        x: p2.x + ux * (midR - rXZ),
+        y: lerp(p2.y, dropY, 0.62),
+        z: p2.z + uz * (midR - rXZ) - backMask * 0.85,
+      };
+      const p5: Pt3 = {
+        x: p2.x + ux * (tipR - rXZ),
+        y: dropY,
+        z: p2.z + uz * ((tipR - rXZ) * 0.92) - backMask * 1.55,
+      };
+
+      ribbons.push({
+        pts: [p0, p1, pCrownTarget, p2, p3, p4, p5],
+        wRoot,
+        wMid: wMid * volScale,
+        wTip,
+        arch,
+        stripIdx,
+        layerAO,
+        swayW,
+        seed,
+        phase: rawTheta * 1.55,
+        nLen: 18,
+        nCross: 5,
+        layer,
+        rootFade: layer === 'motion' ? 1.0 : 0.75,
+        alphaScale,
+      });
+    };
+
+    // --- 2A. BASE CLUMP TIER (38 dense overlapping curved cards spanning FULL 360° behind ears + back!) ---
+    //     Covers every degree from +1.18 rad -> +PI (180° DEAD CENTER BACK!) -> 2*PI - 1.18 rad!
+    const nBaseBack = 38;
+    for (let i = 0; i < nBaseBack; i++) {
+      const u = i / (nBaseBack - 1);
+      const rawTheta = lerp(1.18, Math.PI * 2 - 1.18, u);
+      const seed = hash01(i * 19.7 + 3.1);
+      buildBackAndSideCard(
+        rawTheta,
+        0.15,
+        0.0,
+        0.4,
+        4.6,
+        7.0,
+        3.2,
+        0.85,
+        0,
+        0.92 + seed * 0.05,
+        0.74,
+        seed,
+        'hero',
+        1.0
+      );
+    }
+
+    // --- 2B. MID SCULPTING TIER (28 overlapping glossy silky cards over 2A, +0.75u radial lift!) ---
+    const nMidBack = 28;
+    for (let i = 0; i < nMidBack; i++) {
+      const u = (i + 0.5) / nMidBack;
+      const rawTheta = lerp(1.22, Math.PI * 2 - 1.22, u);
+      const seed = hash01(i * 31.3 + 7.9);
+      buildBackAndSideCard(
+        rawTheta,
+        0.85,
+        0.75,
+        -0.4,
+        4.0,
+        5.8,
+        2.0,
+        0.90,
+        1,
+        0.97 + seed * 0.03,
+        0.86,
+        seed,
+        'hero',
+        0.98
+      );
+    }
+
+    // --- 2C. OUTER SILK BREAKUP / SHEEN TIER (20 sleek cards catching studio sheen halo, +1.35u lift!) ---
+    const nOuterBack = 20;
+    for (let i = 0; i < nOuterBack; i++) {
+      const u = (i + 0.5) / nOuterBack;
+      const rawTheta = lerp(1.26, Math.PI * 2 - 1.26, u);
+      const seed = hash01(i * 47.9 + 13.3);
+      buildBackAndSideCard(
+        rawTheta,
+        1.40,
+        1.35,
+        -1.0,
+        3.0,
+        4.6,
+        1.4,
+        0.75,
+        2,
+        1.0,
+        0.96,
+        seed,
+        'hero',
+        0.96
+      );
+    }
+
+    // --- 2D. HERO FRONT-RIGHT DIAGONAL SWEEPING WAVE (+X, 8 tightly layered cards!) ---
+    //     Grows smoothly along the ENTIRE front-to-back parting line (`partFrontPt -> partMidPt -> partApexPt`),
+    //     rises with the signature asymmetric Parisian right dome lift, sweeps cleanly ABOVE the right eyebrow,
+    //     and tucks seamlessly OVER & BEHIND the right ear into the right Chanel bell!
+    const nRightFront = 8;
+    for (let i = 0; i < nRightFront; i++) {
+      const t = i / (nRightFront - 1); // 0 = upper crown near apex, 1 = lower forehead diagonal sweep!
+      const seed = hash01(i * 23.1 + 41.7);
+      const phiStart = lerp(0.10, 0.88, t);
+      const thMid = lerp(0.46, 0.14, t);
+      const phiMid = lerp(0.34, 0.93, t);
+      const thTurn = lerp(1.06, 0.80, t);
+      const phiTurn = lerp(0.62, 1.00, t);
+
+      const p0 =
+        t < 0.5
+          ? {
+              x: lerp(partApexPt.x, partMidPt.x, t * 2.0) + 0.4,
+              y: lerp(partApexPt.y, partMidPt.y, t * 2.0),
+              z: lerp(partApexPt.z, partMidPt.z, t * 2.0),
+            }
+          : {
+              x: lerp(partMidPt.x, partFrontPt.x, (t - 0.5) * 2.0) + 0.4,
+              y: lerp(partMidPt.y, partFrontPt.y, (t - 0.5) * 2.0),
+              z: lerp(partMidPt.z, partFrontPt.z, (t - 0.5) * 2.0),
+            };
+
+      const loftBoost = lerp(1.25, 0.55, t);
+      const p1 = fit.clampEyeClearance(
+        fit.sampleSkull(thMid, phiMid, evalCrownLoft(thMid, phiMid) + loftBoost),
+        lerp(3.0, 2.2, t)
+      );
+      const p2 = fit.clampEyeClearance(
+        fit.sampleSkull(thTurn, phiTurn, evalCrownLoft(thTurn, phiTurn) + loftBoost * 0.9),
+        lerp(2.2, 1.4, t)
+      );
+
+      // Seamlessly tuck OVER & BEHIND the right ear into the Chanel bell (ZERO rectangular corner!)
+      const endY = lerp(lerp(fit.earLobeY, sideTipY, 0.45), fit.earTopY + 0.8, t);
+      const endX = lerp(maxBellX - 0.4, fit.earX + 2.8, t);
+      const endZ = lerp(fit.earBackZ - 3.2, fit.earBackZ - 0.4, t);
+
+      const p3 = fit.guideBehindEar(
+        {
+          x: lerp(p2.x, endX * volScale, 0.54),
+          y: lerp(p2.y, endY, 0.48),
+          z: lerp(p2.z, endZ, 0.54),
+        },
+        true
+      );
+      const p4 = fit.guideBehindEar(
+        {
+          x: endX * volScale,
+          y: endY,
+          z: endZ,
+        },
+        true
+      );
+
+      ribbons.push({
+        pts: [p0, p1, p2, p3, p4],
+        wRoot: lerp(4.2, 2.6, t),
+        wMid: lerp(6.4, 3.8, t) * volScale,
+        wTip: lerp(2.8, 1.2, t),
+        arch: lerp(0.92, 0.52, t),
+        stripIdx: i < 3 ? 0 : i < 6 ? 1 : 2,
+        layerAO: lerp(0.95, 1.0, t),
+        swayW: lerp(0.45, 0.20, t),
+        seed,
+        phase: 0.4 + t * 1.1,
+        nLen: 16,
+        nCross: 5,
+        twistTip: -0.10,
+        layer: 'hero',
+        rootFade: 0.65,
+        alphaScale: 1.0,
+      });
+      void phiStart;
+    }
+
+    // --- 2E. HERO FRONT-LEFT SLEEK TEMPLE SWEEP (-X, 7 tightly layered cards!) ---
+    //     Grows smoothly from the left edge of the SAME parting line, hugs the left forehead & temple
+    //     cleanly (100% open left brow & cheek), and tucks seamlessly OVER & BEHIND the left ear!
+    const nLeftFront = 7;
+    for (let i = 0; i < nLeftFront; i++) {
+      const t = i / (nLeftFront - 1);
+      const seed = hash01(i * 29.7 + 61.3);
+      const thMid = lerp(-0.66, -0.56, t);
+      const phiMid = lerp(0.36, 0.90, t);
+      const thTurn = lerp(-1.12, -0.94, t);
+      const phiTurn = lerp(0.62, 0.98, t);
+
+      const p0 =
+        t < 0.5
+          ? {
+              x: lerp(partApexPt.x, partMidPt.x, t * 2.0) - 0.4,
+              y: lerp(partApexPt.y, partMidPt.y, t * 2.0) - 0.2,
+              z: lerp(partApexPt.z, partMidPt.z, t * 2.0),
+            }
+          : {
+              x: lerp(partMidPt.x, partFrontPt.x, (t - 0.5) * 2.0) - 0.4,
+              y: lerp(partMidPt.y, partFrontPt.y, (t - 0.5) * 2.0) - 0.2,
+              z: lerp(partMidPt.z, partFrontPt.z, (t - 0.5) * 2.0),
+            };
+
+      const loftBoost = lerp(1.0, 0.45, t);
+      const p1 = fit.clampEyeClearance(
+        fit.sampleSkull(thMid, phiMid, evalCrownLoft(thMid, phiMid) + loftBoost),
+        lerp(3.0, 2.4, t)
+      );
+      const p2 = fit.clampEyeClearance(
+        fit.sampleSkull(thTurn, phiTurn, evalCrownLoft(thTurn, phiTurn) + loftBoost * 0.85),
+        lerp(2.2, 1.8, t)
+      );
+
+      const endY = lerp(lerp(fit.earLobeY, sideTipY, 0.45), fit.earTopY + 0.8, t);
+      const endX = -lerp(maxBellX - 0.4, fit.earX + 2.8, t);
+      const endZ = lerp(fit.earBackZ - 3.2, fit.earBackZ - 0.4, t);
+
+      const p3 = fit.guideBehindEar(
+        {
+          x: lerp(p2.x, endX * volScale, 0.54),
+          y: lerp(p2.y, endY, 0.48),
+          z: lerp(p2.z, endZ, 0.54),
+        },
+        true
+      );
+      const p4 = fit.guideBehindEar(
+        {
+          x: endX * volScale,
+          y: endY,
+          z: endZ,
+        },
+        true
+      );
+
+      ribbons.push({
+        pts: [p0, p1, p2, p3, p4],
+        wRoot: lerp(4.0, 2.6, t),
+        wMid: lerp(6.0, 3.8, t) * volScale,
+        wTip: lerp(2.8, 1.2, t),
+        arch: lerp(0.86, 0.48, t),
+        stripIdx: i < 2 ? 0 : i < 5 ? 1 : 2,
+        layerAO: lerp(0.94, 0.99, t),
+        swayW: lerp(0.45, 0.20, t),
+        seed,
+        phase: -0.5 - t * 1.1,
+        nLen: 16,
+        nCross: 5,
+        twistTip: 0.10,
+        layer: 'hero',
+        rootFade: 0.65,
+        alphaScale: 1.0,
+      });
+    }
+
+    // =========================================================================
+    // LAYER 3: DEDICATED LIGHTWEIGHT MOTION LAYER (`motionBuf` -> `wispyMesh`)
+    //   22 airy translucent motion strands at curved Chanel bob tips & outer silhouette!
+    // =========================================================================
+    const nMotion = 22;
+    for (let i = 0; i < nMotion; i++) {
+      const u = i / (nMotion - 1);
+      const rawTheta = lerp(1.28, Math.PI * 2 - 1.28, u);
+      const seed = hash01(i * 53.7 + 19.1);
+      buildBackAndSideCard(
+        rawTheta,
+        1.85,
+        1.85,
+        -1.6,
+        2.2,
+        3.4,
+        0.9,
+        0.55,
+        3,
+        0.99,
+        1.12,
+        seed,
+        'motion',
+        0.78
+      );
+    }
+
     for (let r = 0; r < ribbons.length; r++) {
-      addSculptedRibbon(ribbons[r]);
+      addHairCard(ribbons[r]);
     }
 
-    this.vertCount = posList.length / 3;
-    this.restLocalPos = new Float32Array(posList);
-    this.restLocalNorm = new Float32Array(normList);
-    this.restLocalTan = new Float32Array(tanList);
-    this.swayWeights = new Float32Array(swayList);
-
-    const dynPos = new Float32Array(posList);
-    const dynNorm = new Float32Array(normList);
-    const dynTan = new Float32Array(tanList);
-
-    this.posAttr = new THREE.BufferAttribute(dynPos, 3);
-    this.posAttr.setUsage(THREE.DynamicDrawUsage);
-    this.normAttr = new THREE.BufferAttribute(dynNorm, 3);
-    this.normAttr.setUsage(THREE.DynamicDrawUsage);
-    this.tanAttr = new THREE.BufferAttribute(dynTan, 3);
-    this.tanAttr.setUsage(THREE.DynamicDrawUsage);
-
-    this.geometry.setAttribute('position', this.posAttr);
-    this.geometry.setAttribute('normal', this.normAttr);
-    this.geometry.setAttribute('aHairTangent', this.tanAttr);
-    this.geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvList), 2));
-    this.geometry.setAttribute('aLayerAO', new THREE.BufferAttribute(new Float32Array(aoList), 1));
-    this.geometry.setAttribute('aStrandSeed', new THREE.BufferAttribute(new Float32Array(seedList), 1));
-    this.geometry.setIndex(idxList);
-    this.geometry.computeBoundingSphere();
-
-    this.wireGeo.setAttribute('position', this.posAttr);
-    this.wireGeo.setIndex(wireList);
+    this.volumePass = this.uploadPassToGeometry(volBuf, this.volumeGeo);
+    this.heroPass = this.uploadPassToGeometry(heroBuf, this.geometry, this.wireGeo);
+    this.motionPass = this.uploadPassToGeometry(motionBuf, this.wispyGeo);
   }
 
   private updateMotionSpring(headYawDeg: number): void {
     const dyaw = headYawDeg - this.prevHeadYaw;
     this.prevHeadYaw = headYawDeg;
-    this.lagVel += (-dyaw * 0.24 - this.lagYaw * 0.16 - this.lagVel * 0.34);
-    this.lagYaw = clamp(this.lagYaw + this.lagVel, -10, 10);
+    this.lagVel += -dyaw * 0.24 - this.lagYaw * 0.15 - this.lagVel * 0.30;
+    this.lagYaw = clamp(this.lagYaw + this.lagVel, -11, 11);
     if (Math.abs(this.lagYaw) < 0.01 && Math.abs(this.lagVel) < 0.01) {
       this.lagYaw = 0;
       this.lagVel = 0;
     }
   }
 
-  /**
-   * Synchronizes the 3D PBR Chanel 2K hair mesh with the live sculpted head pose,
-   * color palette, lighting direction, and motion sliders (zero allocations per frame!).
-   */
-  public update(
-    shell: MeshShell,
-    hairState: HairLayerState,
-    action: ActionType,
-    animTime: number,
-    headYawDeg: number,
-    paletteKey: PaletteKey,
-    showRim: boolean,
-    showWire: boolean,
-    keyDir: THREE.Vector3,
-    rimColorHex: string,
-    scannedOverlay?: ScannedHairOverlayV2 | null
+  private deformPass(
+    pass: LivePassData,
+    frame: HeadFrame3D,
+    baseLagSwayX: number,
+    walkAmp: number,
+    armAmp: number,
+    walkPhase: number,
+    jumpY: number,
+    layerMotionMul: number
   ): void {
-    this.ensureHeadAnchors(shell);
-    this.updateMotionSpring(headYawDeg);
+    if (!pass.posAttr || !pass.normAttr || !pass.tanAttr || pass.vertCount === 0) return;
 
-    const lmSig = scannedOverlay?.hairLandmarks
-      ? scannedOverlay.hairLandmarks.map((l) => `${Math.round(l.u * 200)}_${Math.round(l.v * 200)}`).join(',')
-      : 'default';
-    const volBucket = Math.round(hairState.volume * 20);
-    const key = `${this.skullFit.isRemesh2K ? '2k' : 'std'}|${Math.round(this.skullFit.rx * 10)}|${volBucket}|${lmSig}`;
-    if (key !== this.builtKey || this.vertCount === 0) {
-      this.builtKey = key;
-      this.rebuildGeometry(hairState.volume, scannedOverlay);
-    }
+    const pArr = pass.posAttr.array as Float32Array;
+    const nArr = pass.normAttr.array as Float32Array;
+    const tArr = pass.tanAttr.array as Float32Array;
 
-    // Sync realistic pigment palette (uses exact portrait-sampled silver-platinum tones when platinado!)
-    const colorId: HairColorId = hairState.color;
-    const basePal = HAIR_PALETTES[colorId] || HAIR_PALETTES.platinado;
-    const sampled: ScannedHairPaletteV2 | undefined =
-      colorId === 'platinado' ? scannedOverlay?.sampledPalette : undefined;
-
-    setRgbSrgb(this.uniforms.uDeep.value, sampled ? sampled.deep : basePal.deep);
-    setRgbSrgb(this.uniforms.uShd.value, sampled ? sampled.shd : basePal.shd);
-    setRgbSrgb(this.uniforms.uMid.value, sampled ? sampled.mid : basePal.mid);
-    setRgbSrgb(this.uniforms.uLit.value, sampled ? sampled.lit : basePal.lit);
-    setRgbSrgb(this.uniforms.uSpec.value, sampled ? sampled.spec : basePal.spec);
-    this.uniforms.uKeyDir.value.copy(keyDir).normalize();
-    this.uniforms.uRimColor.value.set(rimColorHex);
-    this.uniforms.uRimStrength.value = showRim && paletteKey !== 'paper' ? 0.42 : 0.14;
-    this.material.sheenColor.copy(this.uniforms.uSpec.value);
-
-    // Transform local sculpted hair vertices into live world space via 5-vertex head basis
-    const frame = this.computeHeadFrame(shell);
-    const motion = clamp(hairState.motion, 0, 1);
-    const isCalm =
-      action === 'idle' || action === 'sit' || action === 'lie' || action === 'lie2';
-    const isArm =
-      action === 'armT' ||
-      action === 'clapFront' ||
-      action === 'armsUp' ||
-      action === 'heartHead' ||
-      action === 'armSeq';
-
-    // Strict AGENTS.md rule: ZERO artificial wind when idle!
-    const swayX = isCalm
-      ? this.lagYaw * 0.42 * motion
-      : (this.lagYaw * 0.55 + Math.sin(animTime * 4.4) * (isArm ? 0.9 : 2.8)) * motion;
-    const bounceY =
-      action === 'walk' ? Math.abs(Math.sin(animTime * 5.2)) * 1.9 * motion : 0;
-    const jumpY =
-      action === 'jump' || action === 'jump2'
-        ? computeJumpKinematics(animTime, action).clothSlideY * 0.35 * motion
-        : 0;
-
-    if (!this.posAttr || !this.normAttr || !this.tanAttr) return;
-    const pArr = this.posAttr.array as Float32Array;
-    const nArr = this.normAttr.array as Float32Array;
-    const tArr = this.tanAttr.array as Float32Array;
-
-    const restP = this.restLocalPos;
-    const restN = this.restLocalNorm;
-    const restT = this.restLocalTan;
-    const sw = this.swayWeights;
+    const restP = pass.restLocalPos;
+    const restN = pass.restLocalNorm;
+    const restT = pass.restLocalTan;
+    const sw = pass.swayWeights;
+    const phases = pass.strandPhases;
 
     const acx = this.anchorCenterRest[0];
     const acy = this.anchorCenterRest[1];
@@ -1707,13 +2061,37 @@ export class Chanel2KHairPbr3D {
     const ffY = frame.fY;
     const ffZ = frame.fZ;
 
-    const V = this.vertCount;
+    const hasDynamicWave = walkAmp > 0.0001 || armAmp > 0.0001;
+    const V = pass.vertCount;
+
     for (let i = 0; i < V; i++) {
       const i3 = i * 3;
-      const w = sw[i];
-      const lx = restP[i3] + swayX * w;
-      const ly = restP[i3 + 1] + (bounceY + jumpY) * w;
-      const lz = restP[i3 + 2];
+      const w = sw[i] * layerMotionMul;
+
+      let lx = restP[i3];
+      let ly = restP[i3 + 1];
+      let lz = restP[i3 + 2];
+
+      if (w > 0.0005) {
+        const ph = phases[i];
+        let offX = baseLagSwayX;
+        let offY = jumpY;
+        let offZ = 0;
+
+        if (hasDynamicWave) {
+          const wave1 = Math.sin(walkPhase - ph * 0.78);
+          const wave2 = Math.sin(walkPhase * 2.0 - ph * 1.08);
+          const sideSign = lx >= 0 ? 1 : -1;
+
+          offX += (wave1 * 2.1 + sideSign * (0.45 + 0.45 * wave2) * 0.85) * walkAmp + wave1 * 0.8 * armAmp;
+          offY += Math.abs(Math.sin(walkPhase - ph * 0.35)) * 1.45 * walkAmp;
+          offZ += -(0.85 + 0.52 * wave2) * 1.95 * walkAmp;
+        }
+
+        lx += offX * w;
+        ly += offY * w;
+        lz += offZ * w;
+      }
 
       const dx = lx - acx;
       const dy = ly - acy;
@@ -1747,26 +2125,160 @@ export class Chanel2KHairPbr3D {
       tArr[i3 + 2] = frZ * tR + fuZ * tU + ffZ * tF;
     }
 
-    this.posAttr.needsUpdate = true;
-    this.normAttr.needsUpdate = true;
-    this.tanAttr.needsUpdate = true;
+    pass.posAttr.needsUpdate = true;
+    pass.normAttr.needsUpdate = true;
+    pass.tanAttr.needsUpdate = true;
+  }
 
+  public update(
+    shell: MeshShell,
+    hairState: HairLayerState,
+    action: ActionType,
+    animTime: number,
+    headYawDeg: number,
+    paletteKey: PaletteKey,
+    showRim: boolean,
+    showWire: boolean,
+    keyDir: THREE.Vector3,
+    rimColorHex: string,
+    scannedOverlay?: ScannedHairOverlayV2 | null
+  ): void {
+    this.ensureHeadAnchors(shell);
+    this.updateMotionSpring(headYawDeg);
+
+    const fitMap = extractHeadHairFitMap(shell);
+
+    const lmPart = scannedOverlay?.hairLandmarks?.find((l) => l.id === 'hairPartRoot');
+    const partX = lmPart
+      ? clamp((lmPart.u - 0.5) * scannedOverlay!.worldScale, -fitMap.skullRx * 0.34, -fitMap.skullRx * 0.16)
+      : -fitMap.skullRx * 0.24;
+    const partTheta = clamp(
+      Math.atan2(partX, Math.max(18, fitMap.foreheadZ - fitMap.cz) * 0.72),
+      -0.34,
+      -0.18
+    );
+
+    this.ensurePaintedScalpMesh(shell, fitMap, partTheta);
+    this.syncPaintedScalpToLiveShell(shell);
+
+    const lmSig = scannedOverlay?.hairLandmarks
+      ? scannedOverlay.hairLandmarks.map((l) => `${Math.round(l.u * 200)}_${Math.round(l.v * 200)}`).join(',')
+      : 'default';
+    const volBucket = Math.round(hairState.volume * 20);
+    const key = [
+      'v5_industry_cards',
+      Math.round(fitMap.crownTopY * 10),
+      Math.round(fitMap.browY * 10),
+      Math.round(fitMap.hairlineFrontY * 10),
+      Math.round(fitMap.skullRx * 10),
+      Math.round(fitMap.earX * 10),
+      volBucket,
+      lmSig,
+    ].join('|');
+
+    if (key !== this.builtKey || this.volumePass.vertCount === 0) {
+      this.builtKey = key;
+      this.rebuildLayers123(fitMap, hairState.volume, partTheta, scannedOverlay);
+    }
+
+    const colorId: HairColorId = hairState.color;
+    const basePal = HAIR_PALETTES[colorId] || HAIR_PALETTES.platinado;
+    const sampled: ScannedHairPaletteV2 | undefined =
+      colorId === 'platinado' ? scannedOverlay?.sampledPalette : undefined;
+
+    if (colorId === 'platinado') {
+      setRgbSrgb(this.uniforms.uDeep.value, [78, 85, 97]);
+      setRgbSrgb(this.uniforms.uShd.value, [132, 139, 152]);
+      setRgbSrgb(
+        this.uniforms.uMid.value,
+        sampled
+          ? [
+              clamp(Math.round(lerp(sampled.mid[0], 194, 0.72)), 172, 212),
+              clamp(Math.round(lerp(sampled.mid[1], 200, 0.72)), 178, 218),
+              clamp(Math.round(lerp(sampled.mid[2], 209, 0.72)), 185, 226),
+            ]
+          : [194, 200, 209]
+      );
+      setRgbSrgb(this.uniforms.uLit.value, [224, 228, 235]);
+      setRgbSrgb(this.uniforms.uSpec.value, [248, 250, 253]);
+    } else {
+      setRgbSrgb(this.uniforms.uDeep.value, basePal.deep);
+      setRgbSrgb(this.uniforms.uShd.value, basePal.shd);
+      setRgbSrgb(this.uniforms.uMid.value, basePal.mid);
+      setRgbSrgb(this.uniforms.uLit.value, basePal.lit);
+      setRgbSrgb(this.uniforms.uSpec.value, basePal.spec);
+    }
+
+    this.uniforms.uKeyDir.value.copy(keyDir).normalize();
+    this.uniforms.uRimColor.value.set(rimColorHex);
+    if (colorId === 'platinado') {
+      this.uniforms.uRimColor.value.lerp(_tmpPearlColor, 0.86);
+    }
+    this.uniforms.uRimStrength.value = showRim && paletteKey !== 'paper' ? 0.26 : 0.10;
+    this.volumeMaterial.sheenColor.copy(this.uniforms.uLit.value);
+    this.material.sheenColor.copy(this.uniforms.uSpec.value);
+    this.wispyMaterial.sheenColor.copy(this.uniforms.uSpec.value);
+
+    const frame = this.computeHeadFrame(shell);
+    const motion = clamp(hairState.motion, 0, 1);
+    const isCalm =
+      action === 'idle' || action === 'sit' || action === 'lie' || action === 'lie2';
+    const isArm =
+      action === 'armT' ||
+      action === 'clapFront' ||
+      action === 'armsUp' ||
+      action === 'heartHead' ||
+      action === 'armSeq' ||
+      action === 'staffSpin';
+    const isWalking = action === 'walk';
+    const isDynamicBody =
+      action === 'jump' || action === 'jump2' || action === 'jumpingJack';
+
+    // Strict AGENTS.md rule: ZERO artificial wind when idle!
+    const baseLagSwayX = this.lagYaw * (isCalm ? 0.42 : 0.56) * motion;
+    const walkAmp = isWalking ? motion : isDynamicBody ? motion * 0.72 : 0;
+    const armAmp = isArm ? motion * 0.55 : 0;
+    const walkPhase = animTime * 5.2;
+    const jumpY =
+      action === 'jump' || action === 'jump2'
+        ? computeJumpKinematics(animTime, action).clothSlideY * 0.35 * motion
+        : 0;
+
+    this.deformPass(this.volumePass, frame, baseLagSwayX, walkAmp, armAmp, walkPhase, jumpY, 0.62);
+    this.deformPass(this.heroPass, frame, baseLagSwayX, walkAmp, armAmp, walkPhase, jumpY, 1.0);
+    this.deformPass(this.motionPass, frame, baseLagSwayX, walkAmp, armAmp, walkPhase, jumpY, 1.45);
+
+    this.scalpMesh.visible = true;
+    this.volumeMesh.visible = true;
     this.mesh.visible = true;
+    this.wispyMesh.visible = true;
     this.wireLines.visible = showWire;
   }
 
   public hide(): void {
+    this.scalpMesh.visible = false;
+    this.volumeMesh.visible = false;
     this.mesh.visible = false;
+    this.wispyMesh.visible = false;
     this.wireLines.visible = false;
   }
 
   public dispose(): void {
+    this.scalpGeo.dispose();
+    this.volumeGeo.dispose();
     this.geometry.dispose();
+    this.wispyGeo.dispose();
     this.wireGeo.dispose();
+    this.scalpMaterial.dispose();
+    this.volumeMaterial.dispose();
     this.material.dispose();
+    this.wispyMaterial.dispose();
     this.wireMat.dispose();
+    this.scalpTex.dispose();
     this.albedoAlphaTex.dispose();
     this.normalTex.dispose();
     this.roughnessTex.dispose();
   }
 }
+
+const _tmpPearlColor = new THREE.Color(0xedf0f5);

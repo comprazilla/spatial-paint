@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  Bone,
   Box,
   Download,
   FileCode2,
   FlipHorizontal2,
+  Gamepad2,
   Gauge,
   Grid2x2,
   Image as ImageIcon,
@@ -15,14 +17,17 @@ import {
   Play,
   RotateCcw,
   RotateCw,
+  Save,
   Shirt,
   Sparkles,
   Sun,
+  Trash2,
   Upload,
   Wand2,
   Wind,
   X,
 } from 'lucide-react';
+import { PixelArtHDStudioModal } from './pixelart/PixelArtHDStudioModal';
 import charRefImg from './assets/images/character_hair_ref_1796142065326.jpg';
 import armRefTposeImg from './assets/images/arm_ref_tpose_1796219535623.jpg';
 import armRefClapFrontImg from './assets/images/arm_ref_clap_front_1796219535122.jpg';
@@ -32,8 +37,14 @@ import armRefHeartHeadImg from './assets/images/arm_ref_heart_head_1796219538268
 import mannequinOverheadMeshImg from './assets/images/mannequin_overhead_mesh_1796225451818.jpg';
 import mannequinOverheadBackImg from './assets/images/mannequin_overhead_back_1796226055793.jpg';
 import animeChar2dRefImg from './assets/images/anime_tpose_bald_ref_1796235331769.jpg';
+import shortHairTurnaroundImg from './assets/images/short_hair_turnaround_1796506621851.jpg';
+import genshinPoseRefImg from './assets/images/genshin_vpose_palms_back_1796605230548.jpg';
+import { AnimeCasual2DCanvas } from './components/AnimeCasual2DCanvas';
 import { AnalysisDrawer } from './components/AnalysisDrawer';
 import { AnimeRebuildV2Lab } from './v2/AnimeRebuildV2Lab';
+import { ProceduralHeadMiniStudio } from './components/ProceduralHeadMiniStudio';
+import { PureProceduralLab } from './components/PureProceduralLab';
+import { AnimeOriginal2DStudio } from './components/AnimeOriginal2DStudio';
 import { FaceControlsPanel, type FaceModelOption } from './components/FaceControlsPanel';
 import { HandControlsPanel } from './components/HandControlsPanel';
 import {
@@ -41,6 +52,7 @@ import {
   getCachedAnime2KFaceBundle,
   setCachedAnime2KFaceBundle,
 } from './v2/animeFaceBundle';
+import { registerRaw1650BaseJSON } from './v2/remesh1650HeadV2';
 import type { FaceArtProfile } from './engine/renderer2d';
 import {
   HoneycombNav,
@@ -75,15 +87,38 @@ import {
   refineLightweightAnatomicalTPoseBase,
 } from './engine/handRig';
 import {
+  buildTexturedShellFromJSON,
+  packPaintedCustomShellToJSON,
+  packTexturedShellToJSON,
+  parseGLBArrayBufferRich,
+} from './engine/glbExtractor';
+import {
   analyzeShell,
   bakeSmoothShell,
+  buildAstralMageShell,
+  buildChild650Shell,
   buildMeshFromPackedJSON,
+  CHILD_FLOOR_Y,
+  CHILD_STATURE_SCALE,
   decimateShellForExport,
+  FEMALE_BASE_650_URL,
+  FEMALE_BASE_1100_URL,
   FEMALE_BASE_1650_URL,
+  MINI_MAGA_MIRAI_URL,
   packShellToHalfJSON,
-  parseGLBArrayBuffer,
   rebakeShellRig,
 } from './engine/meshEngine';
+import {
+  buildPaintedMiniMagaShell,
+  createMiniMagaAtlasCanvas,
+  createMiniMagaWingsCanvas,
+  drawMiniMagaFaceQuadrant,
+} from './engine/miniMagaPainter';
+import {
+  buildLowPolyPlanarFaceBust,
+  drawLowPolyFaceFeaturesCanvas,
+  type LowPolyFaceBustAsset,
+} from './engine/lowPolyFaceBuilder';
 import {
   EYE_IRIS_COLORS,
   PALETTES,
@@ -96,14 +131,30 @@ import {
 import { StudioRenderer3D } from './engine/renderer3d';
 import { createScalpShell, type ScalpShell, updateScalpPose } from './engine/scalpLayer';
 import {
+  ASTRAL_CAPE_PALETTES,
+  createAstralCapeShell,
+  DEFAULT_ASTRAL_CAPE_LAYER,
+  type AstralCapeShell,
+  updateAstralCapePose,
+} from './engine/astralCapeLayer';
+import {
   createShortsShell,
   DEFAULT_SHORTS_LAYER,
   SHORTS_PALETTES,
   type ShortsShell,
   updateShortsPose,
 } from './engine/shortsLayer';
+import {
+  createMageOutfitShell,
+  DEFAULT_MAGE_OUTFIT_LAYER,
+  MAGE_OUTFIT_PALETTES,
+  type MageOutfitShell,
+  updateMageOutfitPose,
+} from './engine/mageOutfitLayer';
 import type {
   ActionType,
+  AstralCapeColorId,
+  AstralCapeLayerState,
   CameraFocusId,
   CameraPresetId,
   ClothingColorId,
@@ -118,6 +169,8 @@ import type {
   HandPresetId,
   IsolationPart,
   LayoutMode,
+  MageOutfitColorId,
+  MageOutfitLayerState,
   MeshAnalysisReport,
   MeshQualityMode,
   MeshShell,
@@ -135,6 +188,8 @@ import type {
 
 const CLOTHING_COLOR_IDS: ClothingColorId[] = ['linho', 'carvao', 'terracota', 'azul', 'rosa'];
 const SHORTS_COLOR_IDS: ShortsColorId[] = ['jeans', 'jeansClaro', 'preto', 'caqui', 'vinho'];
+const CAPE_COLOR_IDS: AstralCapeColorId[] = ['astral', 'obsidian', 'crimson', 'ivory'];
+const MAGE_OUTFIT_COLOR_IDS: MageOutfitColorId[] = ['ametista', 'astral', 'carmesi', 'marfim'];
 const HAIR_COLOR_IDS: HairColorId[] = ['castanho', 'preto', 'ruivo', 'loiro', 'azul', 'platinado'];
 const SKIN_TONE_IDS: SkinToneId[] = ['clara', 'dourada', 'oliva', 'bronze', 'ebano'];
 const EYE_COLOR_IDS: EyeColorId[] = ['safira', 'esmeralda', 'ambar', 'violeta', 'castanho'];
@@ -167,11 +222,11 @@ const MORPH_CONTROLS: Array<{
   max: number;
 }> = [
   { key: 'head', label: 'Cabeça', min: 80, max: 125 },
-  { key: 'shoulders', label: 'Ombros', min: 80, max: 125 },
-  { key: 'bust', label: 'Busto', min: 75, max: 135 },
-  { key: 'waist', label: 'Cintura', min: 75, max: 130 },
-  { key: 'hips', label: 'Quadril', min: 80, max: 130 },
-  { key: 'thighs', label: 'Coxas', min: 80, max: 130 },
+  { key: 'shoulders', label: 'Ombros', min: 75, max: 125 },
+  { key: 'bust', label: 'Busto', min: 75, max: 150 },
+  { key: 'waist', label: 'Cintura', min: 70, max: 130 },
+  { key: 'hips', label: 'Quadril', min: 80, max: 140 },
+  { key: 'thighs', label: 'Coxas', min: 80, max: 135 },
 ];
 
 const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string; yaw: number; pitch: number }> = [
@@ -195,9 +250,23 @@ const ACTIONS: Array<{ id: ActionType; label: string }> = [
   { id: 'clapFront', label: 'Palma Frente' },
   { id: 'armsUp', label: 'Palma Alto' },
   { id: 'heartHead', label: 'Coração' },
-  { id: 'armSeq', label: 'Coreo Braços' },
+  { id: 'armSeq', label: 'Coreografia' },
+  { id: 'staffSpin', label: 'Cajado' },
   { id: 'jumpingJack', label: 'Polichinelo' },
 ];
+
+interface SavedCharacterEntry {
+  id: string;
+  name: string;
+  sourceFile: string;
+  jsonUrl: string;
+  previewUrl: string | null;
+  vertexCount: number;
+  triangleCount: number;
+  materialCount: number;
+  textureCount: number;
+  savedAt: string;
+}
 
 const PART_LABEL: Record<IsolationPart, string> = {
   full: 'Corpo Inteiro',
@@ -229,53 +298,99 @@ function computePartCamera(
   action: ActionType,
   viewAngle: 'dorsal' | 'palmar' = 'dorsal'
 ) {
+  const isChild = Boolean(shell?.isChildProportion);
+  const adaptChild = (cam: {
+    tx: number;
+    ty: number;
+    tz: number;
+    zoom: number;
+    yaw: number;
+    pitch: number;
+  }) => {
+    if (!isChild) return cam;
+    const s = CHILD_STATURE_SCALE;
+    return {
+      ...cam,
+      tx: cam.tx * s,
+      ty: CHILD_FLOOR_Y + (cam.ty - CHILD_FLOOR_Y) * s,
+      tz: cam.tz * s,
+      zoom: cam.zoom / Math.max(0.76, s),
+    };
+  };
+
   const isSitting = action === 'sit';
+  if (shell?.customPaintId === 'lowpoly_planar_face' && part === 'head') {
+    return { tx: 0, ty: 112, tz: 0, zoom: 3.9, yaw: 336, pitch: 4 };
+  }
+  const isMiniMaga = shell?.customPaintId === 'mini_maga_mirai' || Boolean(shell?.texturedAsset);
   if (part === 'head') {
-    return { tx: 0, ty: 142, tz: 0, zoom: 5.6, yaw: 342, pitch: 2 };
+    if (isMiniMaga) {
+      return { tx: 1.65, ty: 46, tz: -56, zoom: 4.8, yaw: 0, pitch: 2 };
+    }
+    return adaptChild({ tx: 0, ty: 142, tz: 0, zoom: 5.6, yaw: 342, pitch: 2 });
   }
   if (part === 'handR' || part === 'handL') {
     const isPosX = part === 'handL';
     const sideRig = shell ? (isPosX ? shell.rig.posX : shell.rig.negX) : null;
     const palm = sideRig ? sideRig.palm : [isPosX ? 166 : -166, -94, 10];
     const fwd = sideRig ? sideRig.handFwd : [isPosX ? 0.67 : -0.67, -0.73, 0.09];
-    return {
+    return adaptChild({
       tx: palm[0] + fwd[0] * 10,
       ty: palm[1] + fwd[1] * 10,
       tz: palm[2] + fwd[2] * 10,
       zoom: 6.8,
       yaw: viewAngle === 'dorsal' ? (isPosX ? 66 : 294) : isPosX ? 256 : 104,
       pitch: viewAngle === 'dorsal' ? 22 : -20,
-    };
+    });
   }
   if (part === 'hands') {
     const avgY = shell ? (shell.rig.posX.palm[1] + shell.rig.negX.palm[1]) * 0.5 : -96;
     const avgZ = shell ? (shell.rig.posX.palm[2] + shell.rig.negX.palm[2]) * 0.5 : 8;
-    return { tx: 0, ty: avgY, tz: avgZ, zoom: 2.25, yaw: 0, pitch: 8 };
+    return adaptChild({ tx: 0, ty: avgY, tz: avgZ, zoom: 2.25, yaw: 0, pitch: 8 });
   }
   if (part === 'arms') {
-    return { tx: 0, ty: -48, tz: 0, zoom: 1.6, yaw: 344, pitch: 6 };
+    if (isMiniMaga) {
+      return { tx: 0, ty: -38, tz: -58, zoom: 1.65, yaw: 348, pitch: 6 };
+    }
+    return adaptChild({ tx: 0, ty: -48, tz: 0, zoom: 1.6, yaw: 344, pitch: 6 });
   }
   if (part === 'legs') {
-    return {
+    if (isMiniMaga) {
+      return {
+        tx: 0,
+        ty: isSitting ? -230 : -215,
+        tz: isSitting ? 10 : -58,
+        zoom: 1.85,
+        yaw: 342,
+        pitch: 0,
+      };
+    }
+    return adaptChild({
       tx: 0,
       ty: isSitting ? -245 : -228,
       tz: isSitting ? 65 : 0,
       zoom: 1.8,
       yaw: 336,
       pitch: -2,
-    };
+    });
   }
   if (part === 'feet') {
-    return {
+    if (isMiniMaga) {
+      return { tx: 0, ty: -300, tz: -58, zoom: 3.4, yaw: 336, pitch: 10 };
+    }
+    return adaptChild({
       tx: 0,
       ty: -386,
       tz: isSitting ? 115 : 12,
       zoom: 4.5,
       yaw: 322,
       pitch: 18,
-    };
+    });
   }
-  return { tx: 0, ty: -116, tz: 0, zoom: 1.0, yaw: 342, pitch: 2 };
+  if (isMiniMaga) {
+    return { tx: -6, ty: -95, tz: -58, zoom: 0.98, yaw: 348, pitch: 3 };
+  }
+  return adaptChild({ tx: 0, ty: -116, tz: 0, zoom: 1.0, yaw: 342, pitch: 2 });
 }
 
 export default function App() {
@@ -290,16 +405,33 @@ export default function App() {
   const rendererRef = useRef<StudioRenderer2D | null>(null);
   const renderer3dRef = useRef<StudioRenderer3D | null>(null);
   const nativePristineRawMeshRef = useRef<RawMesh | null>(null);
+  const nativeAstralMageRef = useRef<MeshShell | null>(null);
+  const native650Ref = useRef<MeshShell | null>(null);
+  const nativeChild650Ref = useRef<MeshShell | null>(null);
+  const native1100Ref = useRef<MeshShell | null>(null);
   const nativeRawRef = useRef<MeshShell | null>(null);
   const nativeHandRefinedRef = useRef<MeshShell | null>(null);
   const nativeLightweightTPoseRef = useRef<MeshShell | null>(null);
   const nativeSubRef = useRef<MeshShell | null>(null);
+  const native650MetaRef = useRef<{ halfV: number; halfT: number }>({ halfV: 650, halfT: 1253 });
+  const native1100MetaRef = useRef<{ halfV: number; halfT: number }>({ halfV: 1100, halfT: 2130 });
   const nativeMetaRef = useRef<{ halfV: number; halfT: number }>({ halfV: 1650, halfT: 3194 });
   const importedRawRef = useRef<MeshShell | null>(null);
   const importedShellRef = useRef<MeshShell | null>(null);
+  const miniMagaShellRef = useRef<MeshShell | null>(null);
+  const miniMagaMetaRef = useRef<{ rawV: number; rawT: number }>({ rawV: 7002, rawT: 3467 });
+  const miniMagaAtlasCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const miniMagaFaceSigRef = useRef<string>('');
+  const miniMagaFaceVerRef = useRef<number>(0);
+  const lowPolyBustRef = useRef<LowPolyFaceBustAsset | null>(null);
+  const lowPolyAtlasCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lowPolyFaceSigRef = useRef<string>('');
+  const lowPolyFaceVerRef = useRef<number>(0);
   const activeShellRef = useRef<MeshShell | null>(null);
   const clothShellRef = useRef<TankTopShell>(createTankTopShell());
   const shortsShellRef = useRef<ShortsShell>(createShortsShell());
+  const capeShellRef = useRef<AstralCapeShell>(createAstralCapeShell());
+  const mageOutfitShellRef = useRef<MageOutfitShell>(createMageOutfitShell());
   const scalpShellRef = useRef<ScalpShell>(createScalpShell());
   const hair2dRef = useRef<StudioHair2D>(new StudioHair2D());
   const v2RebuiltShellRef = useRef<MeshShell | null>(null);
@@ -312,12 +444,12 @@ export default function App() {
     goalYaw: 342,
     pitch: 2,
     goalPitch: 2,
-    zoom: 5.6,
-    goalZoom: 5.6,
+    zoom: 1.0,
+    goalZoom: 1.0,
     targetX: 0,
     goalTargetX: 0,
-    targetY: 142,
-    goalTargetY: 142,
+    targetY: -116,
+    goalTargetY: -116,
     targetZ: 0,
     goalTargetZ: 0,
     panX: 0,
@@ -345,7 +477,9 @@ export default function App() {
     lastTime: performance.now(),
     renderEngine: 'webgl' as 'webgl' | '2d',
     layoutMode: 'single' as LayoutMode,
-    isolationPart: 'head' as IsolationPart,
+    showcase650Child: true,
+    showcase1650Refined: false,
+    isolationPart: 'full' as IsolationPart,
     paletteKey: 'fortiche' as PaletteKey,
     action: 'idle' as ActionType,
     lightAngleDeg: -34,
@@ -355,18 +489,35 @@ export default function App() {
     showQuads: false,
     showRebuildOverlay: false,
     showGuides: false,
+    showRigSkeleton: false,
     autoSpin: false,
     morphs: { ...DEFAULT_MORPHS },
     handPose: { ...DEFAULT_HAND_POSE },
     facePose: { ...DEFAULT_FACE_POSE },
-    skinLayer: { ...DEFAULT_SKIN_LAYER },
-    clothingLayer: { ...DEFAULT_CLOTHING_LAYER },
-    shortsLayer: { ...DEFAULT_SHORTS_LAYER },
-    hairLayer: { ...DEFAULT_HAIR_LAYER },
+    skinLayer: { ...DEFAULT_SKIN_LAYER, eyeColor: 'ambar' as EyeColorId },
+    clothingLayer: {
+      ...DEFAULT_CLOTHING_LAYER,
+      enabled: true,
+      color: 'azul' as ClothingColorId,
+      looseness: 0.12,
+      necklineStyle: 'redondo' as NecklineStyleId,
+      necklineDepth: 0.34,
+    },
+    shortsLayer: {
+      ...DEFAULT_SHORTS_LAYER,
+      enabled: true,
+      color: 'preto' as ShortsColorId,
+      length: 0.22,
+      rise: 0.68,
+      fit: 0.16,
+    },
+    capeLayer: { ...DEFAULT_ASTRAL_CAPE_LAYER, enabled: false },
+    mageOutfitLayer: { ...DEFAULT_MAGE_OUTFIT_LAYER, enabled: false },
+    hairLayer: { ...DEFAULT_HAIR_LAYER, enabled: true, style: 'curto', color: 'castanho' } as HairLayerState,
     hairOnlyView: false,
     faceModelOption: 'original' as FaceModelOption,
-    showFacePaint3D: true,
-    showFace2DOverlay: false,
+    showFacePaint3D: false,
+    showFace2DOverlay: true,
     facePaintCanvas: null as HTMLCanvasElement | null,
     faceArtProfile: null as FaceArtProfile | null,
   });
@@ -385,6 +536,21 @@ export default function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [renderEngine, setRenderEngineState] = useState<'webgl' | '2d'>('webgl');
   const [layoutMode, setLayoutModeState] = useState<LayoutMode>('single');
+  const [showcase650Child, setShowcase650ChildState] = useState(true);
+  const [showcase1650Refined, setShowcase1650RefinedState] = useState(false);
+  const [showcaseReports, setShowcaseReports] = useState<{
+    r650: MeshAnalysisReport | null;
+    r650Child: MeshAnalysisReport | null;
+    r1100: MeshAnalysisReport | null;
+    r1650: MeshAnalysisReport | null;
+    r1650Refined: MeshAnalysisReport | null;
+  }>({
+    r650: null,
+    r650Child: null,
+    r1100: null,
+    r1650: null,
+    r1650Refined: null,
+  });
   const [meshMode, setMeshModeState] = useState<MeshQualityMode>('handRefined');
   const [subdividing, setSubdividing] = useState(false);
   const [paletteKey, setPaletteKeyState] = useState<PaletteKey>('fortiche');
@@ -400,8 +566,14 @@ export default function App() {
   const [showQuads, setShowQuadsState] = useState(false);
   const [showRebuildOverlay, setShowRebuildOverlayState] = useState(false);
   const [showGuides, setShowGuidesState] = useState(false);
-  const [showRefSheet, setShowRefSheet] = useState(false);
+  const [showRigSkeleton, setShowRigSkeletonState] = useState(false);
+  const [showRefSheet, setShowRefSheet] = useState(true);
   const [refSheetTab, setRefSheetTab] = useState<
+    | 'genshinCasualPose'
+    | 'cabeloCurto2d'
+    | 'rostoUnico2d'
+    | 'moletom2d'
+    | 'moletomFace2d'
     | 'animeV2'
     | 'meshOverhead'
     | 'meshOverheadBack'
@@ -411,48 +583,89 @@ export default function App() {
     | 'palmsUp'
     | 'overheadClap'
     | 'heartHead'
-  >('animeV2');
+  >('genshinCasualPose');
   const [v2LabOpen, setV2LabOpen] = useState(false);
+  const [pixelArtModalOpen, setPixelArtModalOpen] = useState(false);
   const [v2AppliedToStudio, setV2AppliedToStudio] = useState(false);
   const [autoSpin, setAutoSpinState] = useState(false);
   const [morphs, setMorphsState] = useState<MorphState>({ ...DEFAULT_MORPHS });
   const [handPose, setHandPoseState] = useState<HandPoseState>({ ...DEFAULT_HAND_POSE });
   const [facePose, setFacePoseState] = useState<FacePoseState>({ ...DEFAULT_FACE_POSE });
-  const [skinLayer, setSkinLayerState] = useState<SkinLayerState>({ ...DEFAULT_SKIN_LAYER });
+  const [skinLayer, setSkinLayerState] = useState<SkinLayerState>({
+    ...DEFAULT_SKIN_LAYER,
+    eyeColor: 'ambar',
+  });
   const [clothingLayer, setClothingLayerState] = useState<ClothingLayerState>({
     ...DEFAULT_CLOTHING_LAYER,
+    enabled: true,
+    color: 'azul',
+    looseness: 0.12,
+    necklineStyle: 'redondo',
+    necklineDepth: 0.34,
   });
   const [shortsLayer, setShortsLayerState] = useState<ShortsLayerState>({
     ...DEFAULT_SHORTS_LAYER,
+    enabled: true,
+    color: 'preto',
+    length: 0.22,
+    rise: 0.68,
+    fit: 0.16,
+  });
+  const [capeLayer, setCapeLayerState] = useState<AstralCapeLayerState>({
+    ...DEFAULT_ASTRAL_CAPE_LAYER,
+    enabled: false,
+  });
+  const [mageOutfitLayer, setMageOutfitLayerState] = useState<MageOutfitLayerState>({
+    ...DEFAULT_MAGE_OUTFIT_LAYER,
+    enabled: false,
   });
   const [hairLayer, setHairLayerState] = useState<HairLayerState>({
     ...DEFAULT_HAIR_LAYER,
+    enabled: true,
+    style: 'curto',
+    color: 'castanho',
   });
   const [hairOnlyView, setHairOnlyViewState] = useState(false);
   const [faceModelOption, setFaceModelOptionState] = useState<FaceModelOption>('original');
-  const [showFacePaint3D, setShowFacePaint3DState] = useState(true);
-  const [showFace2DOverlay, setShowFace2DOverlayState] = useState(false);
+  const [showFacePaint3D, setShowFacePaint3DState] = useState(false);
+  const [showFace2DOverlay, setShowFace2DOverlayState] = useState(true);
   const [facePaintCanvas, setFacePaintCanvasState] = useState<HTMLCanvasElement | null>(null);
   const [faceArtProfile, setFaceArtProfileState] = useState<FaceArtProfile | null>(null);
 
   // Honeycomb & Anatomical Isolation State
-  const [isolationPart, setIsolationPartState] = useState<IsolationPart>('head');
+  const [isolationPart, setIsolationPartState] = useState<IsolationPart>('full');
   const [honeycombCollapsed, setHoneycombCollapsed] = useState(false);
   const [activeRoot, setActiveRoot] = useState<HoneycombRootId>('corpo');
-  const [corpoOpen, setCorpoOpen] = useState(true);
-  const [activeInspector, setActiveInspector] = useState<InspectorSectionId>('rosto');
+  const [corpoOpen, setCorpoOpen] = useState(false);
+  const [activeInspector, setActiveInspector] = useState<InspectorSectionId>(null);
   const [rostoSubTab, setRostoSubTab] = useState<'rosto' | 'cabelo'>('rosto');
-  const [cameraFocus, setCameraFocus] = useState<CameraFocusId>('face');
+  const [cameraFocus, setCameraFocus] = useState<CameraFocusId>('body');
 
   const [isPanning, setIsPanning] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [analysisOpen, setAnalysisOpen] = useState(false);
-  const [hudAngles, setHudAngles] = useState({ yaw: 342, pitch: 2 });
+  const [headMiniStudioOpen, setHeadMiniStudioOpen] = useState(false);
+  const headMiniStudioOpenRef = useRef(headMiniStudioOpen);
+  headMiniStudioOpenRef.current = headMiniStudioOpen;
+  const [pureProceduralOpen, setPureProceduralOpen] = useState(false);
+  const pureProceduralOpenRef = useRef(pureProceduralOpen);
+  pureProceduralOpenRef.current = pureProceduralOpen;
+  const [anime2dStudioOpen, setAnime2dStudioOpen] = useState(true);
+  const [hudAngles, setHudAngles] = useState({ yaw: 344, pitch: 4 });
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  // Imported GLB / JSON state
+  // Imported GLB / JSON state & persistent workspace character library
   const [importedName, setImportedName] = useState<string | null>(null);
+  const [importedTexturedMeta, setImportedTexturedMeta] = useState<{
+    mats: number;
+    texs: number;
+    hasVC: boolean;
+  } | null>(null);
+  const [savedCharacters, setSavedCharacters] = useState<SavedCharacterEntry[]>([]);
+  const [activeSavedId, setActiveSavedId] = useState<string | null>(null);
+  const [savingToProject, setSavingToProject] = useState(false);
+  const autoSaveTimerRef = useRef<number | null>(null);
   const [decimateTarget, setDecimateTarget] = useState<number>(1100);
   const [analysisReport, setAnalysisReport] = useState<MeshAnalysisReport | null>(null);
 
@@ -475,6 +688,25 @@ export default function App() {
       root.classList.remove('dark');
     };
   }, [isDark]);
+
+  // Load saved workspace characters on mount
+  useEffect(() => {
+    let active = true;
+    fetch('/api/characters')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && Array.isArray(data.characters)) {
+          setSavedCharacters(data.characters);
+        }
+      })
+      .catch(() => {
+        // Silent fallback if running without backend
+      });
+    return () => {
+      active = false;
+      if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+    };
+  }, []);
 
   // Preload Anime 2K face bundle in background for instant switching in studio
   useEffect(() => {
@@ -542,6 +774,28 @@ export default function App() {
       updateShortsPose(shorts, shell, st.action, st.animTime, st.shortsLayer);
     }
 
+    const cape = capeShellRef.current;
+    if (isFull && cape && st.capeLayer.enabled) {
+      const capeTime = st.action === 'idle' && st.breathEnabled ? st.breathTime : st.animTime;
+      updateAstralCapePose(cape, shell, st.capeLayer, capeTime, st.action);
+    }
+
+    const mageOutfit = mageOutfitShellRef.current;
+    if (isFull && mageOutfit && st.mageOutfitLayer.enabled) {
+      const mageTime = st.action === 'idle' && st.breathEnabled ? st.breathTime : st.animTime;
+      updateMageOutfitPose(
+        mageOutfit,
+        shell,
+        st.action,
+        mageTime,
+        st.morphs,
+        st.skinLayer,
+        st.hairLayer,
+        st.facePose,
+        st.mageOutfitLayer
+      );
+    }
+
     const scalp = scalpShellRef.current;
     if (hasHead && scalp && st.hairLayer.enabled) {
       updateScalpPose(scalp, shell, st.hairLayer);
@@ -573,11 +827,75 @@ export default function App() {
       st.faceModelOption === 'anime2k_paint' ||
       st.faceModelOption === 'anime2k_sculpt' ||
       st.faceModelOption === 'anime2k_vector';
-    const activeFacePaintCanvas =
-      isAnime2K && st.showFacePaint3D
-        ? (st.facePaintCanvas ?? v2FacePaintCanvasRef.current)
-        : null;
-    const activeArtProfile = isAnime2K
+    const isMiniMagaPainted = shell.customPaintId === 'mini_maga_mirai';
+    const isLowPolyFaceBust = shell.customPaintId === 'lowpoly_planar_face';
+    let activeFacePaintCanvas: HTMLCanvasElement | null = null;
+    let activeFacePaintVersion: number | undefined;
+    if (isMiniMagaPainted) {
+      if (!miniMagaAtlasCanvasRef.current) {
+        miniMagaAtlasCanvasRef.current = createMiniMagaAtlasCanvas(st.facePose);
+        miniMagaFaceVerRef.current += 1;
+      }
+      const effBlink = clamp(st.facePose.blink + st.autoBlinkAmount, 0, 1);
+      const faceSig = `${Math.round(st.facePose.smile * 24)}|${Math.round(
+        st.facePose.mouthOpen * 24
+      )}|${Math.round(st.facePose.brow * 18)}|${Math.round(effBlink * 20)}`;
+      if (faceSig !== miniMagaFaceSigRef.current) {
+        const aCtx = miniMagaAtlasCanvasRef.current.getContext('2d');
+        if (aCtx) {
+          drawMiniMagaFaceQuadrant(aCtx, st.facePose, st.autoBlinkAmount);
+          miniMagaFaceSigRef.current = faceSig;
+          miniMagaFaceVerRef.current += 1;
+        }
+      }
+      activeFacePaintCanvas = miniMagaAtlasCanvasRef.current;
+      activeFacePaintVersion = miniMagaFaceVerRef.current;
+    } else if (isLowPolyFaceBust) {
+      if (st.showFacePaint3D) {
+        const isFemQuad = st.morphs.bust >= 1.18 || (st.morphs.hips >= 1.15 && st.morphs.waist <= 0.92);
+        const quadGender = isFemQuad ? 'female' : 'male';
+        if (!lowPolyAtlasCanvasRef.current) {
+          lowPolyAtlasCanvasRef.current =
+            lowPolyBustRef.current?.facePaintCanvas ?? document.createElement('canvas');
+          drawLowPolyFaceFeaturesCanvas(
+            lowPolyAtlasCanvasRef.current,
+            st.facePose,
+            st.autoBlinkAmount,
+            st.skinLayer.eyeColor,
+            st.skinLayer.skinTone,
+            { gender: quadGender }
+          );
+          lowPolyFaceVerRef.current += 1;
+        }
+        const effBlink = clamp(st.facePose.blink + st.autoBlinkAmount, 0, 1);
+        const faceSig = `${Math.round(st.facePose.smile * 24)}|${Math.round(
+          st.facePose.mouthOpen * 24
+        )}|${Math.round(st.facePose.brow * 18)}|${Math.round(effBlink * 20)}|${st.skinLayer.eyeColor}|${st.skinLayer.skinTone}|${quadGender}`;
+        if (faceSig !== lowPolyFaceSigRef.current) {
+          drawLowPolyFaceFeaturesCanvas(
+            lowPolyAtlasCanvasRef.current,
+            st.facePose,
+            st.autoBlinkAmount,
+            st.skinLayer.eyeColor,
+            st.skinLayer.skinTone,
+            { gender: quadGender }
+          );
+          lowPolyFaceSigRef.current = faceSig;
+          lowPolyFaceVerRef.current += 1;
+        }
+        activeFacePaintCanvas = lowPolyAtlasCanvasRef.current;
+        activeFacePaintVersion = lowPolyFaceVerRef.current;
+      }
+    } else if (isAnime2K && st.showFacePaint3D) {
+      activeFacePaintCanvas = st.facePaintCanvas ?? v2FacePaintCanvasRef.current;
+    }
+    const activeArtProfile: FaceArtProfile | null = isLowPolyFaceBust
+      ? {
+          id: 'lowpoly_face',
+          suppressDefaultBlush: true,
+          singleSourceLips: true,
+        }
+      : !isMiniMagaPainted && !shell.texturedAsset && isAnime2K
       ? (st.faceArtProfile ?? v2ArtProfileRef.current)
       : null;
 
@@ -589,19 +907,27 @@ export default function App() {
       smoothSkin: st.smoothSkin,
       skinLayer: st.skinLayer,
       facePaintCanvas: activeFacePaintCanvas,
+      facePaintVersion: activeFacePaintVersion,
       faceArtProfile: activeArtProfile
         ? {
             ...activeArtProfile,
             exactSurfaceBrow: true,
-            singleSourceLips: Boolean(st.showFace2DOverlay || st.showFacePaint3D),
+            singleSourceLips: Boolean(isLowPolyFaceBust || st.showFace2DOverlay || st.showFacePaint3D),
           }
         : null,
-      cloth: isFull && st.clothingLayer.enabled && !hairOnlyActive ? cloth : null,
+      cloth: isFull && !isLowPolyFaceBust && st.clothingLayer.enabled && !hairOnlyActive ? cloth : null,
       clothState: st.clothingLayer,
-      shorts: isFull && st.shortsLayer.enabled && !hairOnlyActive ? shorts : null,
+      shorts: isFull && !isLowPolyFaceBust && st.shortsLayer.enabled && !hairOnlyActive ? shorts : null,
       shortsState: st.shortsLayer,
-      scalp: hasHead && st.hairLayer.enabled ? scalp : null,
-      hairOnlyView: hairOnlyActive,
+      cape: isFull && !isLowPolyFaceBust && st.capeLayer.enabled && !hairOnlyActive ? cape : null,
+      capeState: st.capeLayer,
+      mageOutfit:
+        isFull && !isLowPolyFaceBust && st.mageOutfitLayer.enabled && !hairOnlyActive
+          ? mageOutfit
+          : null,
+      mageOutfitState: st.mageOutfitLayer,
+      scalp: hasHead && !isLowPolyFaceBust && st.hairLayer.enabled ? scalp : null,
+      hairOnlyView: !isLowPolyFaceBust && hairOnlyActive,
       hair: null,
       hair2d,
       hairState: st.hairLayer,
@@ -610,6 +936,7 @@ export default function App() {
       showQuadsOverlay: st.showQuads,
       showRebuildOverlay: st.showRebuildOverlay,
       showRedesenhoGLB: st.showGuides,
+      showRigSkeleton: st.showRigSkeleton,
       headOnly: isoPart === 'head',
       isolationPart: sheetIsoPart,
       dpr: cam.dpr,
@@ -628,7 +955,9 @@ export default function App() {
         legs: { dist: 820, targetY: -228 },
         feet: { dist: 340, targetY: -386 },
       };
-      const sheetFrame = sheetDistByPart[sheetIsoPart];
+      const sheetFrame = isLowPolyFaceBust
+        ? { dist: 320, targetY: 112 }
+        : sheetDistByPart[sheetIsoPart];
 
       const slots: Array<{
         vx: number;
@@ -658,7 +987,8 @@ export default function App() {
       }
 
       if (useWebGL && r3d) {
-        const useHair2DInWebGL = st.hairLayer.enabled && st.hairLayer.style !== 'chanel2k';
+        const useHair2DInWebGL =
+          !isLowPolyFaceBust && st.hairLayer.enabled && st.hairLayer.style !== 'chanel2k';
         if (hasHead && hairBackCtx && useHair2DInWebGL) {
           for (let i = 0; i < slots.length; i++) {
             const s = slots[i];
@@ -691,6 +1021,8 @@ export default function App() {
         r3d.renderSheet(shell, w, h, slots, opts);
         if (hasHead) {
           const shouldRender2DOverlay =
+            !isLowPolyFaceBust &&
+            !shell.preserveRestGeometry &&
             !hairOnlyActive &&
             (st.showFace2DOverlay || (!isAnime2K && !st.showFacePaint3D));
           for (let i = 0; i < slots.length; i++) {
@@ -760,6 +1092,207 @@ export default function App() {
           );
         }
       }
+    } else if (st.layoutMode === 'showcase3') {
+      const shell650 =
+        (st.showcase650Child ? nativeChild650Ref.current : native650Ref.current) ||
+        native650Ref.current ||
+        shell;
+      const shell1100 = native1100Ref.current || shell;
+      const shell1650 =
+        (st.showcase1650Refined ? nativeHandRefinedRef.current : nativeRawRef.current) || shell;
+      const showcaseShells: [MeshShell, MeshShell, MeshShell] = [shell650, shell1100, shell1650];
+
+      // Deform any showcase shell that wasn't already deformed as `shell` above
+      for (let i = 0; i < 3; i++) {
+        const sh = showcaseShells[i];
+        if (sh === shell) continue;
+        applyMorphsAndAction(
+          sh,
+          st.morphs,
+          st.action,
+          st.animTime,
+          st.handPose,
+          st.facePose,
+          {
+            breathEnabled: st.breathEnabled,
+            breathTime: st.breathTime,
+            autoBlinkAmount: st.autoBlinkAmount,
+            skinLayer: st.skinLayer,
+          }
+        );
+      }
+
+      const dist = 1520 / cam.zoom;
+      const slotIds = ['showcase_650', 'showcase_1100', 'showcase_1650'] as const;
+      const colW = w / 3;
+      const showcaseOpts = {
+        ...opts,
+        facePaintCanvas: null,
+        faceArtProfile: null,
+        cloth: null,
+        shorts: null,
+        cape: null,
+        mageOutfit: null,
+        scalp: null,
+        hairOnlyView: false,
+        isolationPart: isoPart,
+      };
+
+      const showcaseSlots: Array<{
+        shell: MeshShell;
+        vx: number;
+        vy: number;
+        vw: number;
+        vh: number;
+        yaw: number;
+        pitch: number;
+        dist: number;
+        targetX: number;
+        targetY: number;
+        targetZ: number;
+        ox: number;
+        oy: number;
+        opts: typeof showcaseOpts;
+      }> = [];
+
+      for (let i = 0; i < 3; i++) {
+        const slotEl = slotRefs.current[slotIds[i]];
+        let vx = Math.round(i * colW);
+        let vy = 0;
+        let vw = Math.round(colW);
+        let vh = h;
+        if (slotEl) {
+          const r = slotEl.getBoundingClientRect();
+          if (r.width >= 24 && r.height >= 24) {
+            vx = r.left - stRect.left;
+            vy = r.top - stRect.top;
+            vw = r.width;
+            vh = r.height;
+          }
+        }
+        showcaseSlots.push({
+          shell: showcaseShells[i],
+          vx,
+          vy,
+          vw,
+          vh,
+          yaw: cam.yaw,
+          pitch: cam.pitch,
+          dist,
+          targetX: cam.targetX,
+          targetY: cam.targetY,
+          targetZ: cam.targetZ,
+          ox: cam.panX,
+          oy: cam.panY,
+          opts: showcaseOpts,
+        });
+      }
+
+      if (useWebGL && r3d) {
+        const useHair2DInWebGL = st.hairLayer.enabled && st.hairLayer.style !== 'chanel2k';
+        if (hasHead && hairBackCtx && useHair2DInWebGL) {
+          for (let i = 0; i < showcaseSlots.length; i++) {
+            const s = showcaseSlots[i];
+            hair2d.renderBack(hairBackCtx, {
+              shell: s.shell,
+              hairState: st.hairLayer,
+              action: st.action,
+              animTime: st.animTime,
+              headYawDeg: st.facePose.headYaw,
+              paletteKey: st.paletteKey,
+              skinStyle: st.skinLayer.style,
+              lightAngleDeg: st.lightAngleDeg,
+              showInk: st.showInk,
+              showRim: st.showRim,
+              vx: s.vx,
+              vy: s.vy,
+              vw: s.vw,
+              vh: s.vh,
+              yawDeg: s.yaw,
+              pitchDeg: s.pitch,
+              dist: s.dist,
+              targetX: s.targetX,
+              targetY: s.targetY,
+              targetZ: s.targetZ,
+              ox: s.ox,
+              oy: s.oy,
+            });
+          }
+        }
+        r3d.renderShowcase3(w, h, showcaseSlots);
+        if (hasHead) {
+          const shouldRender2DOverlay = st.showFace2DOverlay;
+          for (let i = 0; i < showcaseSlots.length; i++) {
+            const s = showcaseSlots[i];
+            if (shouldRender2DOverlay) {
+              renderer.renderFaceOverlayOnly(
+                ctx,
+                s.shell,
+                s.vx,
+                s.vy,
+                s.vw,
+                s.vh,
+                s.yaw,
+                s.pitch,
+                s.dist,
+                s.targetY,
+                s.ox,
+                s.oy,
+                s.opts,
+                s.targetX,
+                s.targetZ
+              );
+            }
+            if (useHair2DInWebGL) {
+              hair2d.renderFront(ctx, {
+                shell: s.shell,
+                hairState: st.hairLayer,
+                action: st.action,
+                animTime: st.animTime,
+                headYawDeg: st.facePose.headYaw,
+                paletteKey: st.paletteKey,
+                skinStyle: st.skinLayer.style,
+                lightAngleDeg: st.lightAngleDeg,
+                showInk: st.showInk,
+                showRim: st.showRim,
+                vx: s.vx,
+                vy: s.vy,
+                vw: s.vw,
+                vh: s.vh,
+                yawDeg: s.yaw,
+                pitchDeg: s.pitch,
+                dist: s.dist,
+                targetX: s.targetX,
+                targetY: s.targetY,
+                targetZ: s.targetZ,
+                ox: s.ox,
+                oy: s.oy,
+              });
+            }
+          }
+        }
+      } else {
+        for (let i = 0; i < showcaseSlots.length; i++) {
+          const s = showcaseSlots[i];
+          renderer.renderViewport(
+            ctx,
+            s.shell,
+            s.vx,
+            s.vy,
+            s.vw,
+            s.vh,
+            s.yaw,
+            s.pitch,
+            s.dist,
+            s.targetY,
+            s.ox,
+            s.oy,
+            s.opts,
+            s.targetX,
+            s.targetZ
+          );
+        }
+      }
     } else {
       const dist = 1520 / cam.zoom;
       if (useWebGL && r3d) {
@@ -787,7 +1320,8 @@ export default function App() {
           ox: cam.panX,
           oy: cam.panY,
         };
-        const useHair2DInWebGL = st.hairLayer.enabled && st.hairLayer.style !== 'chanel2k';
+        const useHair2DInWebGL =
+          !isLowPolyFaceBust && st.hairLayer.enabled && st.hairLayer.style !== 'chanel2k';
         if (hasHead && hairBackCtx && useHair2DInWebGL) {
           hair2d.renderBack(hairBackCtx, hairParams);
         }
@@ -807,6 +1341,8 @@ export default function App() {
         );
         if (hasHead) {
           const shouldRender2DOverlay =
+            !isLowPolyFaceBust &&
+            !shell.preserveRestGeometry &&
             !hairOnlyActive &&
             (st.showFace2DOverlay || (!isAnime2K && !st.showFacePaint3D));
           if (shouldRender2DOverlay) {
@@ -884,7 +1420,9 @@ export default function App() {
     if (!mount) return;
     let r3d: StudioRenderer3D | null = null;
     try {
-      r3d = new StudioRenderer3D(mount);
+      r3d = new StudioRenderer3D(mount, () => {
+        loopStateRef.current.needsRender = true;
+      });
       renderer3dRef.current = r3d;
       resizeCanvas();
       loopStateRef.current.needsRender = true;
@@ -910,47 +1448,201 @@ export default function App() {
       try {
         setLoading(true);
         setLoadError(null);
-        const res = await fetch(FEMALE_BASE_1650_URL);
-        if (!res.ok) throw new Error(`Falha ao carregar malha base (HTTP ${res.status})`);
-        const data: PackedMeshJSON = await res.json();
+        const fetchWithRetry = async (url: string, attempts = 3): Promise<Response> => {
+          let lastRes: Response | null = null;
+          for (let i = 0; i < attempts; i++) {
+            const res = await fetch(url);
+            if (res.ok || (res.status < 500 && res.status !== 429)) return res;
+            lastRes = res;
+            if (i < attempts - 1) {
+              await new Promise((r) => window.setTimeout(r, 350 * Math.pow(2, i)));
+            }
+          }
+          return lastRes!;
+        };
+        const [res650, res1100, res1650, miraiRes] = await Promise.all([
+          fetchWithRetry(FEMALE_BASE_650_URL),
+          fetchWithRetry(FEMALE_BASE_1100_URL),
+          fetchWithRetry(FEMALE_BASE_1650_URL),
+          fetchWithRetry(MINI_MAGA_MIRAI_URL),
+        ]);
+        if (!res1650.ok) throw new Error(`Falha ao carregar malha base 1650v (HTTP ${res1650.status})`);
+        const [data650, data1100, data, miraiData]: [
+          PackedMeshJSON | null,
+          PackedMeshJSON | null,
+          PackedMeshJSON,
+          PackedMeshJSON | null,
+        ] = await Promise.all([
+          res650.ok ? res650.json() : Promise.resolve(null),
+          res1100.ok ? res1100.json() : Promise.resolve(null),
+          res1650.json(),
+          miraiRes.ok ? miraiRes.json() : Promise.resolve(null),
+        ]);
         if (cancelled) return;
+        registerRaw1650BaseJSON(data);
 
+        // 0) Build Astral Mage Character (Remesh Estrutural em Losangos Diagonais)
+        let shellAstralMage: MeshShell | null = null;
+        let repAstralMage: MeshAnalysisReport | null = null;
+        if (data1100 && Array.isArray(data1100.v) && Array.isArray(data1100.f)) {
+          shellAstralMage = buildAstralMageShell(data1100);
+        } else if (data650 && Array.isArray(data650.v) && Array.isArray(data650.f)) {
+          shellAstralMage = buildAstralMageShell(data650);
+        }
+        if (shellAstralMage) {
+          nativeAstralMageRef.current = shellAstralMage;
+          const halfV = Math.round(shellAstralMage.verts.length / 2);
+          const halfT = Math.round(shellAstralMage.faces.length / 2);
+          repAstralMage = analyzeShell(
+            shellAstralMage,
+            'maga_astral_estrutural (Remesh Maga Astral · Losangos Diagonais)',
+            halfV,
+            halfT
+          );
+        }
+
+        let shell650: MeshShell | null = null;
+        let shellChild650: MeshShell | null = null;
+        let rep650: MeshAnalysisReport | null = null;
+        let rep650Child: MeshAnalysisReport | null = null;
+        if (data650 && Array.isArray(data650.v) && Array.isArray(data650.f)) {
+          const raw650 = buildMeshFromPackedJSON(data650);
+          shell650 = bakeSmoothShell(raw650, { handRefined: false });
+          shellChild650 = buildChild650Shell(data650);
+          const halfV650 = data650.vertexCount ?? Math.floor(data650.v.length / 3);
+          const halfT650 = data650.triangleCount ?? Math.floor(data650.f.length / 3);
+          native650Ref.current = shell650;
+          nativeChild650Ref.current = shellChild650;
+          native650MetaRef.current = { halfV: halfV650, halfT: halfT650 };
+          rep650 = analyzeShell(
+            shell650,
+            'female_base_model_estrutural_650v.json',
+            halfV650,
+            halfT650
+          );
+          rep650Child = analyzeShell(
+            shellChild650,
+            'female_base_650v_infantil (Proporção Infantil · Losangos)',
+            halfV650,
+            halfT650
+          );
+        }
+
+        // 2) Build 1100v Reduced Structural Mesh
+        let shell1100: MeshShell | null = null;
+        let rep1100: MeshAnalysisReport | null = null;
+        if (data1100 && Array.isArray(data1100.v) && Array.isArray(data1100.f)) {
+          const raw1100 = buildMeshFromPackedJSON(data1100);
+          shell1100 = bakeSmoothShell(raw1100, { handRefined: false });
+          const halfV1100 = data1100.vertexCount ?? Math.floor(data1100.v.length / 3);
+          const halfT1100 = data1100.triangleCount ?? Math.floor(data1100.f.length / 3);
+          native1100Ref.current = shell1100;
+          native1100MetaRef.current = { halfV: halfV1100, halfT: halfT1100 };
+          rep1100 = analyzeShell(
+            shell1100,
+            'female_base_model_estrutural_1100v.json',
+            halfV1100,
+            halfT1100
+          );
+        }
+
+        // 3) Build 1650v Original Structural Mesh + Hand-Refined Anatomical Variant
         const rawMesh = buildMeshFromPackedJSON(data);
         nativePristineRawMeshRef.current = {
           verts: rawMesh.verts.map((v) => ({ ...v })),
           faces: rawMesh.faces.map((f) => ({ ...f, v: [...f.v] })),
         };
-        const rawMeshWithUTips = {
-          verts: rawMesh.verts.map((v) => ({ ...v })),
-          faces: rawMesh.faces.map((f) => ({ ...f, v: [...f.v] })),
-        };
-        rebuildDigitTipsAndNails(rawMeshWithUTips);
-        const rawShell = bakeSmoothShell(rawMeshWithUTips, { handRefined: true });
+        const rawShell = bakeSmoothShell(rawMesh, { handRefined: false });
         const handRefinedMesh = refineHandRegion(rawMesh, 122);
         const handRefinedShell = bakeSmoothShell(handRefinedMesh, { handRefined: true });
         const lightTPoseMesh = refineLightweightAnatomicalTPoseBase(rawMesh);
         const lightTPoseShell = bakeSmoothShell(lightTPoseMesh, { handRefined: true });
 
+        const halfV1650 = data.vertexCount ?? Math.floor(data.v.length / 3);
+        const halfT1650 = data.triangleCount ?? Math.floor(data.f.length / 3);
         nativeRawRef.current = rawShell;
         nativeHandRefinedRef.current = handRefinedShell;
         nativeLightweightTPoseRef.current = lightTPoseShell;
         nativeSubRef.current = null;
         nativeMetaRef.current = {
-          halfV: data.vertexCount ?? Math.floor(data.v.length / 3),
-          halfT: data.triangleCount ?? Math.floor(data.f.length / 3),
+          halfV: halfV1650,
+          halfT: halfT1650,
         };
-        if (!v2AppliedToStudio && loopStateRef.current.faceModelOption !== 'anime2k') {
-          activeShellRef.current = handRefinedShell;
 
-          setAnalysisReport(
-            analyzeShell(
-              handRefinedShell,
-              'female_base_1650v (Mão Refinada)',
-              Math.round((handRefinedShell.verts.length + 115) / 2),
-              Math.round(handRefinedShell.faces.length / 2)
-            )
-          );
+        const rep1650 = analyzeShell(
+          rawShell,
+          'female_base_model_estrutural_1650v.json',
+          halfV1650,
+          halfT1650
+        );
+        const rep1650Refined = analyzeShell(
+          handRefinedShell,
+          'female_base_1650v (Anatômica Refinada)',
+          Math.round((handRefinedShell.verts.length + 115) / 2),
+          Math.round(handRefinedShell.faces.length / 2)
+        );
+        setShowcaseReports({
+          r650: rep650,
+          r650Child: rep650Child,
+          r1100: rep1100,
+          r1650: rep1650,
+          r1650Refined: rep1650Refined,
+        });
+
+        let miraiShell: MeshShell | null = null;
+        if (miraiData && Array.isArray(miraiData.v) && Array.isArray(miraiData.f) && miraiData.f.length >= 3) {
+          miraiShell = buildTexturedShellFromJSON(miraiData);
+          miniMagaShellRef.current = miraiShell;
+          miniMagaMetaRef.current = {
+            rawV: miraiData.vertexCount ?? Math.floor(miraiData.v.length / 3),
+            rawT: miraiData.triangleCount ?? Math.floor(miraiData.f.length / 3),
+          };
         }
+
+        const bustAsset = buildLowPolyPlanarFaceBust(
+          loopStateRef.current.facePose,
+          loopStateRef.current.skinLayer.eyeColor,
+          loopStateRef.current.skinLayer.skinTone
+        );
+        lowPolyBustRef.current = bustAsset;
+        lowPolyAtlasCanvasRef.current = bustAsset.facePaintCanvas;
+        lowPolyFaceVerRef.current += 1;
+
+        if (!v2AppliedToStudio && loopStateRef.current.faceModelOption !== 'anime2k') {
+          if (loopStateRef.current.layoutMode === 'showcase3') {
+            importedRawRef.current = null;
+            importedShellRef.current = null;
+            activeShellRef.current = shellChild650 || rawShell;
+            setImportedName(null);
+            setActiveSavedId(null);
+            setImportedTexturedMeta(null);
+            setAnalysisReport(rep650Child || rep1650);
+          } else if (loopStateRef.current.faceModelOption === 'lowpoly_face') {
+            importedRawRef.current = null;
+            importedShellRef.current = null;
+            activeShellRef.current = bustAsset.shell;
+            setImportedName(null);
+            setActiveSavedId(null);
+            setImportedTexturedMeta(null);
+            setAnalysisReport(
+              analyzeShell(
+                bustAsset.shell,
+                `rosto_planar_lowpoly_do_zero (${bustAsset.audit.quads} quads + ${bustAsset.audit.triangles} tris)`,
+                bustAsset.audit.vertices,
+                bustAsset.audit.faces
+              )
+            );
+          } else {
+            importedRawRef.current = null;
+            importedShellRef.current = null;
+            activeShellRef.current = handRefinedShell ?? rawShell;
+            setImportedName(null);
+            setActiveSavedId(null);
+            setImportedTexturedMeta(null);
+            setAnalysisReport(rep1650Refined ?? rep1650);
+          }
+        }
+        void miraiShell;
         setLoading(false);
         requestAnimationFrame(() => {
           resizeCanvas();
@@ -991,6 +1683,13 @@ export default function App() {
 
     const tick = (now: number) => {
       if (cancelled) return;
+      if (headMiniStudioOpenRef.current || pureProceduralOpenRef.current) {
+        loopStateRef.current.lastTime = now;
+        timerId = window.setTimeout(() => {
+          if (!cancelled) rafId = requestAnimationFrame(tick);
+        }, 250);
+        return;
+      }
       const st = loopStateRef.current;
       const cam = camRef.current;
       const dt = Math.min(0.05, (now - st.lastTime) / 1000);
@@ -1043,7 +1742,7 @@ export default function App() {
         st.needsRender = true;
       }
 
-      if (st.layoutMode === 'single') {
+      if (st.layoutMode === 'single' || st.layoutMode === 'showcase3') {
         if (st.autoSpin) {
           cam.yaw = wrap360(cam.yaw + 24 * dt);
           cam.goalYaw = cam.yaw;
@@ -1150,7 +1849,8 @@ export default function App() {
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (!dragRef.current.active || loopStateRef.current.layoutMode !== 'single') return;
+      const lm = loopStateRef.current.layoutMode;
+      if (!dragRef.current.active || (lm !== 'single' && lm !== 'showcase3')) return;
       const dx = e.clientX - dragRef.current.lastX;
       const dy = e.clientY - dragRef.current.lastY;
       dragRef.current.lastX = e.clientX;
@@ -1211,6 +1911,18 @@ export default function App() {
     [resizeCanvas]
   );
 
+  const toggleShowcase650Child = useCallback((isChild: boolean) => {
+    setShowcase650ChildState(isChild);
+    loopStateRef.current.showcase650Child = isChild;
+    loopStateRef.current.needsRender = true;
+  }, []);
+
+  const toggleShowcase1650Refined = useCallback((refined: boolean) => {
+    setShowcase1650RefinedState(refined);
+    loopStateRef.current.showcase1650Refined = refined;
+    loopStateRef.current.needsRender = true;
+  }, []);
+
   // Unified anatomical isolation + smooth macro framing
   const selectIsolationPart = useCallback(
     (
@@ -1223,7 +1935,10 @@ export default function App() {
       setIsolationPartState(part);
       loopStateRef.current.isolationPart = part;
 
-      if (loopStateRef.current.layoutMode !== 'single') {
+      if (
+        loopStateRef.current.layoutMode !== 'single' &&
+        loopStateRef.current.layoutMode !== 'showcase3'
+      ) {
         setLayoutMode('single');
       }
 
@@ -1243,9 +1958,13 @@ export default function App() {
       };
       setCameraFocus(focusMap[part]);
 
+      const refShellForCam =
+        loopStateRef.current.layoutMode === 'showcase3'
+          ? nativeRawRef.current || activeShellRef.current
+          : activeShellRef.current;
       const frame = computePartCamera(
         part,
-        activeShellRef.current,
+        refShellForCam,
         loopStateRef.current.action,
         viewAngle
       );
@@ -1306,11 +2025,100 @@ export default function App() {
 
   const setMeshMode = useCallback(
     (mode: MeshQualityMode) => {
-      if (importedShellRef.current) {
-        showToast('Volte para a Base 1650v nativa para alternar o refinamento.');
+      importedRawRef.current = null;
+      importedShellRef.current = null;
+      setImportedName(null);
+      setImportedTexturedMeta(null);
+      setActiveSavedId(null);
+      setFaceModelOptionState('original');
+      loopStateRef.current.faceModelOption = 'original';
+      setMeshModeState(mode);
+      if (mode === 'astralMage') {
+        const nextMage = { ...loopStateRef.current.mageOutfitLayer, enabled: true };
+        const nextCloth = { ...loopStateRef.current.clothingLayer, enabled: false };
+        const nextShorts = { ...loopStateRef.current.shortsLayer, enabled: false };
+        const nextHair = { ...loopStateRef.current.hairLayer, enabled: false };
+        loopStateRef.current.mageOutfitLayer = nextMage;
+        loopStateRef.current.clothingLayer = nextCloth;
+        loopStateRef.current.shortsLayer = nextShorts;
+        loopStateRef.current.hairLayer = nextHair;
+        setMageOutfitLayerState(nextMage);
+        setClothingLayerState(nextCloth);
+        setShortsLayerState(nextShorts);
+        setHairLayerState(nextHair);
+        if (nativeAstralMageRef.current) {
+          activeShellRef.current = nativeAstralMageRef.current;
+          setAnalysisReport(
+            analyzeShell(
+              nativeAstralMageRef.current,
+              'maga_astral_estrutural (Remesh Maga Astral · Losangos Diagonais)',
+              Math.round(nativeAstralMageRef.current.verts.length / 2),
+              Math.round(nativeAstralMageRef.current.faces.length / 2)
+            )
+          );
+          loopStateRef.current.needsRender = true;
+        }
         return;
       }
-      setMeshModeState(mode);
+      {
+        const nextMage = { ...loopStateRef.current.mageOutfitLayer, enabled: false };
+        const nextCloth = { ...loopStateRef.current.clothingLayer, enabled: true };
+        const nextShorts = { ...loopStateRef.current.shortsLayer, enabled: true };
+        const nextHair = { ...loopStateRef.current.hairLayer, enabled: true };
+        loopStateRef.current.mageOutfitLayer = nextMage;
+        loopStateRef.current.clothingLayer = nextCloth;
+        loopStateRef.current.shortsLayer = nextShorts;
+        loopStateRef.current.hairLayer = nextHair;
+        setMageOutfitLayerState(nextMage);
+        setClothingLayerState(nextCloth);
+        setShortsLayerState(nextShorts);
+        setHairLayerState(nextHair);
+      }
+      if (mode === 'child650') {
+        if (nativeChild650Ref.current) {
+          activeShellRef.current = nativeChild650Ref.current;
+          setAnalysisReport(
+            analyzeShell(
+              nativeChild650Ref.current,
+              'female_base_650v_infantil (Proporção Infantil · Losangos)',
+              native650MetaRef.current.halfV,
+              native650MetaRef.current.halfT
+            )
+          );
+          loopStateRef.current.needsRender = true;
+        }
+        return;
+      }
+      if (mode === 'raw650') {
+        if (native650Ref.current) {
+          activeShellRef.current = native650Ref.current;
+          setAnalysisReport(
+            analyzeShell(
+              native650Ref.current,
+              'female_base_model_estrutural_650v.json',
+              native650MetaRef.current.halfV,
+              native650MetaRef.current.halfT
+            )
+          );
+          loopStateRef.current.needsRender = true;
+        }
+        return;
+      }
+      if (mode === 'raw1100') {
+        if (native1100Ref.current) {
+          activeShellRef.current = native1100Ref.current;
+          setAnalysisReport(
+            analyzeShell(
+              native1100Ref.current,
+              'female_base_model_estrutural_1100v.json',
+              native1100MetaRef.current.halfV,
+              native1100MetaRef.current.halfT
+            )
+          );
+          loopStateRef.current.needsRender = true;
+        }
+        return;
+      }
       if (mode === 'handRefined') {
         if (nativeHandRefinedRef.current) {
           activeShellRef.current = nativeHandRefinedRef.current;
@@ -1438,7 +2246,7 @@ export default function App() {
         } else if (act === 'jumpingJack') {
           cam.goalTargetY = -84;
           cam.goalZoom = Math.min(cam.goalZoom, 0.78);
-        } else if (act === 'armsUp' || act === 'heartHead' || act === 'armSeq') {
+        } else if (act === 'armsUp' || act === 'heartHead' || act === 'armSeq' || act === 'staffSpin') {
           cam.goalTargetY = -62;
           cam.goalZoom = Math.min(cam.goalZoom, 0.84);
         } else if (act === 'armT' || act === 'clapFront') {
@@ -1571,6 +2379,14 @@ export default function App() {
     });
   };
 
+  const toggleRigSkeleton = () => {
+    setShowRigSkeletonState((prev) => {
+      loopStateRef.current.showRigSkeleton = !prev;
+      loopStateRef.current.needsRender = true;
+      return !prev;
+    });
+  };
+
   const toggleAutoSpin = () => {
     setAutoSpinState((prev) => {
       loopStateRef.current.autoSpin = !prev;
@@ -1632,10 +2448,20 @@ export default function App() {
     });
   };
 
+  const disableMageOutfit = () => {
+    if (!loopStateRef.current.mageOutfitLayer.enabled) return;
+    setMageOutfitLayerState((prev) => {
+      const next: MageOutfitLayerState = { ...prev, enabled: false };
+      loopStateRef.current.mageOutfitLayer = next;
+      return next;
+    });
+  };
+
   const updateClothingLayer = <K extends keyof ClothingLayerState>(
     key: K,
     value: ClothingLayerState[K]
   ) => {
+    if (key === 'enabled' && value === true) disableMageOutfit();
     setClothingLayerState((prev) => {
       const next: ClothingLayerState = { ...prev, [key]: value };
       loopStateRef.current.clothingLayer = next;
@@ -1645,6 +2471,7 @@ export default function App() {
   };
 
   const applyClothingFit = (looseness: number) => {
+    disableMageOutfit();
     setClothingLayerState((prev) => {
       const next: ClothingLayerState = { ...prev, enabled: true, looseness };
       loopStateRef.current.clothingLayer = next;
@@ -1657,6 +2484,7 @@ export default function App() {
     key: K,
     value: ShortsLayerState[K]
   ) => {
+    if (key === 'enabled' && value === true) disableMageOutfit();
     setShortsLayerState((prev) => {
       const next: ShortsLayerState = { ...prev, [key]: value };
       loopStateRef.current.shortsLayer = next;
@@ -1666,9 +2494,52 @@ export default function App() {
   };
 
   const applyShortsLength = (length: number) => {
+    disableMageOutfit();
     setShortsLayerState((prev) => {
       const next: ShortsLayerState = { ...prev, enabled: true, length };
       loopStateRef.current.shortsLayer = next;
+      loopStateRef.current.needsRender = true;
+      return next;
+    });
+  };
+
+  const updateCapeLayer = <K extends keyof AstralCapeLayerState>(
+    key: K,
+    value: AstralCapeLayerState[K]
+  ) => {
+    if (key === 'enabled' && value === true) disableMageOutfit();
+    setCapeLayerState((prev) => {
+      const next: AstralCapeLayerState = { ...prev, [key]: value };
+      loopStateRef.current.capeLayer = next;
+      loopStateRef.current.needsRender = true;
+      return next;
+    });
+  };
+
+  const updateMageOutfitLayer = <K extends keyof MageOutfitLayerState>(
+    key: K,
+    value: MageOutfitLayerState[K]
+  ) => {
+    if (key === 'enabled' && value === true) {
+      setClothingLayerState((prev) => {
+        const next = { ...prev, enabled: false };
+        loopStateRef.current.clothingLayer = next;
+        return next;
+      });
+      setShortsLayerState((prev) => {
+        const next = { ...prev, enabled: false };
+        loopStateRef.current.shortsLayer = next;
+        return next;
+      });
+      setCapeLayerState((prev) => {
+        const next = { ...prev, enabled: false };
+        loopStateRef.current.capeLayer = next;
+        return next;
+      });
+    }
+    setMageOutfitLayerState((prev) => {
+      const next: MageOutfitLayerState = { ...prev, [key]: value };
+      loopStateRef.current.mageOutfitLayer = next;
       loopStateRef.current.needsRender = true;
       return next;
     });
@@ -1780,9 +2651,13 @@ export default function App() {
       setAutoSpinState(false);
       loopStateRef.current.autoSpin = false;
       const found = CAMERA_PRESETS.find((p) => p.id === id) || CAMERA_PRESETS[0];
+      const refShellForCam =
+        loopStateRef.current.layoutMode === 'showcase3'
+          ? nativeRawRef.current || activeShellRef.current
+          : activeShellRef.current;
       const frame = computePartCamera(
         loopStateRef.current.isolationPart,
-        activeShellRef.current,
+        refShellForCam,
         loopStateRef.current.action
       );
       camRef.current.goalTargetX = frame.tx;
@@ -1793,7 +2668,7 @@ export default function App() {
       camRef.current.goalPanY = 0;
       camRef.current.goalYaw = found.yaw;
       camRef.current.goalPitch = found.pitch;
-      if (loopStateRef.current.layoutMode !== 'single') {
+      if (loopStateRef.current.layoutMode === 'sheet') {
         camRef.current.yaw = found.yaw;
         camRef.current.pitch = found.pitch;
         setLayoutMode('single');
@@ -1803,29 +2678,313 @@ export default function App() {
     [setLayoutMode]
   );
 
-  // File import & GLB extraction
+  const captureStagePreviewDataUrl = useCallback((): string | null => {
+    const r3d = renderer3dRef.current;
+    const overlay = canvasRef.current;
+    const hairBack = hairBackCanvasRef.current;
+    const srcCanvas = r3d?.domElement || overlay;
+    if (!srcCanvas || srcCanvas.width < 16 || srcCanvas.height < 16) return null;
+
+    const maxW = 960;
+    const scale = Math.min(1, maxW / srcCanvas.width);
+    const outW = Math.max(64, Math.round(srcCanvas.width * scale));
+    const outH = Math.max(64, Math.round(srcCanvas.height * scale));
+    const off = document.createElement('canvas');
+    off.width = outW;
+    off.height = outH;
+    const ctx = off.getContext('2d');
+    if (!ctx) return null;
+
+    const darkBg = loopStateRef.current.paletteKey !== 'paper';
+    const grad = ctx.createRadialGradient(
+      outW * 0.5,
+      outH * 0.42,
+      outW * 0.05,
+      outW * 0.5,
+      outH * 0.42,
+      Math.max(outW, outH) * 0.72
+    );
+    if (darkBg) {
+      grad.addColorStop(0, '#1b384d');
+      grad.addColorStop(0.6, '#0e2233');
+      grad.addColorStop(1, '#07121c');
+    } else {
+      grad.addColorStop(0, '#f7f3ec');
+      grad.addColorStop(0.65, '#ebe3d6');
+      grad.addColorStop(1, '#dcd1bf');
+    }
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, outW, outH);
+
+    try {
+      if (hairBack && hairBack.width > 0 && hairBack.height > 0) {
+        ctx.drawImage(hairBack, 0, 0, outW, outH);
+      }
+      if (r3d?.domElement && r3d.domElement.width > 0 && r3d.domElement.height > 0) {
+        ctx.drawImage(r3d.domElement, 0, 0, outW, outH);
+      }
+      if (overlay && overlay.width > 0 && overlay.height > 0) {
+        ctx.drawImage(overlay, 0, 0, outW, outH);
+      }
+      return off.toDataURL('image/png');
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const saveCharacterToProject = useCallback(
+    async (
+      shell: MeshShell,
+      name: string,
+      sourceFile: string,
+      rawPackedOverride?: PackedMeshJSON
+    ) => {
+      setSavingToProject(true);
+      try {
+        let packed: PackedMeshJSON;
+        if (rawPackedOverride) {
+          packed = rawPackedOverride;
+        } else if (shell.texturedAsset) {
+          packed = packTexturedShellToJSON(shell, sourceFile);
+        } else if (shell.customPaintId === 'mini_maga_mirai') {
+          if (!miniMagaAtlasCanvasRef.current) {
+            miniMagaAtlasCanvasRef.current = createMiniMagaAtlasCanvas(loopStateRef.current.facePose);
+          }
+          packed = packPaintedCustomShellToJSON(
+            shell,
+            miniMagaAtlasCanvasRef.current,
+            createMiniMagaWingsCanvas(),
+            sourceFile
+          );
+        } else {
+          packed = packShellToHalfJSON(shell, sourceFile);
+        }
+
+        const previewDataUrl = captureStagePreviewDataUrl();
+        const res = await fetch('/api/characters/save', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'StudioClient',
+          },
+          body: JSON.stringify({
+            name,
+            sourceFile,
+            packedMesh: packed,
+            previewDataUrl,
+          }),
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => null);
+          throw new Error(errData?.error || `HTTP ${res.status}`);
+        }
+        const data = (await res.json()) as {
+          character: SavedCharacterEntry;
+          characters: SavedCharacterEntry[];
+        };
+        if (Array.isArray(data.characters)) {
+          setSavedCharacters(data.characters);
+        }
+        if (data.character?.id) {
+          setActiveSavedId(data.character.id);
+        }
+        showToast(
+          `Salvo no projeto! "${data.character.name}" já está disponível no workspace com cores e prévia.`
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? `Não foi possível salvar no projeto: ${err.message}`
+            : 'Não foi possível salvar no projeto.'
+        );
+      } finally {
+        setSavingToProject(false);
+      }
+    },
+    [captureStagePreviewDataUrl, showToast]
+  );
+
+  const loadSavedCharacter = useCallback(
+    async (entry: SavedCharacterEntry) => {
+      try {
+        const res = await fetch(`${entry.jsonUrl}?t=${Date.now()}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data: PackedMeshJSON = await res.json();
+        const hasTexturedPayload = Boolean(
+          (data.textures && data.textures.length > 0) ||
+            (data.materials && data.materials.length > 0) ||
+            (data.uv && data.uv.length > 0) ||
+            (data.vc && data.vc.length > 0)
+        );
+        const isCustomNonMirrored = data.mirrored === false || hasTexturedPayload;
+        const shell = hasTexturedPayload
+          ? buildTexturedShellFromJSON(data)
+          : bakeSmoothShell(
+              buildMeshFromPackedJSON(data),
+              isCustomNonMirrored ? { preserveRestGeometry: true, weldEps: 0.05 } : undefined
+            );
+        importedRawRef.current = shell;
+        importedShellRef.current = shell;
+        activeShellRef.current = shell;
+        setImportedName(entry.name);
+        setActiveSavedId(entry.id);
+        setFaceModelOptionState('original');
+        loopStateRef.current.faceModelOption = 'original';
+        const texAsset = shell.texturedAsset;
+        setImportedTexturedMeta(
+          texAsset
+            ? {
+                mats: texAsset.materials.length,
+                texs: texAsset.textures.length,
+                hasVC: Boolean(texAsset.vertexColors),
+              }
+            : null
+        );
+        const nextCloth = { ...loopStateRef.current.clothingLayer, enabled: false };
+        const nextShorts = { ...loopStateRef.current.shortsLayer, enabled: false };
+        const nextCape = { ...loopStateRef.current.capeLayer, enabled: false };
+        const nextMage = { ...loopStateRef.current.mageOutfitLayer, enabled: false };
+        const nextHair = { ...loopStateRef.current.hairLayer, enabled: false };
+        loopStateRef.current.clothingLayer = nextCloth;
+        loopStateRef.current.shortsLayer = nextShorts;
+        loopStateRef.current.capeLayer = nextCape;
+        loopStateRef.current.mageOutfitLayer = nextMage;
+        loopStateRef.current.hairLayer = nextHair;
+        loopStateRef.current.hairOnlyView = false;
+        loopStateRef.current.isolationPart = 'full';
+        setClothingLayerState(nextCloth);
+        setShortsLayerState(nextShorts);
+        setCapeLayerState(nextCape);
+        setMageOutfitLayerState(nextMage);
+        setHairLayerState(nextHair);
+        setHairOnlyViewState(false);
+        setIsolationPartState('full');
+        setCameraFocus('body');
+        camRef.current.goalTargetX = 0;
+        camRef.current.goalTargetY = -116;
+        camRef.current.goalTargetZ = 0;
+        camRef.current.goalZoom = 0.96;
+        camRef.current.goalPanX = 0;
+        camRef.current.goalPanY = 0;
+        camRef.current.goalYaw = 344;
+        camRef.current.goalPitch = 4;
+        setAnalysisReport(
+          analyzeShell(
+            shell,
+            entry.sourceFile || entry.name,
+            entry.vertexCount,
+            entry.triangleCount
+          )
+        );
+        loopStateRef.current.needsRender = true;
+        showToast(
+          `${entry.name} carregado (${shell.verts.length.toLocaleString('pt-BR')}v · ${entry.materialCount} mat · ${entry.textureCount} tex).`
+        );
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? `Erro ao carregar ${entry.name}: ${err.message}`
+            : `Erro ao carregar ${entry.name}.`
+        );
+      }
+    },
+    [showToast]
+  );
+
+  const deleteSavedCharacter = useCallback(
+    async (entry: SavedCharacterEntry) => {
+      try {
+        const res = await fetch(`/api/characters/${encodeURIComponent(entry.id)}`, {
+          method: 'DELETE',
+          headers: { 'X-Requested-With': 'StudioClient' },
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as { characters?: SavedCharacterEntry[] };
+        if (Array.isArray(data.characters)) {
+          setSavedCharacters(data.characters);
+        } else {
+          setSavedCharacters((prev) => prev.filter((c) => c.id !== entry.id));
+        }
+        if (activeSavedId === entry.id) setActiveSavedId(null);
+        showToast(`"${entry.name}" removido da pasta do projeto.`);
+      } catch {
+        showToast('Erro ao remover personagem salvo.');
+      }
+    },
+    [activeSavedId, showToast]
+  );
+
+  // File import & GLB extraction (preserves full node transforms, UVs, textures, vertex colors & materials)
   const handleGLBFile = useCallback(
     (file: File) => {
       const reader = new FileReader();
       reader.onload = () => {
         try {
-          const parsed = parseGLBArrayBuffer(reader.result as ArrayBuffer);
+          const parsed = parseGLBArrayBufferRich(reader.result as ArrayBuffer, file.name);
           importedRawRef.current = parsed;
           importedShellRef.current = parsed;
           activeShellRef.current = parsed;
           setImportedName(file.name);
+          setActiveSavedId(null);
+
+          const texAsset = parsed.texturedAsset;
+          const texCount = texAsset?.textures.length ?? 0;
+          const matCount = texAsset?.materials.length ?? 0;
+          const hasVC = Boolean(texAsset?.vertexColors);
+          setImportedTexturedMeta(
+            texAsset ? { mats: matCount, texs: texCount, hasVC } : null
+          );
+
+          // Turn off female-base overlays so imported character renders clean with its own outfit/hair/face
+          const nextCloth = { ...loopStateRef.current.clothingLayer, enabled: false };
+          const nextShorts = { ...loopStateRef.current.shortsLayer, enabled: false };
+          const nextCape = { ...loopStateRef.current.capeLayer, enabled: false };
+          const nextMage = { ...loopStateRef.current.mageOutfitLayer, enabled: false };
+          const nextHair = { ...loopStateRef.current.hairLayer, enabled: false };
+          loopStateRef.current.clothingLayer = nextCloth;
+          loopStateRef.current.shortsLayer = nextShorts;
+          loopStateRef.current.capeLayer = nextCape;
+          loopStateRef.current.mageOutfitLayer = nextMage;
+          loopStateRef.current.hairLayer = nextHair;
+          loopStateRef.current.hairOnlyView = false;
+          loopStateRef.current.isolationPart = 'full';
+          setClothingLayerState(nextCloth);
+          setShortsLayerState(nextShorts);
+          setCapeLayerState(nextCape);
+          setMageOutfitLayerState(nextMage);
+          setHairLayerState(nextHair);
+          setHairOnlyViewState(false);
+          setIsolationPartState('full');
+          setCameraFocus('body');
+          camRef.current.goalTargetX = 0;
+          camRef.current.goalTargetY = -116;
+          camRef.current.goalTargetZ = 0;
+          camRef.current.goalZoom = 0.96;
+          camRef.current.goalPanX = 0;
+          camRef.current.goalPanY = 0;
+          camRef.current.goalYaw = 344;
+          camRef.current.goalPitch = 4;
+
           setAnalysisReport(analyzeShell(parsed, file.name));
           loopStateRef.current.needsRender = true;
           showToast(
-            `GLB extraído (${parsed.verts.length.toLocaleString('pt-BR')}v / ${parsed.faces.length.toLocaleString('pt-BR')} tris).`
+            `GLB extraído (${parsed.verts.length.toLocaleString('pt-BR')}v · ${matCount} mat · ${texCount} tex). Salvando no projeto...`
           );
+
+          // Auto-save full-color character + live viewport PNG preview directly to the project workspace
+          if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+          autoSaveTimerRef.current = window.setTimeout(() => {
+            if (activeShellRef.current === parsed) {
+              void saveCharacterToProject(parsed, file.name, file.name);
+            }
+          }, 520);
         } catch (err) {
           showToast(err instanceof Error ? `Erro no GLB: ${err.message}` : 'Erro ao ler .GLB');
         }
       };
       reader.readAsArrayBuffer(file);
     },
-    [showToast]
+    [saveCharacterToProject, showToast]
   );
 
   const handleJSONFile = useCallback(
@@ -1838,11 +2997,65 @@ export default function App() {
             showToast('Esse JSON não possui triângulos (f) válidos.');
             return;
           }
-          const shell = bakeSmoothShell(buildMeshFromPackedJSON(data));
+          const hasTexturedPayload = Boolean(
+            (data.textures && data.textures.length > 0) ||
+              (data.materials && data.materials.length > 0) ||
+              (data.uv && data.uv.length > 0) ||
+              (data.vc && data.vc.length > 0)
+          );
+          const isCustomNonMirrored = data.mirrored === false || hasTexturedPayload;
+          const isMiraiFile = /mini_maga_mirai/i.test(String(data.sourceFile || file.name));
+          const shell = hasTexturedPayload
+            ? buildTexturedShellFromJSON(data)
+            : isMiraiFile
+            ? buildPaintedMiniMagaShell(data)
+            : bakeSmoothShell(
+                buildMeshFromPackedJSON(data),
+                isCustomNonMirrored ? { preserveRestGeometry: true, weldEps: 0.05 } : undefined
+              );
           importedRawRef.current = shell;
           importedShellRef.current = shell;
           activeShellRef.current = shell;
           setImportedName(file.name);
+          setActiveSavedId(null);
+          const texAsset = shell.texturedAsset;
+          setImportedTexturedMeta(
+            texAsset
+              ? {
+                  mats: texAsset.materials.length,
+                  texs: texAsset.textures.length,
+                  hasVC: Boolean(texAsset.vertexColors),
+                }
+              : null
+          );
+          if (isCustomNonMirrored) {
+            const nextCloth = { ...loopStateRef.current.clothingLayer, enabled: false };
+            const nextShorts = { ...loopStateRef.current.shortsLayer, enabled: false };
+            const nextCape = { ...loopStateRef.current.capeLayer, enabled: false };
+            const nextMage = { ...loopStateRef.current.mageOutfitLayer, enabled: false };
+            const nextHair = { ...loopStateRef.current.hairLayer, enabled: false };
+            loopStateRef.current.clothingLayer = nextCloth;
+            loopStateRef.current.shortsLayer = nextShorts;
+            loopStateRef.current.capeLayer = nextCape;
+            loopStateRef.current.mageOutfitLayer = nextMage;
+            loopStateRef.current.hairLayer = nextHair;
+            loopStateRef.current.hairOnlyView = false;
+            loopStateRef.current.isolationPart = 'full';
+            setClothingLayerState(nextCloth);
+            setShortsLayerState(nextShorts);
+            setCapeLayerState(nextCape);
+            setMageOutfitLayerState(nextMage);
+            setHairLayerState(nextHair);
+            setHairOnlyViewState(false);
+            setIsolationPartState('full');
+            setCameraFocus('body');
+            camRef.current.goalTargetX = 0;
+            camRef.current.goalTargetY = -116;
+            camRef.current.goalTargetZ = 0;
+            camRef.current.goalZoom = 0.96;
+            camRef.current.goalPanX = 0;
+            camRef.current.goalPanY = 0;
+          }
           setAnalysisReport(
             analyzeShell(
               shell,
@@ -1853,15 +3066,29 @@ export default function App() {
           );
           loopStateRef.current.needsRender = true;
           showToast(
-            `JSON V2 carregado (${shell.verts.length.toLocaleString('pt-BR')}v / ${shell.faces.length.toLocaleString('pt-BR')} faces).`
+            texAsset
+              ? `JSON completo carregado (${shell.verts.length.toLocaleString('pt-BR')}v · ${texAsset.materials.length} mat · ${texAsset.textures.length} tex). Salvando no projeto...`
+              : `JSON V2 carregado (${shell.verts.length.toLocaleString('pt-BR')}v / ${shell.faces.length.toLocaleString('pt-BR')} faces). Salvando no projeto...`
           );
+
+          if (autoSaveTimerRef.current) window.clearTimeout(autoSaveTimerRef.current);
+          autoSaveTimerRef.current = window.setTimeout(() => {
+            if (activeShellRef.current === shell) {
+              void saveCharacterToProject(
+                shell,
+                file.name,
+                data.sourceFile || file.name,
+                hasTexturedPayload ? data : undefined
+              );
+            }
+          }, 520);
         } catch (err) {
           showToast(err instanceof Error ? `Erro no JSON: ${err.message}` : 'Erro ao ler JSON');
         }
       };
       reader.readAsText(file);
     },
-    [showToast]
+    [saveCharacterToProject, showToast]
   );
 
   const previewDecimation = () => {
@@ -1875,6 +3102,7 @@ export default function App() {
     const reduced = bakeSmoothShell(buildMeshFromPackedJSON(packed));
     importedShellRef.current = reduced;
     activeShellRef.current = reduced;
+    setImportedTexturedMeta(null);
     setAnalysisReport(
       analyzeShell(
         reduced,
@@ -1888,9 +3116,61 @@ export default function App() {
   };
 
   const exportV2JSON = () => {
+    const active = activeShellRef.current;
     const isNative = !importedRawRef.current;
-    const source = importedRawRef.current || activeShellRef.current;
+    const source = importedRawRef.current || active;
     if (!source) return;
+
+    const baseName = (importedName || 'female_base_model').replace(/\.(glb|json)$/i, '');
+
+    // 1) Self-contained textured GLB / JSON export (lossless colors, face, eyes, UVs, textures, materials)
+    if (active?.texturedAsset) {
+      const packed = packTexturedShellToJSON(
+        active,
+        importedName || active.texturedAsset.sourceFile || 'character.glb'
+      );
+      if (!packed.f.length) {
+        showToast('Exportação bloqueada: 0 triângulos.');
+        return;
+      }
+      const blob = new Blob([JSON.stringify(packed)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${baseName}_textured_${packed.vertexCount}v.json`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      showToast(
+        `JSON completo exportado (${packed.vertexCount}v · ${packed.triangleCount} tris · ${packed.materials?.length ?? 0} mat · ${packed.textures?.length ?? 0} tex).`
+      );
+      return;
+    }
+
+    // 2) Painted Mini Maga Mirai export (embeds illustrated 2048x1024 face/body atlas + golden staff wings + vertex colors)
+    if (active?.customPaintId === 'mini_maga_mirai') {
+      if (!miniMagaAtlasCanvasRef.current) {
+        miniMagaAtlasCanvasRef.current = createMiniMagaAtlasCanvas(loopStateRef.current.facePose);
+      }
+      const packed = packPaintedCustomShellToJSON(
+        active,
+        miniMagaAtlasCanvasRef.current,
+        createMiniMagaWingsCanvas(),
+        'mini_maga_mirai_painted.glb'
+      );
+      const blob = new Blob([JSON.stringify(packed)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${baseName}_pintado_${packed.vertexCount}v.json`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      showToast(
+        `JSON pintado exportado com rosto e cores (${packed.vertexCount}v · ${packed.triangleCount} tris · ${packed.textures?.length ?? 0} tex).`
+      );
+      return;
+    }
+
+    // 3) Native structural female base or untextured imported mesh
     const packed = isNative
       ? packShellToHalfJSON(source, `female_base_${meshMode}.json`)
       : decimateShellForExport(source, decimateTarget, importedName || 'female_base_model.glb');
@@ -1898,7 +3178,6 @@ export default function App() {
       showToast('Exportação bloqueada: 0 triângulos.');
       return;
     }
-    const baseName = (importedName || 'female_base_model').replace(/\.(glb|json)$/i, '');
     const blob = new Blob([JSON.stringify(packed)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1912,26 +3191,155 @@ export default function App() {
   };
 
   const flipImported180 = () => {
+    const visited = new Set<MeshShell>();
     [importedRawRef.current, importedShellRef.current].forEach((sh) => {
-      if (!sh) return;
+      if (!sh || visited.has(sh)) return;
+      visited.add(sh);
+      const keepWeldedNorms = Boolean(sh.texturedAsset || sh.customPaintId);
+      const prevNorms = keepWeldedNorms ? new Float32Array(sh.restNorms) : null;
       for (let i = 0; i < sh.verts.length; i++) {
         sh.restX[i] = -sh.restX[i];
         sh.restZ[i] = -sh.restZ[i];
         sh.verts[i].x = sh.restX[i];
         sh.verts[i].z = sh.restZ[i];
+        if (prevNorms) {
+          prevNorms[i * 3] = -prevNorms[i * 3];
+          prevNorms[i * 3 + 2] = -prevNorms[i * 3 + 2];
+        }
+      }
+      if (sh.customWingCards) {
+        for (let w = 0; w < sh.customWingCards.length; w++) {
+          const rp = sh.customWingCards[w].restPositions;
+          for (let k = 0; k < rp.length; k += 3) {
+            rp[k] = -rp[k];
+            rp[k + 2] = -rp[k + 2];
+          }
+        }
       }
       rebakeShellRig(sh);
+      if (prevNorms) {
+        sh.restNorms.set(prevNorms);
+        sh.vNorms.set(prevNorms);
+      }
     });
     loopStateRef.current.needsRender = true;
-    showToast('Modelo girado em 180° e rig recalculado.');
+    showToast('Modelo girado em 180° e normais preservadas.');
   };
+
+  const activateMiniMagaMirai = useCallback(async () => {
+    let shell = miniMagaShellRef.current;
+    if (!shell) {
+      try {
+        const res = await fetch(MINI_MAGA_MIRAI_URL);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data: PackedMeshJSON = await res.json();
+        shell = buildTexturedShellFromJSON(data);
+        miniMagaShellRef.current = shell;
+        miniMagaMetaRef.current = {
+          rawV: data.vertexCount ?? Math.floor(data.v.length / 3),
+          rawT: data.triangleCount ?? Math.floor(data.f.length / 3),
+        };
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? `Erro ao carregar Maga Astral: ${err.message}`
+            : 'Erro ao carregar Maga Astral.'
+        );
+        return;
+      }
+    }
+    importedRawRef.current = shell;
+    importedShellRef.current = shell;
+    activeShellRef.current = shell;
+    setImportedName('Maga Astral');
+    setActiveSavedId('maga_astral_mirai');
+    setFaceModelOptionState('original');
+    loopStateRef.current.faceModelOption = 'original';
+    const texAsset = shell.texturedAsset;
+    setImportedTexturedMeta(
+      texAsset
+        ? {
+            mats: texAsset.materials.length,
+            texs: texAsset.textures.length,
+            hasVC: Boolean(texAsset.vertexColors),
+          }
+        : null
+    );
+    const nextCloth = { ...loopStateRef.current.clothingLayer, enabled: false };
+    const nextShorts = { ...loopStateRef.current.shortsLayer, enabled: false };
+    const nextCape = { ...loopStateRef.current.capeLayer, enabled: false };
+    const nextMage = { ...loopStateRef.current.mageOutfitLayer, enabled: false };
+    const nextHair = { ...loopStateRef.current.hairLayer, enabled: false };
+    loopStateRef.current.clothingLayer = nextCloth;
+    loopStateRef.current.shortsLayer = nextShorts;
+    loopStateRef.current.capeLayer = nextCape;
+    loopStateRef.current.mageOutfitLayer = nextMage;
+    loopStateRef.current.hairLayer = nextHair;
+    loopStateRef.current.hairOnlyView = false;
+    loopStateRef.current.isolationPart = 'full';
+    setClothingLayerState(nextCloth);
+    setShortsLayerState(nextShorts);
+    setCapeLayerState(nextCape);
+    setMageOutfitLayerState(nextMage);
+    setHairLayerState(nextHair);
+    setHairOnlyViewState(false);
+    setIsolationPartState('full');
+    setCameraFocus('body');
+    camRef.current.goalTargetX = 0;
+    camRef.current.goalTargetY = -116;
+    camRef.current.goalTargetZ = 0;
+    camRef.current.goalZoom = 0.96;
+    camRef.current.goalYaw = 344;
+    camRef.current.goalPitch = 4;
+    camRef.current.goalPanX = 0;
+    camRef.current.goalPanY = 0;
+    setAnalysisReport(
+      analyzeShell(
+        shell,
+        'maga_astral_mirai.glb (Remodelada da Mono Monet)',
+        miniMagaMetaRef.current.rawV,
+        miniMagaMetaRef.current.rawT
+      )
+    );
+    loopStateRef.current.needsRender = true;
+    showToast(
+      `Maga Astral ativa (${shell.verts.length.toLocaleString('pt-BR')}v · Botas Arcanas, Chapéu, Manto & Cajado Lua Crescente).`
+    );
+  }, [showToast]);
 
   const restoreNativeBase = () => {
     importedRawRef.current = null;
     importedShellRef.current = null;
     setImportedName(null);
+    setImportedTexturedMeta(null);
+    setActiveSavedId(null);
+    setFaceModelOptionState('original');
+    loopStateRef.current.faceModelOption = 'original';
+    const nextCloth = { ...loopStateRef.current.clothingLayer, enabled: false };
+    const nextShorts = { ...loopStateRef.current.shortsLayer, enabled: false };
+    const nextCape = { ...loopStateRef.current.capeLayer, enabled: false };
+    const nextMage = { ...loopStateRef.current.mageOutfitLayer, enabled: true };
+    const nextHair = { ...loopStateRef.current.hairLayer, enabled: DEFAULT_HAIR_LAYER.enabled };
+    loopStateRef.current.clothingLayer = nextCloth;
+    loopStateRef.current.shortsLayer = nextShorts;
+    loopStateRef.current.capeLayer = nextCape;
+    loopStateRef.current.mageOutfitLayer = nextMage;
+    loopStateRef.current.hairLayer = nextHair;
+    setClothingLayerState(nextCloth);
+    setShortsLayerState(nextShorts);
+    setCapeLayerState(nextCape);
+    setMageOutfitLayerState(nextMage);
+    setHairLayerState(nextHair);
     const target =
-      meshMode === 'subCC' && nativeSubRef.current
+      meshMode === 'astralMage' && nativeAstralMageRef.current
+        ? nativeAstralMageRef.current
+        : meshMode === 'child650' && nativeChild650Ref.current
+        ? nativeChild650Ref.current
+        : meshMode === 'raw650' && native650Ref.current
+        ? native650Ref.current
+        : meshMode === 'raw1100' && native1100Ref.current
+        ? native1100Ref.current
+        : meshMode === 'subCC' && nativeSubRef.current
         ? nativeSubRef.current
         : meshMode === 'raw1650' && nativeRawRef.current
         ? nativeRawRef.current
@@ -1941,17 +3349,38 @@ export default function App() {
       setAnalysisReport(
         analyzeShell(
           target,
-          meshMode === 'subCC'
+          meshMode === 'astralMage'
+            ? 'maga_astral_estrutural (Remesh Maga Astral · Losangos Diagonais)'
+            : meshMode === 'child650'
+            ? 'female_base_650v_infantil (Proporção Infantil · Losangos)'
+            : meshMode === 'raw650'
+            ? 'female_base_model_estrutural_650v.json'
+            : meshMode === 'raw1100'
+            ? 'female_base_model_estrutural_1100v.json'
+            : meshMode === 'subCC'
             ? 'female_base_1650v (Catmull-Clark)'
             : meshMode === 'raw1650'
             ? 'female_base_model_estrutural_1650v.json'
             : 'female_base_1650v (Mão Refinada)',
-          nativeMetaRef.current.halfV,
-          nativeMetaRef.current.halfT
+          meshMode === 'astralMage'
+            ? Math.round(target.verts.length / 2)
+            : meshMode === 'child650' || meshMode === 'raw650'
+            ? native650MetaRef.current.halfV
+            : meshMode === 'raw1100'
+            ? native1100MetaRef.current.halfV
+            : nativeMetaRef.current.halfV,
+          meshMode === 'astralMage'
+            ? Math.round(target.faces.length / 2)
+            : meshMode === 'child650' || meshMode === 'raw650'
+            ? native650MetaRef.current.halfT
+            : meshMode === 'raw1100'
+            ? native1100MetaRef.current.halfT
+            : nativeMetaRef.current.halfT
         )
       );
+      selectIsolationPart('full', null);
       loopStateRef.current.needsRender = true;
-      showToast('Base Estrutural 1650v restaurada.');
+      showToast('Malha estrutural nativa restaurada.');
     }
   };
 
@@ -2129,12 +3558,61 @@ export default function App() {
       setFaceModelOptionState(option);
       loopStateRef.current.faceModelOption = option;
 
-      if (
+      if (option === 'lowpoly_face') {
+        importedRawRef.current = null;
+        importedShellRef.current = null;
+        setImportedName(null);
+        setImportedTexturedMeta(null);
+        setActiveSavedId(null);
+        setV2AppliedToStudio(false);
+
+        const asset =
+          lowPolyBustRef.current ??
+          buildLowPolyPlanarFaceBust(
+            loopStateRef.current.facePose,
+            loopStateRef.current.skinLayer.eyeColor,
+            loopStateRef.current.skinLayer.skinTone
+          );
+        lowPolyBustRef.current = asset;
+        lowPolyAtlasCanvasRef.current = asset.facePaintCanvas;
+        lowPolyFaceSigRef.current = '';
+        lowPolyFaceVerRef.current += 1;
+        activeShellRef.current = asset.shell;
+
+        loopStateRef.current.facePaintCanvas = asset.facePaintCanvas;
+        loopStateRef.current.showFacePaint3D = true;
+        loopStateRef.current.showFace2DOverlay = false;
+        loopStateRef.current.showQuads = false;
+        setFacePaintCanvasState(asset.facePaintCanvas);
+        setShowFacePaint3DState(true);
+        setShowFace2DOverlayState(false);
+        setShowQuadsState(false);
+        setFaceArtProfileState(null);
+        loopStateRef.current.faceArtProfile = null;
+        setAnalysisReport(
+          analyzeShell(
+            asset.shell,
+            `rosto_planar_lowpoly_do_zero (${asset.audit.quads} quads + ${asset.audit.triangles} tris)`,
+            asset.audit.vertices,
+            asset.audit.faces
+          )
+        );
+        selectIsolationPart('full', 'rosto');
+        setRostoSubTab('rosto');
+        showToast(
+          `Rosto Low-Poly · Teste Pixel Art HD (256x256 NearestFilter · ${asset.audit.vertices}v).`
+        );
+      } else if (
         option === 'anime2k' ||
         option === 'anime2k_paint' ||
         option === 'anime2k_sculpt' ||
         option === 'anime2k_vector'
       ) {
+        importedRawRef.current = null;
+        importedShellRef.current = null;
+        setImportedName(null);
+        setImportedTexturedMeta(null);
+        setActiveSavedId(null);
         let bundle = getCachedAnime2KFaceBundle();
         if (!bundle || !v2RebuiltShellRef.current) {
           showToast('Carregando Rosto Anime 2K...');
@@ -2182,6 +3660,11 @@ export default function App() {
             : 'Rosto Anime 2K (Remesh 1650 + Pintura 3D) ativado!';
         showToast(label);
       } else {
+        importedRawRef.current = null;
+        importedShellRef.current = null;
+        setImportedName(null);
+        setImportedTexturedMeta(null);
+        setActiveSavedId(null);
         const target =
           meshMode === 'subCC' && nativeSubRef.current
             ? nativeSubRef.current
@@ -2213,13 +3696,15 @@ export default function App() {
     setShowFacePaint3DState((prev) => {
       const next = !prev;
       loopStateRef.current.showFacePaint3D = next;
-      const nextOpt: FaceModelOption = next
-        ? 'anime2k_paint'
-        : showFace2DOverlay
-        ? 'anime2k_vector'
-        : 'anime2k_sculpt';
-      setFaceModelOptionState(nextOpt);
-      loopStateRef.current.faceModelOption = nextOpt;
+      if (loopStateRef.current.faceModelOption !== 'lowpoly_face') {
+        const nextOpt: FaceModelOption = next
+          ? 'anime2k_paint'
+          : showFace2DOverlay
+          ? 'anime2k_vector'
+          : 'anime2k_sculpt';
+        setFaceModelOptionState(nextOpt);
+        loopStateRef.current.faceModelOption = nextOpt;
+      }
       loopStateRef.current.needsRender = true;
       return next;
     });
@@ -2229,13 +3714,15 @@ export default function App() {
     setShowFace2DOverlayState((prev) => {
       const next = !prev;
       loopStateRef.current.showFace2DOverlay = next;
-      const nextOpt: FaceModelOption = showFacePaint3D
-        ? 'anime2k_paint'
-        : next
-        ? 'anime2k_vector'
-        : 'anime2k_sculpt';
-      setFaceModelOptionState(nextOpt);
-      loopStateRef.current.faceModelOption = nextOpt;
+      if (loopStateRef.current.faceModelOption !== 'lowpoly_face') {
+        const nextOpt: FaceModelOption = showFacePaint3D
+          ? 'anime2k_paint'
+          : next
+          ? 'anime2k_vector'
+          : 'anime2k_sculpt';
+        setFaceModelOptionState(nextOpt);
+        loopStateRef.current.faceModelOption = nextOpt;
+      }
       loopStateRef.current.needsRender = true;
       return next;
     });
@@ -2313,7 +3800,7 @@ export default function App() {
   };
 
   const onCanvasPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (layoutMode !== 'single') return;
+    if (layoutMode !== 'single' && layoutMode !== 'showcase3') return;
     dragRef.current.active = true;
     const mode = e.button === 2 || e.button === 1 || e.shiftKey ? 'pan' : 'orbit';
     dragRef.current.mode = mode;
@@ -2324,7 +3811,7 @@ export default function App() {
   };
 
   const onCanvasWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    if (layoutMode !== 'single') return;
+    if (layoutMode !== 'single' && layoutMode !== 'showcase3') return;
     camRef.current.goalZoom = clamp(
       camRef.current.goalZoom * (e.deltaY > 0 ? 0.9 : 1.11),
       0.5,
@@ -2579,6 +4066,8 @@ export default function App() {
           className={
             layoutMode === 'single'
               ? 'fixed inset-0 w-screen h-screen pointer-events-auto'
+              : layoutMode === 'showcase3'
+              ? 'relative w-full h-full rounded-xl overflow-hidden border border-slate-900/12 dark:border-sky-200/15 shadow-2xl pointer-events-auto'
               : 'relative w-[min(100%,calc((100vh-120px)*16/9))] h-[min(100%,calc((100vw-24px)*9/16))] rounded-xl overflow-hidden border border-slate-900/12 dark:border-sky-200/15 shadow-2xl pointer-events-auto'
           }
         >
@@ -2605,13 +4094,273 @@ export default function App() {
             onPointerDown={onCanvasPointerDown}
             onWheel={onCanvasWheel}
             className={`absolute inset-0 w-full h-full block touch-none ${
-              layoutMode === 'single'
+              layoutMode === 'single' || layoutMode === 'showcase3'
                 ? isPanning
                   ? 'cursor-move'
                   : 'cursor-grab active:cursor-grabbing'
                 : 'cursor-default'
             }`}
           />
+
+          {/* 3-Mesh Side-by-Side Structural Showcase Grid (650v Infantil/Adulta vs 1.100v vs 1.650v Original) */}
+          {layoutMode === 'showcase3' && (() => {
+            const rep650 = showcase650Child
+              ? showcaseReports.r650Child || showcaseReports.r650
+              : showcaseReports.r650;
+            const rep1100 = showcaseReports.r1100;
+            const rep1650 = showcase1650Refined
+              ? showcaseReports.r1650Refined || showcaseReports.r1650
+              : showcaseReports.r1650;
+
+            const cols: Array<{
+              slotId: 'showcase_650' | 'showcase_1100' | 'showcase_1650';
+              mode: MeshQualityMode;
+              title: string;
+              subtitle: string;
+              badge: string;
+              badgeClass: string;
+              borderAccent: string;
+              report: MeshAnalysisReport | null;
+              is650Col?: boolean;
+              is1650Col?: boolean;
+            }> = [
+              {
+                slotId: 'showcase_650',
+                mode: showcase650Child ? 'child650' : 'raw650',
+                title: showcase650Child
+                  ? '1. Infantil · 650v Reduzida'
+                  : '1. Extrator Leve · 650v Adulta',
+                subtitle: showcase650Child
+                  ? 'Proporção Infantil 74% · Losangos Intactos (0 quebras)'
+                  : 'female_base_model_estrutural_650v.json',
+                badge: showcase650Child ? 'Infantil · 74% Alt.' : '-60,6% vértices',
+                badgeClass:
+                  'bg-amber-500/18 text-amber-800 dark:text-amber-300 border border-amber-500/35',
+                borderAccent: 'border-amber-500/30 dark:border-amber-400/25',
+                report: rep650,
+                is650Col: true,
+              },
+              {
+                slotId: 'showcase_1100',
+                mode: 'raw1100',
+                title: '2. Extrator Moderado · 1.100v',
+                subtitle: 'female_base_model_estrutural_1100v.json',
+                badge: '-33,3% vértices',
+                badgeClass:
+                  'bg-teal-500/18 text-teal-800 dark:text-teal-300 border border-teal-500/35',
+                borderAccent: 'border-teal-500/25 dark:border-teal-400/20',
+                report: rep1100,
+              },
+              {
+                slotId: 'showcase_1650',
+                mode: showcase1650Refined ? 'handRefined' : 'raw1650',
+                title: showcase1650Refined
+                  ? '3. Original 1.650v · Anatômica'
+                  : '3. Original Base · 1.650v',
+                subtitle: showcase1650Refined
+                  ? 'female_base_1650v (Refinada Mãos/Rosto)'
+                  : 'female_base_model_estrutural_1650v.json',
+                badge: '100% Referência',
+                badgeClass:
+                  'bg-sky-500/18 text-sky-800 dark:text-sky-300 border border-sky-500/35',
+                borderAccent: 'border-sky-500/30 dark:border-sky-400/25',
+                report: rep1650,
+                is1650Col: true,
+              },
+            ];
+
+            return (
+              <div className="absolute inset-0 z-20 grid grid-cols-3 divide-x divide-slate-900/12 dark:divide-sky-200/14 pointer-events-none">
+                {cols.map((col) => {
+                  const r = col.report;
+                  return (
+                    <div
+                      key={col.slotId}
+                      ref={(el) => {
+                        slotRefs.current[col.slotId] = el;
+                      }}
+                      className="relative flex flex-col justify-between p-2.5 pointer-events-none"
+                    >
+                      {/* Top Column Card */}
+                      <div
+                        className={`pointer-events-auto rounded-xl bg-white/88 dark:bg-[#081320]/86 backdrop-blur-md border ${col.borderAccent} px-3 py-2 shadow-md`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span className="text-xs font-bold tracking-tight text-slate-900 dark:text-white truncate">
+                            {col.title}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold whitespace-nowrap ${col.badgeClass}`}
+                          >
+                            {col.badge}
+                          </span>
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                          {col.subtitle}
+                        </div>
+
+                        {r && (
+                          <div className="grid grid-cols-4 gap-1 mt-2 pt-1.5 border-t border-slate-900/10 dark:border-white/10 text-[10px]">
+                            <div>
+                              <div className="text-[9px] text-slate-500 dark:text-slate-400">
+                                Meia-Malha
+                              </div>
+                              <div className="font-mono font-bold text-slate-800 dark:text-slate-100">
+                                {r.halfVertices.toLocaleString('pt-BR')}v ·{' '}
+                                {r.halfTriangles.toLocaleString('pt-BR')}t
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[9px] text-slate-500 dark:text-slate-400">
+                                Espelhada
+                              </div>
+                              <div className="font-mono font-bold text-teal-700 dark:text-teal-300">
+                                {r.fullVertices.toLocaleString('pt-BR')}v ·{' '}
+                                {r.fullFaces.toLocaleString('pt-BR')}f
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[9px] text-slate-500 dark:text-slate-400">
+                                Altura (Y)
+                              </div>
+                              <div className="font-mono font-bold text-amber-700 dark:text-amber-300">
+                                {r.bounds.height}u
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[9px] text-slate-500 dark:text-slate-400">
+                                Topologia
+                              </div>
+                              <div className="font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                                {r.handStats.nonManifoldEdges} quebr. · {r.handStats.fingersRigged}/10d
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
+                        <div className="flex items-center justify-between gap-1.5 mt-2 pt-1.5 border-t border-slate-900/10 dark:border-white/10">
+                          {col.is650Col ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => toggleShowcase650Child(true)}
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                                  showcase650Child
+                                    ? 'bg-amber-600 text-white'
+                                    : 'bg-slate-900/8 dark:bg-white/10 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                Infantil 74%
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => toggleShowcase650Child(false)}
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                                  !showcase650Child
+                                    ? 'bg-sky-600 text-white'
+                                    : 'bg-slate-900/8 dark:bg-white/10 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                Adulta 100%
+                              </button>
+                            </div>
+                          ) : col.is1650Col ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => toggleShowcase1650Refined(false)}
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                                  !showcase1650Refined
+                                    ? 'bg-sky-600 text-white'
+                                    : 'bg-slate-900/8 dark:bg-white/10 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                1650v Pura
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => toggleShowcase1650Refined(true)}
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                                  showcase1650Refined
+                                    ? 'bg-teal-600 text-white'
+                                    : 'bg-slate-900/8 dark:bg-white/10 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                1650v Anatômica
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                              Losangos · Simetria X=0 ({r ? `${r.symmetryVertices}v` : '--'})
+                            </span>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMeshMode(col.mode);
+                              setLayoutMode('single');
+                            }}
+                            className="px-2 py-0.5 rounded-md bg-slate-900 text-white dark:bg-sky-600 hover:opacity-90 text-[10px] font-semibold transition-opacity whitespace-nowrap cursor-pointer"
+                          >
+                            Focar Individual
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Bottom Anatomical Zone Comparison Pill */}
+                      {r && (
+                        <div className="pointer-events-auto rounded-xl bg-white/84 dark:bg-[#081320]/82 backdrop-blur-md border border-slate-900/10 dark:border-white/10 px-2.5 py-1.5 shadow-sm">
+                          <div className="grid grid-cols-5 gap-1 text-center font-mono text-[9.5px]">
+                            <div className="rounded bg-slate-900/[0.04] dark:bg-white/[0.05] px-1 py-0.5">
+                              <div className="text-[8.5px] font-sans text-slate-500 dark:text-slate-400">
+                                Cabeça
+                              </div>
+                              <div className="font-bold text-slate-800 dark:text-slate-100">
+                                {r.zones.headAndFace}v
+                              </div>
+                            </div>
+                            <div className="rounded bg-slate-900/[0.04] dark:bg-white/[0.05] px-1 py-0.5">
+                              <div className="text-[8.5px] font-sans text-slate-500 dark:text-slate-400">
+                                Braço/Mão
+                              </div>
+                              <div className="font-bold text-teal-700 dark:text-teal-300">
+                                {r.zones.armsAndHands}v
+                              </div>
+                            </div>
+                            <div className="rounded bg-slate-900/[0.04] dark:bg-white/[0.05] px-1 py-0.5">
+                              <div className="text-[8.5px] font-sans text-slate-500 dark:text-slate-400">
+                                Tronco
+                              </div>
+                              <div className="font-bold text-slate-800 dark:text-slate-100">
+                                {r.zones.torsoAndBust}v
+                              </div>
+                            </div>
+                            <div className="rounded bg-slate-900/[0.04] dark:bg-white/[0.05] px-1 py-0.5">
+                              <div className="text-[8.5px] font-sans text-slate-500 dark:text-slate-400">
+                                Pernas
+                              </div>
+                              <div className="font-bold text-slate-800 dark:text-slate-100">
+                                {r.zones.pelvisAndLegs}v
+                              </div>
+                            </div>
+                            <div className="rounded bg-slate-900/[0.04] dark:bg-white/[0.05] px-1 py-0.5">
+                              <div className="text-[8.5px] font-sans text-slate-500 dark:text-slate-400">
+                                Pés
+                              </div>
+                              <div className="font-bold text-slate-800 dark:text-slate-100">
+                                {r.zones.feetAndToes}v
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })()}
 
           {/* 6-Angle Turnaround Sheet Interactive Grid */}
           {layoutMode === 'sheet' && (
@@ -2644,9 +4393,11 @@ export default function App() {
               <div className="rounded-xl bg-white/95 dark:bg-slate-900/95 border border-slate-900/10 dark:border-white/10 px-6 py-4 text-center shadow-lg max-w-sm">
                 {loading ? (
                   <>
-                    <div className="text-sm font-semibold">Carregando malha base 1.650v...</div>
+                    <div className="text-sm font-semibold">
+                      Carregando Showcase 3 Malhas (650v · 1.100v · 1.650v)...
+                    </div>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                      Preparando rig anatômico e camadas de pintura.
+                      Preparando rig anatômico e comparativo topológico lado a lado.
                     </p>
                   </>
                 ) : (
@@ -2665,23 +4416,193 @@ export default function App() {
 
       {/* Minimalist 3-Zone Top Bar */}
       <header className="fixed top-3 left-4 right-4 z-30 flex items-center justify-between gap-2 pointer-events-none">
-        {/* Left Zone: Wordmark + quiet unboxed active focus */}
-        <div className="pointer-events-auto flex items-center gap-2 rounded-xl bg-white/90 dark:bg-[#091421]/88 backdrop-blur-md border border-slate-900/10 dark:border-sky-200/14 px-3 py-1.5 shadow-sm">
-          <h1 className="text-xs font-bold tracking-tight whitespace-nowrap shrink-0">
+        {/* Left Zone: Wordmark + Character Switcher + quiet unboxed active focus */}
+        <div className="pointer-events-auto flex items-center gap-2 rounded-xl bg-white/90 dark:bg-[#091421]/88 backdrop-blur-md border border-slate-900/10 dark:border-sky-200/14 px-2.5 py-1 shadow-sm">
+          <h1 className="text-xs font-bold tracking-tight whitespace-nowrap shrink-0 pl-0.5">
             Studio Base
           </h1>
-          <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">
+          <div className="h-4 w-px bg-slate-900/12 dark:bg-white/14" />
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => setHeadMiniStudioOpen(true)}
+              title="Abrir Engine 0→3D (Construção de Personagens a partir das 3 vistas)"
+              className="px-2 py-0.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer bg-indigo-600 text-white hover:bg-indigo-500 shadow-xs"
+            >
+              Engine 0→3D
+            </button>
+            <button
+              type="button"
+              onClick={() => setAnime2dStudioOpen(true)}
+              title="Abrir Pintura 2D Original feita do zero no Three.js (Pré-3D)"
+              className="px-2 py-0.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer bg-sky-600 text-white hover:bg-sky-500 shadow-xs"
+            >
+              Pintura 2D
+            </button>
+            <button
+              type="button"
+              onClick={() => setPureProceduralOpen(true)}
+              title="Abrir Engine Procedural Pura (Original Colado vs Nova Procedural sem .GLB/SkinnedMesh)"
+              className="px-2 py-0.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer bg-emerald-600 text-white hover:bg-emerald-500 shadow-xs"
+            >
+              Procedural Pura
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                restoreNativeBase();
+                setLayoutMode('showcase3');
+              }}
+              title="Comparar as 3 malhas estruturais lado a lado: 650v vs 1.100v vs 1.650v Original"
+              className={`px-2 py-0.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                layoutMode === 'showcase3'
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : 'text-amber-700 dark:text-amber-300 hover:bg-amber-500/15'
+              }`}
+            >
+              Showcase 3 Malhas
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMeshMode('astralMage');
+                setLayoutMode('single');
+              }}
+              title="Personagem Maga Astral (Remesh Estrutural · Losangos Diagonais · Rosto Astral · 5 Dedos Mãos/Pés + Capa Astral)"
+              className={`px-2 py-0.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                layoutMode === 'single' &&
+                meshMode === 'astralMage' &&
+                faceModelOption !== 'lowpoly_face' &&
+                !importedName &&
+                !activeSavedId
+                  ? 'bg-indigo-600 text-white shadow-xs'
+                  : 'text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/15'
+              }`}
+            >
+              Maga Astral
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMeshMode('child650');
+                setLayoutMode('single');
+              }}
+              title="Focar Malha Estrutural Infantil 650v (Proporção Infantil 74% sem quebrar losangos nem movimentos)"
+              className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                layoutMode === 'single' &&
+                meshMode === 'child650' &&
+                faceModelOption !== 'lowpoly_face' &&
+                !importedName &&
+                !activeSavedId
+                  ? 'bg-slate-900 text-white dark:bg-sky-600 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/12'
+              }`}
+            >
+              650v Infantil
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMeshMode('raw650');
+                setLayoutMode('single');
+              }}
+              title="Focar Malha Estrutural Reduzida 650v Adulta"
+              className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                layoutMode === 'single' &&
+                meshMode === 'raw650' &&
+                faceModelOption !== 'lowpoly_face' &&
+                !importedName &&
+                !activeSavedId
+                  ? 'bg-slate-900 text-white dark:bg-sky-600 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/12'
+              }`}
+            >
+              650v Adulta
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMeshMode('raw1100');
+                setLayoutMode('single');
+              }}
+              title="Focar Malha Estrutural Reduzida 1.100v"
+              className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                layoutMode === 'single' &&
+                meshMode === 'raw1100' &&
+                faceModelOption !== 'lowpoly_face' &&
+                !importedName &&
+                !activeSavedId
+                  ? 'bg-slate-900 text-white dark:bg-sky-600 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/12'
+              }`}
+            >
+              1100v
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMeshMode('raw1650');
+                setLayoutMode('single');
+              }}
+              title="Focar Base Feminina Estrutural Original 1.650v"
+              className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                layoutMode === 'single' &&
+                (meshMode === 'raw1650' || meshMode === 'handRefined') &&
+                faceModelOption !== 'lowpoly_face' &&
+                !importedName &&
+                !activeSavedId
+                  ? 'bg-slate-900 text-white dark:bg-sky-600 dark:text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/12'
+              }`}
+            >
+              Base 1650v
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLayoutMode('single');
+                void selectFaceModel('lowpoly_face');
+              }}
+              title="Rosto Planar + Pescoço Integrado Low-Poly (Modelado do Zero em Three.js)"
+              className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                layoutMode === 'single' &&
+                faceModelOption === 'lowpoly_face' &&
+                !importedName &&
+                !activeSavedId
+                  ? 'bg-teal-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/12'
+              }`}
+            >
+              Low-Poly 3D
+            </button>
+            {savedCharacters.slice(0, 4).map((ch) => (
+              <button
+                key={ch.id}
+                type="button"
+                onClick={() => void loadSavedCharacter(ch)}
+                title={`Personagem salvo no projeto: ${ch.name} (${ch.vertexCount.toLocaleString('pt-BR')}v · ${ch.textureCount} tex)`}
+                className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap max-w-[110px] truncate cursor-pointer ${
+                  activeSavedId === ch.id
+                    ? 'bg-emerald-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/12'
+                }`}
+              >
+                {ch.name}
+              </button>
+            ))}
+          </div>
+          <span aria-hidden="true" className="hidden lg:inline text-slate-300 dark:text-slate-600">
             ·
           </span>
-          <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap">
+          <span className="hidden lg:inline text-[11px] font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap">
             {PART_LABEL[isolationPart]}
           </span>
           {analysisReport && (
             <>
-              <span aria-hidden="true" className="hidden md:inline text-slate-300 dark:text-slate-600">
+              <span aria-hidden="true" className="hidden xl:inline text-slate-300 dark:text-slate-600">
                 ·
               </span>
-              <span className="hidden md:inline text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
+              <span className="hidden xl:inline text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 whitespace-nowrap">
                 {analysisReport.fullVertices.toLocaleString('pt-BR')}v
               </span>
             </>
@@ -2700,6 +4621,17 @@ export default function App() {
         {/* Center Zone: View Mode + Render Engine */}
         <div className="pointer-events-auto hidden sm:flex items-center gap-1.5 rounded-xl bg-white/90 dark:bg-[#091421]/88 backdrop-blur-md border border-slate-900/10 dark:border-sky-200/14 px-1.5 py-1 shadow-sm">
           <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => setLayoutMode('showcase3')}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                layoutMode === 'showcase3'
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+              }`}
+            >
+              3 Malhas Lado a Lado
+            </button>
             <button
               type="button"
               onClick={() => setLayoutMode('single')}
@@ -2754,53 +4686,163 @@ export default function App() {
 
           <div className="h-4 w-px bg-slate-900/12 dark:bg-white/14" />
 
-          {/* Direct Face Model Switcher in Top Bar */}
-          <div className="flex items-center gap-0.5">
-            <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider px-1">
-              Rosto:
-            </span>
-            <button
-              type="button"
-              onClick={() => selectFaceModel('original')}
-              title="Restaurar Rosto Base Original (Fortiche / Arcane)"
-              className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                faceModelOption === 'original'
-                  ? 'bg-slate-900 text-white dark:bg-sky-600 dark:text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
-              }`}
-            >
-              Original
-            </button>
-            <button
-              type="button"
-              onClick={() => selectFaceModel('anime2k_paint')}
-              title="Ativar Rosto Anime 2K com Pintura 3D (Textura UV Three.js)"
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                faceModelOption === 'anime2k' || faceModelOption === 'anime2k_paint'
-                  ? 'bg-teal-600 text-white shadow-xs'
-                  : 'text-teal-700 dark:text-teal-300 hover:bg-teal-500/15'
-              }`}
-            >
-              <Sparkles className="w-3 h-3" />
-              Anime 2K
-            </button>
-            <button
-              type="button"
-              onClick={() => selectFaceModel('anime2k_sculpt')}
-              title="Rosto Anime 2K com Só Escultura 3D (Sem Pintura UV)"
-              className={`hidden md:inline-block px-1.5 py-1 rounded-lg text-[10.5px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                faceModelOption === 'anime2k_sculpt'
-                  ? 'bg-purple-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
-              }`}
-            >
-              Só 3D
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={toggleQuads}
+            title="Mostrar / ocultar as linhas dos polígonos da malha (Wireframe)"
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              showQuads
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+            }`}
+          >
+            <Activity className="w-3 h-3" />
+            Malha
+          </button>
+
+          <button
+            type="button"
+            onClick={toggleRigSkeleton}
+            title="Mostrar / ocultar o Rig de ossos com o palito central da coluna e juntas"
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              showRigSkeleton
+                ? 'bg-cyan-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+            }`}
+          >
+            <Bone className="w-3 h-3" />
+            Rig · Ossos
+          </button>
+
+          <div className="h-4 w-px bg-slate-900/12 dark:bg-white/14" />
+
+          {/* Direct Expression Switcher (for Textured Characters like Maga Astral) or Face Model Switcher */}
+          {importedTexturedMeta ? (
+            <div className="flex items-center gap-0.5">
+              <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider px-1">
+                Expressão:
+              </span>
+              {(
+                [
+                  { id: 'neutra', label: 'Neutra' },
+                  { id: 'sorriso', label: 'Sorriso' },
+                  { id: 'alegre', label: 'Alegre' },
+                  { id: 'foco', label: 'Foco' },
+                  { id: 'surpresa', label: 'Surpresa' },
+                ] as const
+              ).map((expr) => (
+                <button
+                  key={expr.id}
+                  type="button"
+                  onClick={() => selectFaceExpression(expr.id)}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                    facePose.preset === expr.id && facePose.blink < 0.5
+                      ? 'bg-amber-600 text-white shadow-xs'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                  }`}
+                >
+                  {expr.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  const isBlinking = facePose.blink > 0.5;
+                  updateFaceField('blink', isBlinking ? 0 : 1);
+                }}
+                className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  facePose.blink > 0.5
+                    ? 'bg-amber-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                }`}
+              >
+                Piscar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setRostoSubTab('rosto');
+                  setActiveInspector((prev) => (prev === 'rosto' ? null : 'rosto'));
+                }}
+                title="Abrir controles finos de expressão (Sorriso, Abrir Boca, Sobrancelhas, Pálpebras, Giro)"
+                className={`ml-0.5 px-2 py-1 rounded-lg text-[10.5px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                  activeInspector === 'rosto'
+                    ? 'bg-teal-600 text-white'
+                    : 'bg-teal-500/15 text-teal-800 dark:text-teal-300 hover:bg-teal-500/25'
+                }`}
+              >
+                Sliders
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-0.5">
+              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider px-1">
+                Rosto:
+              </span>
+              <button
+                type="button"
+                onClick={() => selectFaceModel('lowpoly_face')}
+                title="Rosto Planar + Pescoço Integrado Low-Poly (Modelado do Zero em Three.js)"
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                  faceModelOption === 'lowpoly_face'
+                    ? 'bg-teal-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                }`}
+              >
+                Low-Poly
+              </button>
+              <button
+                type="button"
+                onClick={() => selectFaceModel('original')}
+                title="Restaurar Rosto Base Original (Fortiche / Arcane)"
+                className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  faceModelOption === 'original'
+                    ? 'bg-slate-900 text-white dark:bg-sky-600 dark:text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                }`}
+              >
+                Original
+              </button>
+              <button
+                type="button"
+                onClick={() => selectFaceModel('anime2k_paint')}
+                title="Ativar Rosto Anime 2K com Pintura 3D (Textura UV Three.js)"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                  faceModelOption === 'anime2k' || faceModelOption === 'anime2k_paint'
+                    ? 'bg-teal-600 text-white shadow-xs'
+                    : 'text-teal-700 dark:text-teal-300 hover:bg-teal-500/15'
+                }`}
+              >
+                <Sparkles className="w-3 h-3" />
+                Anime 2K
+              </button>
+              <button
+                type="button"
+                onClick={() => selectFaceModel('anime2k_sculpt')}
+                title="Rosto Anime 2K com Só Escultura 3D (Sem Pintura UV)"
+                className={`hidden md:inline-block px-1.5 py-1 rounded-lg text-[10.5px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  faceModelOption === 'anime2k_sculpt'
+                    ? 'bg-purple-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                }`}
+              >
+                Só 3D
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* Right Zone: V2 2D->3D Lab Toggle + Reference Toggle + Primary Export CTA */}
+        {/* Right Zone: Pixel Art HD + V2 2D->3D Lab Toggle + Reference Toggle + Primary Export CTA */}
         <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl bg-white/90 dark:bg-[#091421]/88 backdrop-blur-md border border-slate-900/10 dark:border-sky-200/14 px-2 py-1 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setPixelArtModalOpen(true)}
+            title="Abrir Pixel Art HD (2.5D/3D): Estudo Levi / Tropa de Exploração na Muralha ao Pôr do Sol"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer bg-amber-500/18 text-amber-900 dark:text-amber-300 hover:bg-amber-500/28 border border-amber-500/35 shadow-xs"
+          >
+            <Gamepad2 className="w-3.5 h-3.5 text-amber-500" />
+            Pixel Art HD
+          </button>
           <button
             type="button"
             onClick={() => setV2LabOpen(true)}
@@ -2869,7 +4911,7 @@ export default function App() {
       />
 
       {/* Contextual Right Inspector Card (Only renders controls for the selected Honeycomb cell) */}
-      {layoutMode === 'single' && activeInspector && (
+      {(layoutMode === 'single' || layoutMode === 'showcase3') && activeInspector && (
         <aside className="fixed top-16 right-4 z-30 w-[278px] max-w-[calc(100vw-32px)] max-h-[calc(100vh-132px)] overflow-y-auto rounded-xl bg-white/92 dark:bg-[#091421]/90 backdrop-blur-md border border-slate-900/12 dark:border-sky-200/15 shadow-lg p-3">
           {/* Card Header */}
           <div className="flex items-center justify-between gap-2 pb-2 mb-2.5 border-b border-slate-900/10 dark:border-white/10">
@@ -2999,7 +5041,8 @@ export default function App() {
                       { id: 'clapFront', label: 'Palma Frente' },
                       { id: 'armsUp', label: 'Palma Alto' },
                       { id: 'heartHead', label: 'Coração' },
-                      { id: 'armSeq', label: 'Coreo Braços' },
+                      { id: 'armSeq', label: 'Coreografia' },
+                      { id: 'staffSpin', label: 'Cajado' },
                       { id: 'jumpingJack', label: 'Polichinelo' },
                     ] as Array<{ id: ActionType; label: string }>
                   ).map((item) => (
@@ -3215,6 +5258,121 @@ export default function App() {
           {/* 6. ROUPAS */}
           {activeInspector === 'roupas' && (
             <div className="space-y-3">
+              {/* Outfit da Maga Leve */}
+              <div className="space-y-2.5 pb-2.5 border-b border-slate-900/10 dark:border-white/10">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-800 dark:text-slate-100">
+                    <Wand2 className="w-3.5 h-3.5 text-violet-500" />
+                    Outfit da Maga Leve
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => updateMageOutfitLayer('enabled', !mageOutfitLayer.enabled)}
+                    className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                      mageOutfitLayer.enabled
+                        ? 'bg-violet-600 text-white'
+                        : 'bg-slate-900/8 dark:bg-white/10 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {mageOutfitLayer.enabled ? 'Vestida' : 'Vestir Maga'}
+                  </button>
+                </div>
+
+                {mageOutfitLayer.enabled && (
+                  <>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[10.5px] text-slate-600 dark:text-slate-300">Paleta</span>
+                      <div className="flex items-center gap-1.5">
+                        {MAGE_OUTFIT_COLOR_IDS.map((mid) => {
+                          const mp = MAGE_OUTFIT_PALETTES[mid];
+                          const active = mageOutfitLayer.color === mid;
+                          return (
+                            <button
+                              key={mid}
+                              type="button"
+                              title={mp.label}
+                              onClick={() => updateMageOutfitLayer('color', mid)}
+                              style={{ backgroundColor: mp.swatch }}
+                              className={`w-4 h-4 rounded-full border transition-transform cursor-pointer ${
+                                active
+                                  ? 'scale-115 ring-2 ring-violet-500 border-white'
+                                  : 'border-slate-900/25 dark:border-white/25 hover:scale-110'
+                              }`}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { key: 'dressEnabled', label: 'Vestido' },
+                          { key: 'pouchesEnabled', label: '3 Bolsas' },
+                          { key: 'capeEnabled', label: 'Ombreira/Capa' },
+                          { key: 'hatEnabled', label: 'Chapéu' },
+                          { key: 'staffEnabled', label: 'Cajado' },
+                        ] as const
+                      ).map((piece) => {
+                        const on = mageOutfitLayer[piece.key];
+                        return (
+                          <button
+                            key={piece.key}
+                            type="button"
+                            onClick={() => updateMageOutfitLayer(piece.key, !on)}
+                            className={`py-1 px-1 rounded-md text-[9.5px] font-semibold transition-colors cursor-pointer ${
+                              on
+                                ? 'bg-violet-600 text-white'
+                                : 'bg-slate-900/[0.06] dark:bg-white/[0.08] text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {piece.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[10.5px] mb-0.5">
+                        <span className="text-slate-600 dark:text-slate-300">Caimento & Fluxo</span>
+                        <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {Math.round(mageOutfitLayer.flow * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(mageOutfitLayer.flow * 100)}
+                        onChange={(e) =>
+                          updateMageOutfitLayer('flow', Number(e.target.value) / 100)
+                        }
+                        className="studio-range w-full"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[10.5px] mb-0.5">
+                        <span className="text-slate-600 dark:text-slate-300">Volume & Amassado</span>
+                        <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {Math.round(mageOutfitLayer.volume * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(mageOutfitLayer.volume * 100)}
+                        onChange={(e) =>
+                          updateMageOutfitLayer('volume', Number(e.target.value) / 100)
+                        }
+                        className="studio-range w-full"
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+
               {/* Regata */}
               <div className="space-y-2 pb-2.5 border-b border-slate-900/10 dark:border-white/10">
                 <div className="flex items-center justify-between">
@@ -3508,6 +5666,91 @@ export default function App() {
                   </>
                 )}
               </div>
+
+              {/* Astral Flowing Cape (Tecido Baricêntrico nos Ombros) */}
+              <div className="pt-2.5 border-t border-slate-900/10 dark:border-white/10 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-800 dark:text-slate-100">
+                    <Wind className="w-3.5 h-3.5 text-indigo-500" />
+                    Capa Astral (Tecido)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => updateCapeLayer('enabled', !capeLayer.enabled)}
+                    className={`px-2.5 py-0.5 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                      capeLayer.enabled
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-900/10 dark:bg-white/10 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {capeLayer.enabled ? 'Ativa' : 'Oculta'}
+                  </button>
+                </div>
+
+                {capeLayer.enabled && (
+                  <>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10.5px] text-slate-600 dark:text-slate-300">
+                        Paleta
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {CAPE_COLOR_IDS.map((cid) => {
+                          const cp = ASTRAL_CAPE_PALETTES[cid];
+                          const active = capeLayer.color === cid;
+                          return (
+                            <button
+                              key={cid}
+                              type="button"
+                              title={cp.label}
+                              onClick={() => updateCapeLayer('color', cid)}
+                              style={{ backgroundColor: cp.swatch }}
+                              className={`w-4 h-4 rounded-full border transition-transform cursor-pointer ${
+                                active
+                                  ? 'scale-115 ring-2 ring-amber-400 border-white'
+                                  : 'border-slate-900/25 dark:border-white/25 hover:scale-110'
+                              }`}
+                            />
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[10.5px] mb-0.5">
+                        <span className="text-slate-600 dark:text-slate-300">Comprimento</span>
+                        <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {Math.round(capeLayer.length * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={15}
+                        max={100}
+                        value={Math.round(capeLayer.length * 100)}
+                        onChange={(e) => updateCapeLayer('length', Number(e.target.value) / 100)}
+                        className="studio-range w-full"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-[10.5px] mb-0.5">
+                        <span className="text-slate-600 dark:text-slate-300">Caimento & Fluxo</span>
+                        <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {Math.round(capeLayer.flow * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={Math.round(capeLayer.flow * 100)}
+                        onChange={(e) => updateCapeLayer('flow', Number(e.target.value) / 100)}
+                        className="studio-range w-full"
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
           )}
 
@@ -3618,6 +5861,19 @@ export default function App() {
 
               <button
                 type="button"
+                onClick={toggleRigSkeleton}
+                className={`w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                  showRigSkeleton
+                    ? 'bg-cyan-600 text-white'
+                    : 'bg-slate-900/[0.06] dark:bg-white/[0.08] text-slate-700 dark:text-slate-200 hover:bg-slate-900/12 dark:hover:bg-white/14'
+                }`}
+              >
+                <Bone className="w-3.5 h-3.5" />
+                Rig · Palito da Coluna e Ossos {showRigSkeleton ? 'Ativo' : 'Oculto'}
+              </button>
+
+              <button
+                type="button"
                 onClick={toggleBreath}
                 className={`w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
                   breathEnabled
@@ -3655,8 +5911,12 @@ export default function App() {
                 <div className="grid grid-cols-3 gap-1">
                   {(
                     [
-                      { id: 'handRefined', label: 'Anatômica' },
+                      { id: 'astralMage', label: 'Maga Astral' },
+                      { id: 'child650', label: '650v Infantil' },
+                      { id: 'raw650', label: '650v Adulta' },
+                      { id: 'raw1100', label: '1100v' },
                       { id: 'raw1650', label: '1650v' },
+                      { id: 'handRefined', label: 'Anatômica' },
                       { id: 'subCC', label: subdividing ? '...' : 'Suave CC' },
                     ] as Array<{ id: MeshQualityMode; label: string }>
                   ).map((m) => (
@@ -3665,7 +5925,7 @@ export default function App() {
                       type="button"
                       disabled={m.id === 'subCC' && subdividing}
                       onClick={() => setMeshMode(m.id)}
-                      className={`py-1.5 rounded-lg text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                      className={`py-1.5 rounded-lg text-[10px] font-semibold transition-colors cursor-pointer ${
                         meshMode === m.id && !importedName
                           ? 'bg-teal-600 text-white'
                           : 'bg-slate-900/[0.06] dark:bg-white/[0.08] text-slate-700 dark:text-slate-200 hover:bg-slate-900/12 dark:hover:bg-white/14'
@@ -3725,6 +5985,18 @@ export default function App() {
                       {ov.label}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={toggleRigSkeleton}
+                    className={`col-span-3 inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-[10.5px] font-semibold transition-colors cursor-pointer ${
+                      showRigSkeleton
+                        ? 'bg-cyan-600 text-white'
+                        : 'bg-slate-900/[0.06] dark:bg-white/[0.08] text-slate-700 dark:text-slate-200 hover:bg-slate-900/12 dark:hover:bg-white/14'
+                    }`}
+                  >
+                    <Bone className="w-3.5 h-3.5" />
+                    Rig · Palito da Coluna e Ossos {showRigSkeleton ? 'Ativo' : 'Oculto'}
+                  </button>
                 </div>
               </div>
 
@@ -3768,35 +6040,64 @@ export default function App() {
                   </button>
                 </div>
 
+                {importedName !== 'Maga Astral' && (
+                  <button
+                    type="button"
+                    onClick={activateMiniMagaMirai}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-semibold transition-colors cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Carregar Maga Astral (Nova)
+                  </button>
+                )}
+
                 {importedName && (
                   <div className="pt-2 space-y-1.5 border-t border-slate-900/10 dark:border-white/10">
                     <div className="text-[10.5px] font-semibold text-teal-700 dark:text-teal-300 truncate">
                       Importado: {importedName}
                     </div>
-                    <select
-                      aria-label="Qualidade de redução estrutural"
-                      value={decimateTarget}
-                      onChange={(e) => setDecimateTarget(Number(e.target.value))}
-                      className="w-full rounded-lg bg-slate-900/8 dark:bg-white/10 px-2 py-1 text-[11px] font-semibold outline-none"
-                    >
-                      <option value={650} className="text-slate-900">
-                        Leve (650v)
-                      </option>
-                      <option value={1100} className="text-slate-900">
-                        Moderado (1.100v)
-                      </option>
-                      <option value={1650} className="text-slate-900">
-                        Alto (1.650v)
-                      </option>
-                    </select>
-                    <div className="grid grid-cols-3 gap-1">
-                      <button
-                        type="button"
-                        onClick={previewDecimation}
-                        className="py-1 rounded-md bg-teal-600 text-white text-[10px] font-semibold cursor-pointer"
+                    {importedTexturedMeta && (
+                      <div className="text-[10px] leading-snug text-slate-600 dark:text-slate-300 bg-emerald-500/10 border border-emerald-500/20 rounded-md px-2 py-1">
+                        Texturas &amp; Cores: {importedTexturedMeta.mats} mat ·{' '}
+                        {importedTexturedMeta.texs} tex
+                        {importedTexturedMeta.hasVC ? ' · VertexColor' : ''} (Export .JSON inclui
+                        cores, rosto e texturas)
+                      </div>
+                    )}
+                    {!importedTexturedMeta && importedName !== 'Mini Maga Mirai' && (
+                      <select
+                        aria-label="Qualidade de redução estrutural"
+                        value={decimateTarget}
+                        onChange={(e) => setDecimateTarget(Number(e.target.value))}
+                        className="w-full rounded-lg bg-slate-900/8 dark:bg-white/10 px-2 py-1 text-[11px] font-semibold outline-none"
                       >
-                        Prévia
-                      </button>
+                        <option value={650} className="text-slate-900">
+                          Leve (650v)
+                        </option>
+                        <option value={1100} className="text-slate-900">
+                          Moderado (1.100v)
+                        </option>
+                        <option value={1650} className="text-slate-900">
+                          Alto (1.650v)
+                        </option>
+                      </select>
+                    )}
+                    <div
+                      className={`grid gap-1 ${
+                        importedTexturedMeta || importedName === 'Mini Maga Mirai'
+                          ? 'grid-cols-2'
+                          : 'grid-cols-3'
+                      }`}
+                    >
+                      {!importedTexturedMeta && importedName !== 'Mini Maga Mirai' && (
+                        <button
+                          type="button"
+                          onClick={previewDecimation}
+                          className="py-1 rounded-md bg-teal-600 text-white text-[10px] font-semibold cursor-pointer"
+                        >
+                          Prévia
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={flipImported180}
@@ -3812,6 +6113,63 @@ export default function App() {
                       >
                         Restaurar
                       </button>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingToProject}
+                      onClick={() => {
+                        const sh = activeShellRef.current;
+                        if (sh) {
+                          void saveCharacterToProject(
+                            sh,
+                            importedName || 'Personagem',
+                            importedName || 'personagem.glb'
+                          );
+                        }
+                      }}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[10.5px] font-semibold transition-colors cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      {savingToProject ? 'Salvando no projeto...' : 'Atualizar Vista no Projeto'}
+                    </button>
+                  </div>
+                )}
+
+                {savedCharacters.length > 0 && (
+                  <div className="pt-2 space-y-1 border-t border-slate-900/10 dark:border-white/10">
+                    <div className="text-[10.5px] font-semibold text-slate-500 dark:text-slate-400">
+                      Salvos no Projeto ({savedCharacters.length})
+                    </div>
+                    <div className="space-y-1 max-h-28 overflow-y-auto pr-0.5">
+                      {savedCharacters.map((ch) => (
+                        <div
+                          key={ch.id}
+                          className={`flex items-center justify-between gap-1 rounded-md px-1.5 py-1 text-[10.5px] ${
+                            activeSavedId === ch.id
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-semibold'
+                              : 'bg-slate-900/[0.04] dark:bg-white/[0.05] text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => void loadSavedCharacter(ch)}
+                            className="flex-1 text-left truncate cursor-pointer"
+                          >
+                            {ch.name}
+                          </button>
+                          <span className="text-[9.5px] font-mono text-slate-400 shrink-0">
+                            {ch.vertexCount.toLocaleString('pt-BR')}v
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void deleteSavedCharacter(ch)}
+                            aria-label={`Remover ${ch.name}`}
+                            className="p-0.5 rounded hover:bg-rose-500/20 text-slate-400 hover:text-rose-500 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 )}
@@ -3841,65 +6199,111 @@ export default function App() {
 
       {/* Floating 2D Character & Arm Pose Reference Card (avoids inspector collision) */}
       {showRefSheet && (() => {
-        const refItems = [
+        type RefItem =
+          | {
+              id: 'rostoUnico2d' | 'moletom2d' | 'moletomFace2d';
+              label: string;
+              title: string;
+              canvasMode: 'faceOnly' | 'turnaround' | 'portrait';
+            }
+          | {
+              id: Exclude<typeof refSheetTab, 'rostoUnico2d' | 'moletom2d' | 'moletomFace2d'>;
+              label: string;
+              title: string;
+              src: string;
+              alt: string;
+            };
+        const refItems: RefItem[] = [
           {
-            id: 'animeV2' as const,
+            id: 'genshinCasualPose',
+            label: 'Genshin Crop/Shorts',
+            title: 'Referência 2D Gerada · Estilo Genshin Impact (Crop Azul, Shorts Curto, Palmas p/ Trás)',
+            src: genshinPoseRefImg,
+            alt: 'Personagem estilo Genshin Impact de cabelo curto, crop top azul, shorts curto e descalça com braços erguidos e palmas voltadas para trás',
+          },
+          {
+            id: 'cabeloCurto2d',
+            label: 'Cabelo Curto (Ideal)',
+            title: 'Folha Ortográfica Ideal p/ Papel Vegetal 3D · Personagem Simples Cabelo Curto',
+            src: shortHairTurnaroundImg,
+            alt: 'Folha de referência ortográfica para Papel Vegetal 3D: personagem simples de cabelo curto em frente, perfil, costas e close do rosto',
+          },
+          {
+            id: 'rostoUnico2d',
+            label: 'Rosto Planar',
+            title: 'Pintura 2D · Rosto Planar + Pescoço Integrado (Sem Bola)',
+            canvasMode: 'faceOnly',
+          },
+          {
+            id: 'moletom2d',
+            label: 'Moletom 2D',
+            title: 'Pintura 2D · Personagem Anime (Blusa Branca & Calça Moletom)',
+            canvasMode: 'turnaround',
+          },
+          {
+            id: 'moletomFace2d',
+            label: 'Rosto 2D',
+            title: 'Pintura 2D · Retrato Frontal (Olhos Âmbar & Blusa Branca)',
+            canvasMode: 'portrait',
+          },
+          {
+            id: 'animeV2',
             label: 'Anime 2D V2',
             title: 'Referência 2D Gerada · Personagem Anime (Rebuild 360° V2)',
             src: animeChar2dRefImg,
             alt: 'Personagem de anime 2D gerada para traço 2D e rebuild 360° com malha',
           },
           {
-            id: 'meshOverhead' as const,
+            id: 'meshOverhead',
             label: 'Malha Frente',
             title: 'Referência de Malha · Palma no Alto (Frente)',
             src: mannequinOverheadMeshImg,
             alt: 'Manequim careca do tórax para cima com malha limpa na pose Palma no Alto (frente)',
           },
           {
-            id: 'meshOverheadBack' as const,
+            id: 'meshOverheadBack',
             label: 'Malha Costas',
             title: 'Referência de Malha · Palma no Alto (Costas)',
             src: mannequinOverheadBackImg,
             alt: 'Manequim careca do tórax para cima com malha limpa na pose Palma no Alto (costas)',
           },
           {
-            id: 'char' as const,
+            id: 'char',
             label: 'Rosto',
             title: 'Referência 2D · Frente, 3/4 e Perfil',
             src: charRefImg,
             alt: 'Referência 2D da personagem em três vistas',
           },
           {
-            id: 'armT' as const,
+            id: 'armT',
             label: 'Pose T',
             title: 'Referência Pose T Clássica',
             src: armRefTposeImg,
             alt: 'Referência 2D de Pose T clássica com braços esticados',
           },
           {
-            id: 'clapFront' as const,
+            id: 'clapFront',
             label: 'Palma Frente',
             title: 'Referência Palma à Frente',
             src: armRefClapFrontImg,
             alt: 'Referência 2D de palmas à frente com braços esticados',
           },
           {
-            id: 'palmsUp' as const,
+            id: 'palmsUp',
             label: 'Subindo',
             title: 'Referência Subindo · Palmas p/ Cima',
             src: armRefPalmsUpRiseImg,
             alt: 'Referência 2D subindo os braços com palmas para cima',
           },
           {
-            id: 'overheadClap' as const,
+            id: 'overheadClap',
             label: 'Palma Alto',
             title: 'Referência Palma no Alto',
             src: armRefOverheadClapImg,
             alt: 'Referência 2D batendo palma acima da cabeça',
           },
           {
-            id: 'heartHead' as const,
+            id: 'heartHead',
             label: 'Coração',
             title: 'Referência Coração na Cabeça',
             src: armRefHeartHeadImg,
@@ -3907,9 +6311,13 @@ export default function App() {
           },
         ];
         const activeRef = refItems.find((item) => item.id === refSheetTab) ?? refItems[0];
+        const cardWidthClass =
+          activeRef.id === 'moletom2d'
+            ? 'w-[min(640px,calc(100vw-32px))]'
+            : 'w-[min(460px,calc(100vw-32px))]';
         return (
           <aside
-            className={`fixed bottom-16 z-30 w-[min(360px,calc(100vw-32px))] rounded-xl overflow-hidden bg-white/95 dark:bg-[#091421]/95 border border-slate-900/15 dark:border-sky-200/20 shadow-2xl transition-all ${
+            className={`fixed bottom-16 z-30 ${cardWidthClass} rounded-xl overflow-hidden bg-white/95 dark:bg-[#091421]/95 border border-slate-900/15 dark:border-sky-200/20 shadow-2xl transition-all ${
               layoutMode === 'single' && activeInspector ? 'right-[304px]' : 'right-4'
             }`}
           >
@@ -3943,12 +6351,16 @@ export default function App() {
               ))}
             </div>
             <div className="bg-[#0d1f30] p-1.5">
-              <img
-                src={activeRef.src}
-                alt={activeRef.alt}
-                referrerPolicy="no-referrer"
-                className="w-full max-h-[280px] h-auto block rounded-lg object-contain mx-auto"
-              />
+              {'canvasMode' in activeRef ? (
+                <AnimeCasual2DCanvas mode={activeRef.canvasMode} />
+              ) : (
+                <img
+                  src={activeRef.src}
+                  alt={activeRef.alt}
+                  referrerPolicy="no-referrer"
+                  className="w-full max-h-[340px] h-auto block rounded-lg object-contain mx-auto"
+                />
+              )}
             </div>
           </aside>
         );
@@ -4025,6 +6437,50 @@ export default function App() {
         onClose={() => setV2LabOpen(false)}
         onApplyToMainThreeJS={applyV2RebuildToStudio}
         onRestoreOriginalStudio={restoreFromV2Rebuild}
+      />
+
+      {/* Pixel Art HD (2.5D / 3D) Studio Modal */}
+      <PixelArtHDStudioModal
+        open={pixelArtModalOpen}
+        onClose={() => setPixelArtModalOpen(false)}
+        sourceShell={faceModelOption === 'lowpoly_face' ? activeShellRef.current : (nativeHandRefinedRef.current || activeShellRef.current)}
+        morphs={morphs}
+      />
+
+      {/* Visible Real-Time Three.js Procedural Head Modeling Mini-Studio (0→3D) */}
+      <ProceduralHeadMiniStudio
+        open={headMiniStudioOpen}
+        onClose={() => setHeadMiniStudioOpen(false)}
+        onSavedToMainStudio={(savedId, openInMainStudio) => {
+          void fetch('/api/characters')
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data: { characters?: SavedCharacterEntry[] } | null) => {
+              if (!data || !Array.isArray(data.characters)) return;
+              setSavedCharacters(data.characters);
+              if (openInMainStudio) {
+                const found = data.characters.find((c) => c.id === savedId);
+                setHeadMiniStudioOpen(false);
+                if (found) {
+                  void loadSavedCharacter(found);
+                }
+              }
+            })
+            .catch(() => {
+              // ignore refresh error
+            });
+        }}
+      />
+
+      {/* Bare Pure-Procedural 3D Engine Comparison & Analysis Lab */}
+      <PureProceduralLab
+        open={pureProceduralOpen}
+        onClose={() => setPureProceduralOpen(false)}
+      />
+
+      {/* From-Scratch 2D Anime Painting in Three.js (Pre-3D Concept) */}
+      <AnimeOriginal2DStudio
+        open={anime2dStudioOpen}
+        onClose={() => setAnime2dStudioOpen(false)}
       />
     </div>
   );

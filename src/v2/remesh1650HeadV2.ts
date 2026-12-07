@@ -46,7 +46,7 @@ import type { FaceLandmark2D, LandmarkWarpMetrics, LandmarkZone } from './faceLa
 import { DEFAULT_HEAD_LANDMARKS_68_V2 } from './proceduralHeadMeshV2';
 import type { ScratchFaceBuildResultV2 } from './scratchOriginalFace3DV2';
 
-export type Remesh1650Density = 'balanced' | 'ultra';
+export type Remesh1650Density = 'balanced' | 'ultra' | 'fullBody';
 
 export interface Remesh1650OptionsV2 {
   /** Master blend: 0.0 = Pure Neutral Remeshed 1650 Base → 1.0 = 100% Fitted to 68-Point Portrait */
@@ -110,20 +110,52 @@ let raw1650LoadPromise: Promise<RawMesh> | null = null;
 const cachedNeutralRemeshShell = new Map<Remesh1650Density, MeshShell>();
 
 /**
+ * Registers an already-fetched 1650 PackedMeshJSON so V2 consumers reuse it without duplicate fetches.
+ */
+export function registerRaw1650BaseJSON(data: PackedMeshJSON): RawMesh {
+  if (!cachedRaw1650Mesh) {
+    cachedRaw1650Mesh = buildMeshFromPackedJSON(data);
+  }
+  return cachedRaw1650Mesh;
+}
+
+async function fetch1650WithRetry(url: string, maxAttempts = 4): Promise<PackedMeshJSON> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const res = await fetch(url);
+      if (res.ok) {
+        return (await res.json()) as PackedMeshJSON;
+      }
+      const err = new Error(`HTTP ${res.status} loading 1650 base mesh`);
+      if (res.status < 500 && res.status !== 429) {
+        throw err;
+      }
+      lastErr = err;
+    } catch (err) {
+      lastErr = err;
+    }
+    if (attempt < maxAttempts - 1) {
+      await new Promise((r) => window.setTimeout(r, 350 * Math.pow(2, attempt)));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Failed to load 1650 base mesh');
+}
+
+/**
  * Fetches and caches the pure, neutral 1650 studio base mesh (`FEMALE_BASE_1650_URL`).
  */
 export async function loadRaw1650BaseMeshV2(): Promise<RawMesh> {
   if (cachedRaw1650Mesh) return cachedRaw1650Mesh;
   if (!raw1650LoadPromise) {
-    raw1650LoadPromise = fetch(FEMALE_BASE_1650_URL)
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status} loading 1650 base mesh`);
-        return res.json() as Promise<PackedMeshJSON>;
-      })
+    raw1650LoadPromise = fetch1650WithRetry(FEMALE_BASE_1650_URL)
       .then((data) => {
-        const raw = buildMeshFromPackedJSON(data);
-        cachedRaw1650Mesh = raw;
+        const raw = registerRaw1650BaseJSON(data);
         return raw;
+      })
+      .catch((err) => {
+        raw1650LoadPromise = null;
+        throw err;
       });
   }
   return raw1650LoadPromise;
@@ -355,37 +387,74 @@ export function getNeutralRemeshed1650ShellV2(
   const cached = cachedNeutralRemeshShell.get(density);
   if (cached) return cached;
 
-  // Step 1: Remesh Pass 1 — Uniform anti-T-junction manifold subdivision over the ENTIRE 1650 head, ears & neck
-  const pass1 = subdivideSelectedTriangles(
-    cloneRawMesh(raw1650),
-    (_cx, cy, _cz, _acx) => cy >= 76,
-    0.52
-  );
+  let remeshed: RawMesh;
 
-  // Step 2: Remesh Pass 2 — High-resolution uniform facial & ear remesh
-  let remeshed = subdivideSelectedTriangles(
-    pass1,
-    (_cx, cy, cz, acx) => {
-      const isFaceAndJaw = acx < 27.5 && cy >= 92.0 && cy <= 168.0 && cz >= -2.0;
-      const isEarZone = acx >= 19.5 && cy >= 115.0 && cy <= 148.0 && cz >= -20.0 && cz <= 6.0;
-      return isFaceAndJaw || isEarZone;
-    },
-    0.42
-  );
-
-  // Optional Pass 2B (Ultra Remesh)
-  if (density === 'ultra') {
-    remeshed = subdivideSelectedTriangles(
-      remeshed,
-      (_cx, cy, cz, acx) => acx < 21.5 && cy >= 98.0 && cy <= 152.0 && cz >= 8.0,
-      0.30
+  if (density === 'fullBody') {
+    // Full-Body Procedural Remesh:
+    // Pass 1 subdivides 100% of the 1650 base mesh seamlessly (head, neck, clavicles, torso,
+    // shoulders, arms, elbows, forearms, wrists, 5-finger hands, hips, thighs, knees, calves, ankles, feet)
+    // so there is ZERO density cliff at the neck (y=76).
+    const pass1 = subdivideSelectedTriangles(
+      cloneRawMesh(raw1650),
+      () => true,
+      0.50
     );
-  }
 
-  // Step 3: Isotropic Tangential Remesh Relaxation + Taubin Volume-Preserving Smoothing
-  relaxMeshTangential(remeshed, (v) => v.y >= 80, 4, 0.34);
-  smoothHeadSilhouetteTaubin(remeshed, 4);
-  relaxMeshTangential(remeshed, (v) => v.y >= 92 && v.z >= 4, 2, 0.22);
+    // Pass 2 adds high-res anatomical resolution on the sculpted face/ears AND the
+    // continuous neck-to-clavicle collar without over-inflating edge counts on lower limbs.
+    remeshed = subdivideSelectedTriangles(
+      pass1,
+      (_cx, cy, cz, acx) => {
+        const isFaceAndJaw = acx < 27.5 && cy >= 92.0 && cy <= 168.0 && cz >= -2.0;
+        const isEarZone = acx >= 19.5 && cy >= 115.0 && cy <= 148.0 && cz >= -20.0 && cz <= 6.0;
+        const isNeckCollar = cy >= 52.0 && cy <= 96.0 && acx <= 34.0;
+        return isFaceAndJaw || isEarZone || isNeckCollar;
+      },
+      0.42
+    );
+
+    // Isotropic tangential relaxation across head, neck, torso, limbs & joints (protecting thin distal finger/toe tips)
+    relaxMeshTangential(
+      remeshed,
+      (v) => v.y >= 80 || (Math.abs(v.x) < 164 && v.y > -392),
+      3,
+      0.28
+    );
+    smoothHeadSilhouetteTaubin(remeshed, 4);
+    relaxMeshTangential(remeshed, (v) => v.y >= 92 && v.z >= 4, 2, 0.22);
+  } else {
+    // Step 1: Remesh Pass 1 — Uniform anti-T-junction manifold subdivision over the ENTIRE 1650 head, ears & neck
+    const pass1 = subdivideSelectedTriangles(
+      cloneRawMesh(raw1650),
+      (_cx, cy, _cz, _acx) => cy >= 76,
+      0.52
+    );
+
+    // Step 2: Remesh Pass 2 — High-resolution uniform facial & ear remesh
+    remeshed = subdivideSelectedTriangles(
+      pass1,
+      (_cx, cy, cz, acx) => {
+        const isFaceAndJaw = acx < 27.5 && cy >= 92.0 && cy <= 168.0 && cz >= -2.0;
+        const isEarZone = acx >= 19.5 && cy >= 115.0 && cy <= 148.0 && cz >= -20.0 && cz <= 6.0;
+        return isFaceAndJaw || isEarZone;
+      },
+      0.42
+    );
+
+    // Optional Pass 2B (Ultra Remesh)
+    if (density === 'ultra') {
+      remeshed = subdivideSelectedTriangles(
+        remeshed,
+        (_cx, cy, cz, acx) => acx < 21.5 && cy >= 98.0 && cy <= 152.0 && cz >= 8.0,
+        0.30
+      );
+    }
+
+    // Step 3: Isotropic Tangential Remesh Relaxation + Taubin Volume-Preserving Smoothing
+    relaxMeshTangential(remeshed, (v) => v.y >= 80, 4, 0.34);
+    smoothHeadSilhouetteTaubin(remeshed, 4);
+    relaxMeshTangential(remeshed, (v) => v.y >= 92 && v.z >= 4, 2, 0.22);
+  }
 
   for (let i = 0; i < remeshed.verts.length; i++) {
     if (remeshed.verts[i].sym) remeshed.verts[i].x = 0;
@@ -1004,21 +1073,24 @@ export function buildRemeshed1650HeadV2(
     //     Lowers the tall cartoon dome & pulls the protruding -42mm occiput forward slightly so the
     //     entire skull vault + back of head forms a smooth, continuous natural sphere in 0°, 3/4 & 90°!
     const lmCrown = landmarks.find((l) => l.id === 'crown');
-    const targetCrownY = worldCenterY - ((lmCrown?.v ?? 0.115) - 0.5) * worldScale;
-    const crownDeltaY = clamp(targetCrownY - srcCrown.y, -15, 6) * master * opts.craniumAndNeck;
-    const domeWidthScale = 1.0 - 0.085 * master * opts.craniumAndNeck;
+    const targetCrownY = Math.min(
+      worldCenterY - ((lmCrown?.v ?? 0.165) - 0.5) * worldScale,
+      srcChin.y + 61.8
+    );
+    const crownDeltaY = clamp(targetCrownY - srcCrown.y, -16.5, 2) * master * opts.craniumAndNeck;
+    const domeWidthScale = 1.0; // Preserves natural rounded skull sphere without egg-cone narrowing
 
     for (let vi = 0; vi < srcV; vi++) {
       const v = raw.verts[vi];
       if (v.y > 130) {
-        const domeT = smoothstep(138, 178, v.y);
+        const domeT = smoothstep(136, 176, v.y);
         v.y += crownDeltaY * Math.pow(domeT, 0.78);
         v.x *= 1.0 - (1.0 - domeWidthScale) * smoothstep(142, 174, v.y);
 
         // Smoothly pull the exaggerated back occiput (`z = -42mm`) inward so 90° profile has zero sharp corner
         if (v.z < -8) {
           const backT = smoothstep(-8, -40, v.z) * smoothstep(118, 162, v.y);
-          v.z *= 1.0 - 0.145 * master * opts.craniumAndNeck * backT;
+          v.z *= 1.0 - 0.12 * master * opts.craniumAndNeck * backT;
           v.y += crownDeltaY * 0.22 * backT * (1 - domeT);
         }
       }

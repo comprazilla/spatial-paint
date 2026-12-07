@@ -1,3 +1,51 @@
+export interface PackedTextureEntry {
+  mimeType: string;
+  /** Self-contained Base64 Data URI (e.g. data:image/png;base64,...) */
+  dataUri: string;
+  /** glTF sampler magFilter (9728 = NEAREST pixel-art, 9729 = LINEAR smooth) */
+  magFilter?: number;
+  wrapS?: number;
+  wrapT?: number;
+}
+
+export interface PackedMaterialEntry {
+  name?: string;
+  /** sRGB RGBA 0..1 base color factor */
+  baseColorFactor: [number, number, number, number];
+  /** Index into textures[] (-1 if untextured) */
+  textureIndex: number;
+  alphaMode: 'OPAQUE' | 'MASK' | 'BLEND';
+  alphaCutoff: number;
+  doubleSided: boolean;
+  roughnessFactor: number;
+  metalnessFactor: number;
+  emissiveFactor?: [number, number, number];
+  emissiveTextureIndex?: number;
+  unlit?: boolean;
+}
+
+export interface PackedMaterialGroup {
+  /** Start triangle index (f index / 3) */
+  startTri: number;
+  /** Number of triangles in this material group */
+  triCount: number;
+  /** Index into materials[] */
+  materialIndex: number;
+  /** Source mesh or node name from GLB */
+  name?: string;
+}
+
+export interface TexturedMeshAsset {
+  /** Per-vertex UV coordinates (length = V * 2, glTF top-left origin) */
+  uvs: Float32Array;
+  /** Optional per-vertex sRGB 0..1 RGB colors from GLB COLOR_0 (length = V * 3) */
+  vertexColors?: Float32Array;
+  textures: PackedTextureEntry[];
+  materials: PackedMaterialEntry[];
+  groups: PackedMaterialGroup[];
+  sourceFile?: string;
+}
+
 export interface PackedMeshJSON {
   sourceFile?: string;
   format?: string;
@@ -7,6 +55,14 @@ export interface PackedMeshJSON {
   triangleCount?: number;
   v: number[];
   f: number[];
+  /** Optional quantized UV coordinates (length = V * 2, divided by uvScale) */
+  uv?: number[];
+  uvScale?: number;
+  /** Optional per-vertex sRGB 0..255 RGB colors (length = V * 3) */
+  vc?: number[];
+  textures?: PackedTextureEntry[];
+  materials?: PackedMaterialEntry[];
+  groups?: PackedMaterialGroup[];
 }
 
 export interface Vertex3D {
@@ -213,6 +269,40 @@ export interface HandTopologyStats {
   refined: boolean;
 }
 
+export interface LiveRigPoseSnapshot {
+  pelvis: Vec3;
+  waist: Vec3;
+  chest: Vec3;
+  neck: Vec3;
+  head: Vec3;
+  headTop: Vec3;
+  shL: Vec3;
+  elL: Vec3;
+  wrL: Vec3;
+  handL: Vec3;
+  shR: Vec3;
+  elR: Vec3;
+  wrR: Vec3;
+  handR: Vec3;
+  hipL: Vec3;
+  kneeL: Vec3;
+  ankleL: Vec3;
+  toeL: Vec3;
+  hipR: Vec3;
+  kneeR: Vec3;
+  ankleR: Vec3;
+  toeR: Vec3;
+  hasHat: boolean;
+  hatDetached: boolean;
+  hatPivot: Vec3;
+  hasStaff: boolean;
+  staffBase: Vec3;
+  staffGrip: Vec3;
+  staffTop: Vec3;
+  fingersL: Array<{ mcp: Vec3; pip: Vec3; tip: Vec3 }>;
+  fingersR: Array<{ mcp: Vec3; pip: Vec3; tip: Vec3 }>;
+}
+
 export interface MeshShell {
   verts: Vertex3D[];
   faces: FacePoly[];
@@ -239,6 +329,33 @@ export interface MeshShell {
   pz: Float32Array;
   /** Precomputed topological body + face + 5-finger hand rig */
   rig: BodyAndHandRig;
+  /** Live zero-alloc skeleton bone snapshot updated every frame by deform.ts */
+  liveRigPose?: LiveRigPoseSnapshot;
+  /** When true, preserves custom remodeled character geometry without adult female-base morphs/blush/overlays */
+  preserveRestGeometry?: boolean;
+  /** Optional custom painted character identifier */
+  customPaintId?: 'mini_maga_mirai' | 'lowpoly_planar_face';
+  /** True for standalone head+neck bust studies (hides distant -412 ground shadow & body clothes) */
+  customSoloBust?: boolean;
+  /** Optional per-vertex sRGB (0..1) painted base colors (length = V * 3) */
+  customVertexColors?: Float32Array;
+  /** Optional per-vertex UV coordinates into a custom character paint atlas (length = V * 2) */
+  customAtlasUv?: Float32Array;
+  /** Optional per-vertex blend mask (0..1) selecting atlas paint vs customVertexColors (length = V) */
+  customAtlasMask?: Float32Array;
+  /** Use crisp NearestFilter (no mipmap blur) on custom facePaintCanvas for true Pixel Art HD textures */
+  customPixelArtTex?: boolean;
+  /** Emphasize planar per-quad facets under directional light for crisp natural pixel-art shading */
+  customFlatQuads?: boolean;
+  /** Optional alpha-masked textured prop cards (e.g. feathered golden wings on Mini Maga's staff) */
+  customWingCards?: Array<{
+    restPositions: Float32Array;
+    uvs: Float32Array;
+  }>;
+  /** Optional full multi-material textured asset extracted from GLB or textured Studio V2 JSON */
+  texturedAsset?: TexturedMeshAsset;
+  /** True when the structural mesh is reshaped to child character proportions (Infantil 650v) */
+  isChildProportion?: boolean;
 }
 
 export interface MeshAnalysisReport {
@@ -269,7 +386,7 @@ export interface MeshAnalysisReport {
   handStats: HandTopologyStats;
 }
 
-export type LayoutMode = 'single' | 'sheet';
+export type LayoutMode = 'single' | 'sheet' | 'showcase3';
 export type PaletteKey = 'paper' | 'fortiche' | 'zaun';
 export type ActionType =
   | 'idle'
@@ -284,6 +401,7 @@ export type ActionType =
   | 'armsUp'
   | 'heartHead'
   | 'armSeq'
+  | 'staffSpin'
   | 'jumpingJack';
 export type CameraPresetId = 'front' | 'threeq' | 'profile' | 'back' | 'top' | 'bottom';
 export type CameraFocusId = 'body' | 'handR' | 'handL' | 'knees' | 'feet' | 'face';
@@ -295,7 +413,14 @@ export type FaceExpressionId =
   | 'foco'
   | 'surpresa'
   | 'personalizada';
-export type MeshQualityMode = 'handRefined' | 'raw1650' | 'subCC';
+export type MeshQualityMode =
+  | 'astralMage'
+  | 'child650'
+  | 'raw650'
+  | 'raw1100'
+  | 'raw1650'
+  | 'handRefined'
+  | 'subCC';
 
 export interface MorphState {
   head: number;
@@ -348,6 +473,38 @@ export interface ClothingLayerState {
   necklineDepth: number;
   /** Visualize magnetic surface-anchor points on shoulders, upper bust, back & armholes */
   showMagneticPins: boolean;
+}
+
+export type AstralCapeColorId = 'astral' | 'obsidian' | 'crimson' | 'ivory';
+
+export interface AstralCapeLayerState {
+  enabled: boolean;
+  color: AstralCapeColorId;
+  /** Cape length from mid-back capelet (0) to long astral mantle (1) */
+  length: number;
+  /** Dynamic cloth billow & action flow responsiveness (0..1) */
+  flow: number;
+}
+
+export type MageOutfitColorId = 'ametista' | 'astral' | 'carmesi' | 'marfim';
+
+export interface MageOutfitLayerState {
+  enabled: boolean;
+  color: MageOutfitColorId;
+  /** Vestido leve + saiote de babados + cinto com 3 bolsas redondas de poções */
+  dressEnabled: boolean;
+  /** Capa com balanço + ombreira semi-rígida + broche frontal */
+  capeEnabled: boolean;
+  /** Chapéu maleável amassado de maga */
+  hatEnabled: boolean;
+  /** 3 bolsas redondas de poções presas ao cinto */
+  pouchesEnabled: boolean;
+  /** Cajado de madeira retorcido com coração de cristal e asas douradas */
+  staffEnabled: boolean;
+  /** Comprimento & fluxo da saia/capa (0..1) */
+  flow: number;
+  /** Volume do saiote & amassado maleável do chapéu (0..1) */
+  volume: number;
 }
 
 export type ShortsColorId = 'jeans' | 'jeansClaro' | 'preto' | 'caqui' | 'vinho';

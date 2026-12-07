@@ -1,4 +1,5 @@
 import { clamp, gauss, lerp, smoothstep } from './deform';
+import { CHILD_STATURE_SCALE } from './meshEngine';
 import type {
   ActionType,
   FacePoly,
@@ -580,7 +581,7 @@ export function updateShortsPose(
   // Subtle walk/jump cuff inertia on loose hems (zero motion when idle!)
   const walkSwing =
     action === 'walk'
-      ? Math.sin(t * 5.2 - 0.6) * (0.45 + fit * 0.85)
+      ? Math.sin(t * 4.2 - 0.6) * (0.45 + fit * 0.85)
       : action === 'jump' || action === 'jump2' || action === 'jumpingJack'
       ? Math.sin(t * 4.2) * (0.55 + fit * 0.9)
       : 0;
@@ -666,10 +667,12 @@ export function updateShortsPose(
     }
 
     const swingZ = cuffZone * walkSwing * (rx >= 0 ? 1 : -1) * (lip === 0 ? 1 : 0.7);
+    const propScale = bodyShell.isChildProportion ? CHILD_STATURE_SCALE : 1;
+    const effThick = thick * propScale;
     const vt = outVerts[i];
-    vt.x = px + nx * thick;
-    vt.y = py + ny * thick + dyExtra;
-    vt.z = pz + nz * thick + swingZ;
+    vt.x = px + nx * effThick;
+    vt.y = py + ny * effThick + dyExtra * propScale;
+    vt.z = pz + nz * effThick + swingZ * propScale;
   }
 
   // Recompute smooth vertex normals & face centers for crisp PBR & 2D shading

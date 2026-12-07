@@ -1,13 +1,21 @@
+import { type AstralCapeShell } from './astralCapeLayer';
 import { CLOTH_PALETTES, DEFAULT_CLOTHING_LAYER, type ClothPalette, type TankTopShell } from './clothLayer';
 import { clamp, DEFAULT_SKIN_LAYER, gauss, lerp, smoothstep } from './deform';
 import type { StudioHair2D } from './hair2d';
 import { DEFAULT_HAIR_LAYER, HAIR_PALETTES, type HairShell } from './hairLayer';
 import { DEFAULT_FACE_POSE } from './handRig';
 import { faceMatchesIsolation } from './meshEngine';
+import {
+  DEFAULT_MAGE_OUTFIT_LAYER,
+  MAGE_OUTFIT_PALETTES,
+  type MageOutfitShell,
+  type MagePartBuffer,
+} from './mageOutfitLayer';
 import type { ScalpShell } from './scalpLayer';
 import { DEFAULT_SHORTS_LAYER, SHORTS_PALETTES, type ShortsShell } from './shortsLayer';
 import type {
   ActionType,
+  AstralCapeLayerState,
   CameraBasis,
   ClothingLayerState,
   EyeColorId,
@@ -15,6 +23,7 @@ import type {
   FaceSideEyeRig,
   HairLayerState,
   IsolationPart,
+  MageOutfitLayerState,
   MeshShell,
   PaletteKey,
   SheetSpec,
@@ -290,10 +299,15 @@ export interface RenderOptions {
   skinLayer?: SkinLayerState;
   faceArtProfile?: FaceArtProfile | null;
   facePaintCanvas?: HTMLCanvasElement | null;
+  facePaintVersion?: number;
   cloth?: TankTopShell | null;
   clothState?: ClothingLayerState;
   shorts?: ShortsShell | null;
   shortsState?: ShortsLayerState;
+  cape?: AstralCapeShell | null;
+  capeState?: AstralCapeLayerState;
+  mageOutfit?: MageOutfitShell | null;
+  mageOutfitState?: MageOutfitLayerState;
   hair?: HairShell | null;
   hair2d?: StudioHair2D | null;
   hairState?: HairLayerState;
@@ -304,6 +318,7 @@ export interface RenderOptions {
   showQuadsOverlay: boolean;
   showRebuildOverlay: boolean;
   showRedesenhoGLB: boolean;
+  showRigSkeleton?: boolean;
   facePose?: FacePoseState;
   autoBlinkAmount?: number;
   headOnly?: boolean;
@@ -327,6 +342,10 @@ export class StudioRenderer2D {
   private hairNcz: Float32Array = new Float32Array(0);
   private scalpNdotL: Float32Array = new Float32Array(0);
   private scalpNcz: Float32Array = new Float32Array(0);
+  private magePartCache: Record<
+    string,
+    { px: Float32Array; py: Float32Array; pz: Float32Array; ndotl: Float32Array }
+  > = {};
 
   constructor() {
     this.offMask = document.createElement('canvas');
@@ -496,6 +515,52 @@ export class StudioRenderer2D {
       py[i] = cy - yc * sc;
       pz[i] = zc;
     }
+  }
+
+  private projectAndLightMagePart(
+    part: MagePartBuffer,
+    cam: CameraBasis,
+    lightVec: [number, number, number]
+  ) {
+    const V = part.vertCount;
+    let c = this.magePartCache[part.name];
+    if (!c || c.px.length < V) {
+      c = {
+        px: new Float32Array(V),
+        py: new Float32Array(V),
+        pz: new Float32Array(V),
+        ndotl: new Float32Array(V),
+      };
+      this.magePartCache[part.name] = c;
+    }
+    const pos = part.pos;
+    const norms = part.norms;
+    const px = c.px;
+    const py = c.py;
+    const pz = c.pz;
+    const ndotl = c.ndotl;
+    const rx0 = cam.rx[0], rx1 = cam.rx[1], rx2 = cam.rx[2];
+    const uy0 = cam.uy[0], uy1 = cam.uy[1], uy2 = cam.uy[2];
+    const fz0 = cam.fz[0], fz1 = cam.fz[1], fz2 = cam.fz[2];
+    const tx = cam.targetX, ty = cam.targetY, tz = cam.targetZ;
+    const dist = cam.dist, focal = cam.focal, cx = cam.cx, cy = cam.cy;
+    const lx = lightVec[0], ly = lightVec[1], lz = lightVec[2];
+
+    for (let i = 0; i < V; i++) {
+      const i3 = i * 3;
+      const dx = pos[i3] - tx;
+      const dy = pos[i3 + 1] - ty;
+      const dz = pos[i3 + 2] - tz;
+      const xc = dx * rx0 + dy * rx1 + dz * rx2;
+      const yc = dx * uy0 + dy * uy1 + dz * uy2;
+      const zc = dx * fz0 + dy * fz1 + dz * fz2;
+      const sc = focal / Math.max(24, dist - zc);
+      px[i] = cx + xc * sc;
+      py[i] = cy - yc * sc;
+      pz[i] = zc;
+      ndotl[i] = norms[i3] * lx + norms[i3 + 1] * ly + norms[i3 + 2] * lz;
+    }
+    return c;
   }
 
   private computeShortsLighting(
@@ -1190,10 +1255,17 @@ export class StudioRenderer2D {
     hair?: HairShell | null,
     isolationPart: IsolationPart = 'full',
     scalp?: ScalpShell | null,
-    hairOnlyView = false
-  ): Array<{ fi: number; z: number; kind: 0 | 1 | 2 | 3 | 4; isBackface: boolean }> {
+    hairOnlyView = false,
+    mageOutfit?: MageOutfitShell | null
+  ): Array<{ fi: number; z: number; kind: 0 | 1 | 2 | 3 | 4 | 5; isBackface: boolean; partIdx?: number }> {
     const F = shell.faces.length;
-    const list: Array<{ fi: number; z: number; kind: 0 | 1 | 2 | 3 | 4; isBackface: boolean }> = [];
+    const list: Array<{
+      fi: number;
+      z: number;
+      kind: 0 | 1 | 2 | 3 | 4 | 5;
+      isBackface: boolean;
+      partIdx?: number;
+    }> = [];
     const ex = cam.eye[0];
     const ey = cam.eye[1];
     const ez = cam.eye[2];
@@ -1313,6 +1385,59 @@ export class StudioRenderer2D {
         let zSum = 0;
         for (let k = 0; k < fv.length; k++) zSum += hPz[fv[k]];
         list.push({ fi, z: zSum / fv.length + 1.2, kind: 3, isBackface: isCard && dot < 0 });
+      }
+    }
+
+    if (!hairOnlyView && mageOutfit) {
+      for (let pIdx = 0; pIdx < mageOutfit.partOrder.length; pIdx++) {
+        const pName = mageOutfit.partOrder[pIdx];
+        const p = mageOutfit.parts[pName];
+        if (!p.visible) continue;
+        const mc = this.magePartCache[p.name];
+        if (!mc) continue;
+        const pPos = p.pos;
+        const pPz = mc.pz;
+        const idxArr = p.indices;
+        const triCount = (idxArr.length / 3) | 0;
+        const zBiasFront =
+          pName === 'cape'
+            ? 2.35
+            : pName === 'dress'
+            ? 2.05
+            : pName === 'petticoat'
+            ? 1.75
+            : pName === 'hat'
+            ? 1.9
+            : 2.65;
+        for (let fi = 0; fi < triCount; fi++) {
+          const t3 = fi * 3;
+          const i0 = idxArr[t3];
+          const i1 = idxArr[t3 + 1];
+          const i2 = idxArr[t3 + 2];
+          const x0 = pPos[i0 * 3], y0 = pPos[i0 * 3 + 1], z0 = pPos[i0 * 3 + 2];
+          const x1 = pPos[i1 * 3], y1 = pPos[i1 * 3 + 1], z1 = pPos[i1 * 3 + 2];
+          const x2 = pPos[i2 * 3], y2 = pPos[i2 * 3 + 1], z2 = pPos[i2 * 3 + 2];
+          const ax = x1 - x0, ay = y1 - y0, az = z1 - z0;
+          const bx = x2 - x0, by = y2 - y0, bz = z2 - z0;
+          const nx = ay * bz - az * by;
+          const ny = az * bx - ax * bz;
+          const nz = ax * by - ay * bx;
+          if (nx * nx + ny * ny + nz * nz < 1e-6) continue;
+          const cx3 = (x0 + x1 + x2) / 3;
+          const cy3 = (y0 + y1 + y2) / 3;
+          const cz3 = (z0 + z1 + z2) / 3;
+          const dot = nx * (ex - cx3) + ny * (ey - cy3) + nz * (ez - cz3);
+          const isBackface = dot <= 0;
+          if (isBackface && !p.doubleSided) continue;
+          const zAvg = (pPz[i0] + pPz[i1] + pPz[i2]) / 3;
+          list.push({
+            fi,
+            z: zAvg + (isBackface ? -0.45 : zBiasFront),
+            kind: 5,
+            isBackface,
+            partIdx: pIdx,
+          });
+        }
       }
     }
 
@@ -2605,6 +2730,21 @@ export class StudioRenderer2D {
       this.computeScalpLighting(activeScalp, cam, lightVec);
     }
 
+    const activeMageOutfit =
+      !isFull || hairOnlyView || !opts.mageOutfit || !opts.mageOutfitState?.enabled
+        ? null
+        : opts.mageOutfit;
+    const mageCfg = opts.mageOutfitState ?? DEFAULT_MAGE_OUTFIT_LAYER;
+    const magePal = MAGE_OUTFIT_PALETTES[mageCfg.color] || MAGE_OUTFIT_PALETTES.ametista;
+    if (activeMageOutfit) {
+      for (let pIdx = 0; pIdx < activeMageOutfit.partOrder.length; pIdx++) {
+        const p = activeMageOutfit.parts[activeMageOutfit.partOrder[pIdx]];
+        if (p.visible) {
+          this.projectAndLightMagePart(p, cam, lightVec);
+        }
+      }
+    }
+
     const visFaces = this.collectVisibleFaces(
       shell,
       cam,
@@ -2613,7 +2753,8 @@ export class StudioRenderer2D {
       activeHair,
       isoPart,
       activeScalp,
-      hairOnlyView
+      hairOnlyView,
+      activeMageOutfit
     );
     if (!visFaces.length) return;
 
@@ -2802,6 +2943,76 @@ export class StudioRenderer2D {
           pal,
           skinStyle
         );
+        continue;
+      }
+
+      if (kind === 5 && activeMageOutfit && entry.partIdx !== undefined) {
+        const pName = activeMageOutfit.partOrder[entry.partIdx];
+        const p = activeMageOutfit.parts[pName];
+        const mc = this.magePartCache[p.name];
+        if (!mc) continue;
+        const mPx = mc.px;
+        const mPy = mc.py;
+        const mL = mc.ndotl;
+        const t3 = fi * 3;
+        const i0 = p.indices[t3];
+        const i1 = p.indices[t3 + 1];
+        const i2 = p.indices[t3 + 2];
+
+        const x0 = mPx[i0], y0 = mPy[i0];
+        const x1 = mPx[i1], y1 = mPy[i1];
+        const x2 = mPx[i2], y2 = mPy[i2];
+        const tcx = (x0 + x1 + x2) / 3;
+        const tcy = (y0 + y1 + y2) / 3;
+        const pad = 0.45;
+        const v0x = x0 - tcx, v0y = y0 - tcy, l0 = Math.hypot(v0x, v0y) || 1;
+        const v1x = x1 - tcx, v1y = y1 - tcy, l1 = Math.hypot(v1x, v1y) || 1;
+        const v2x = x2 - tcx, v2y = y2 - tcy, l2 = Math.hypot(v2x, v2y) || 1;
+        const px0 = x0 + (v0x / l0) * pad, py0 = y0 + (v0y / l0) * pad;
+        const px1 = x1 + (v1x / l1) * pad, py1 = y1 + (v1y / l1) * pad;
+        const px2 = x2 + (v2x / l2) * pad, py2 = y2 + (v2y / l2) * pad;
+
+        mCtx.beginPath();
+        mCtx.moveTo(px0, py0);
+        mCtx.lineTo(px1, py1);
+        mCtx.lineTo(px2, py2);
+        mCtx.closePath();
+        mCtx.fill();
+        mCtx.stroke();
+
+        const rawL = ((mL[i0] + mL[i1] + mL[i2]) / 3) * (isBackface ? -1 : 1);
+        const shade =
+          pName === 'crystal'
+            ? 0.85 + 0.3 * smoothstep(-0.4, 0.9, rawL)
+            : pName === 'metal'
+            ? 0.56 + 0.62 * smoothstep(-0.55, 0.9, rawL)
+            : 0.44 + 0.64 * smoothstep(-0.7, 0.85, rawL);
+
+        let rCol = 0;
+        let gCol = 0;
+        let bCol = 0;
+        if (isBackface) {
+          const base = pName === 'petticoat' ? ([230, 224, 242] as [number, number, number]) : magePal.innerNavy;
+          rCol = Math.round(clamp(base[0] * (0.62 + 0.34 * shade), 0, 255));
+          gCol = Math.round(clamp(base[1] * (0.62 + 0.34 * shade), 0, 255));
+          bCol = Math.round(clamp(base[2] * (0.62 + 0.34 * shade), 0, 255));
+        } else {
+          const vc = p.colors;
+          const rAvg = ((vc[i0 * 3] + vc[i1 * 3] + vc[i2 * 3]) / 3) * 255;
+          const gAvg = ((vc[i0 * 3 + 1] + vc[i1 * 3 + 1] + vc[i2 * 3 + 1]) / 3) * 255;
+          const bAvg = ((vc[i0 * 3 + 2] + vc[i1 * 3 + 2] + vc[i2 * 3 + 2]) / 3) * 255;
+          rCol = Math.round(clamp(rAvg * shade, 0, 255));
+          gCol = Math.round(clamp(gAvg * shade, 0, 255));
+          bCol = Math.round(clamp(bAvg * shade, 0, 255));
+        }
+
+        sCtx.beginPath();
+        sCtx.moveTo(px0, py0);
+        sCtx.lineTo(px1, py1);
+        sCtx.lineTo(px2, py2);
+        sCtx.closePath();
+        sCtx.fillStyle = `rgb(${rCol},${gCol},${bCol})`;
+        sCtx.fill();
         continue;
       }
 
@@ -3174,6 +3385,29 @@ export class StudioRenderer2D {
         }
         targetCtx.stroke();
       }
+
+      // Camada 2 Outfit da Maga wireframe (violet/gold)
+      if (activeMageOutfit) {
+        targetCtx.strokeStyle = pal.paper ? 'rgba(109, 40, 217, 0.45)' : 'rgba(196, 181, 253, 0.48)';
+        targetCtx.lineWidth = baseLineW * 0.95;
+        targetCtx.beginPath();
+        for (let i = 0; i < visFaces.length; i++) {
+          const vf = visFaces[i];
+          if (vf.kind !== 5 || vf.isBackface || vf.partIdx === undefined) continue;
+          const p = activeMageOutfit.parts[activeMageOutfit.partOrder[vf.partIdx]];
+          const mc = this.magePartCache[p.name];
+          if (!mc) continue;
+          const t3 = vf.fi * 3;
+          const i0 = p.indices[t3];
+          const i1 = p.indices[t3 + 1];
+          const i2 = p.indices[t3 + 2];
+          targetCtx.moveTo(mc.px[i0], mc.py[i0]);
+          targetCtx.lineTo(mc.px[i1], mc.py[i1]);
+          targetCtx.lineTo(mc.px[i2], mc.py[i2]);
+          targetCtx.closePath();
+        }
+        targetCtx.stroke();
+      }
       targetCtx.restore();
     }
 
@@ -3275,6 +3509,192 @@ export class StudioRenderer2D {
         targetCtx.fill();
         targetCtx.stroke();
       }
+      targetCtx.restore();
+    }
+
+    // Armature Spine Stick ("Palito no meio") & Joint Bones 2D Overlay
+    if (opts.showRigSkeleton && shell.liveRigPose) {
+      const lr = shell.liveRigPose;
+      const isoPart: IsolationPart = opts.isolationPart ?? (opts.headOnly ? 'head' : 'full');
+      const isFull = isoPart === 'full';
+      const showHead = isFull || isoPart === 'head';
+      const showArms = isFull || isoPart === 'arms';
+      const showHandL = showArms || isoPart === 'hands' || isoPart === 'handL';
+      const showHandR = showArms || isoPart === 'hands' || isoPart === 'handR';
+      const showLegs = isFull || isoPart === 'legs';
+      const showFeet = showLegs || isoPart === 'feet';
+
+      targetCtx.save();
+      targetCtx.lineCap = 'round';
+      targetCtx.lineJoin = 'round';
+
+      const drawSeg = (a: [number, number, number], b: [number, number, number], col: string, w: number, dashed = false) => {
+        const pa = this.projectPt(cam, a[0], a[1], a[2]);
+        const pb = this.projectPt(cam, b[0], b[1], b[2]);
+        targetCtx.strokeStyle = col;
+        targetCtx.lineWidth = w;
+        targetCtx.setLineDash(dashed ? [5, 4] : []);
+        targetCtx.beginPath();
+        targetCtx.moveTo(pa[0], pa[1]);
+        targetCtx.lineTo(pb[0], pb[1]);
+        targetCtx.stroke();
+      };
+      const drawJoint = (p: [number, number, number], col: string, r: number) => {
+        const pp = this.projectPt(cam, p[0], p[1], p[2]);
+        targetCtx.fillStyle = col;
+        targetCtx.strokeStyle = pal.paper ? '#0f172a' : '#020617';
+        targetCtx.lineWidth = 1.1;
+        targetCtx.setLineDash([]);
+        targetCtx.beginPath();
+        targetCtx.arc(pp[0], pp[1], r, 0, Math.PI * 2);
+        targetCtx.fill();
+        targetCtx.stroke();
+      };
+
+      const spineCol = pal.paper ? '#0284c7' : '#22d3ee';
+      const bridgeCol = pal.paper ? '#0f766e' : '#5eead4';
+      const leftCol = pal.paper ? '#2563eb' : '#38bdf8';
+      const rightCol = pal.paper ? '#d97706' : '#fb923c';
+      const leftTipCol = pal.paper ? '#0ea5e9' : '#7dd3fc';
+      const rightTipCol = pal.paper ? '#f59e0b' : '#fdba74';
+      const hatCol = '#f472b6';
+      const staffCol = pal.paper ? '#7c3aed' : '#c084fc';
+      const staffGripCol = '#fbbf24';
+
+      if (isFull) {
+        // Central Spine Stick ("Palito da Coluna")
+        drawSeg(lr.pelvis, lr.waist, spineCol, 4.2);
+        drawSeg(lr.waist, lr.chest, spineCol, 4.2);
+        drawSeg(lr.chest, lr.neck, spineCol, 3.8);
+        drawSeg(lr.neck, lr.head, spineCol, 3.6);
+        drawSeg(lr.head, lr.headTop, spineCol, 3.2);
+
+        drawSeg(lr.chest, lr.shL, bridgeCol, 2.4);
+        drawSeg(lr.chest, lr.shR, bridgeCol, 2.4);
+        drawSeg(lr.pelvis, lr.hipL, bridgeCol, 2.4);
+        drawSeg(lr.pelvis, lr.hipR, bridgeCol, 2.4);
+      } else if (showHead) {
+        drawSeg(lr.neck, lr.head, spineCol, 3.6);
+        drawSeg(lr.head, lr.headTop, spineCol, 3.2);
+      } else if (isoPart === 'arms') {
+        drawSeg(lr.chest, lr.shL, bridgeCol, 2.4);
+        drawSeg(lr.chest, lr.shR, bridgeCol, 2.4);
+      }
+
+      if (showArms) {
+        drawSeg(lr.shL, lr.elL, leftCol, 2.8);
+        drawSeg(lr.elL, lr.wrL, leftCol, 2.6);
+        drawSeg(lr.shR, lr.elR, rightCol, 2.8);
+        drawSeg(lr.elR, lr.wrR, rightCol, 2.6);
+      }
+      if (showHandL) {
+        drawSeg(lr.wrL, lr.handL, leftCol, 1.9);
+        for (let fi = 0; fi < lr.fingersL.length; fi++) {
+          const f = lr.fingersL[fi];
+          drawSeg(lr.wrL, f.mcp, leftCol, 1.35);
+          drawSeg(f.mcp, f.pip, leftCol, 1.25);
+          drawSeg(f.pip, f.tip, leftTipCol, 1.15);
+        }
+      }
+      if (showHandR) {
+        drawSeg(lr.wrR, lr.handR, rightCol, 1.9);
+        for (let fi = 0; fi < lr.fingersR.length; fi++) {
+          const f = lr.fingersR[fi];
+          drawSeg(lr.wrR, f.mcp, rightCol, 1.35);
+          drawSeg(f.mcp, f.pip, rightCol, 1.25);
+          drawSeg(f.pip, f.tip, rightTipCol, 1.15);
+        }
+      }
+
+      if (showLegs) {
+        drawSeg(lr.hipL, lr.kneeL, leftCol, 2.8);
+        drawSeg(lr.kneeL, lr.ankleL, leftCol, 2.6);
+        drawSeg(lr.hipR, lr.kneeR, rightCol, 2.8);
+        drawSeg(lr.kneeR, lr.ankleR, rightCol, 2.6);
+      }
+      if (showFeet) {
+        drawSeg(lr.ankleL, lr.toeL, leftCol, 2.1);
+        drawSeg(lr.ankleR, lr.toeR, rightCol, 2.1);
+      }
+
+      const showStaff = lr.hasStaff && (isFull || isoPart === 'arms');
+      if (showStaff) {
+        drawSeg(lr.staffBase, lr.staffGrip, staffCol, 2.6);
+        drawSeg(lr.staffGrip, lr.staffTop, staffCol, 2.6);
+        const gripDist = Math.hypot(
+          lr.wrR[0] - lr.staffGrip[0],
+          lr.wrR[1] - lr.staffGrip[1],
+          lr.wrR[2] - lr.staffGrip[2]
+        );
+        if (gripDist < 34) {
+          drawSeg(lr.wrR, lr.staffGrip, staffGripCol, 1.6, true);
+        }
+      }
+
+      if (showHead && lr.hasHat) {
+        if (lr.hatDetached) {
+          drawSeg(lr.headTop, lr.hatPivot, hatCol, 1.8, true);
+        }
+        drawJoint(lr.hatPivot, hatCol, 4.6);
+      }
+
+      if (isFull) {
+        drawJoint(lr.pelvis, '#facc15', 4.3);
+        drawJoint(lr.waist, spineCol, 3.6);
+        drawJoint(lr.chest, '#facc15', 4.3);
+        drawJoint(lr.neck, spineCol, 3.4);
+        drawJoint(lr.head, '#facc15', 4.0);
+        drawJoint(lr.headTop, spineCol, 3.1);
+      } else if (showHead) {
+        drawJoint(lr.neck, spineCol, 3.4);
+        drawJoint(lr.head, '#facc15', 4.0);
+        drawJoint(lr.headTop, spineCol, 3.1);
+      }
+      if (showArms) {
+        drawJoint(lr.shL, leftCol, 3.5);
+        drawJoint(lr.elL, leftCol, 3.3);
+        drawJoint(lr.shR, rightCol, 3.5);
+        drawJoint(lr.elR, rightCol, 3.3);
+      }
+      if (showHandL) {
+        drawJoint(lr.wrL, leftCol, 3.0);
+        drawJoint(lr.handL, leftCol, 2.2);
+        for (let fi = 0; fi < lr.fingersL.length; fi++) {
+          const f = lr.fingersL[fi];
+          drawJoint(f.mcp, leftCol, 1.6);
+          drawJoint(f.pip, leftCol, 1.5);
+          drawJoint(f.tip, leftTipCol, 2.0);
+        }
+      }
+      if (showHandR) {
+        drawJoint(lr.wrR, rightCol, 3.0);
+        drawJoint(lr.handR, rightCol, 2.2);
+        for (let fi = 0; fi < lr.fingersR.length; fi++) {
+          const f = lr.fingersR[fi];
+          drawJoint(f.mcp, rightCol, 1.6);
+          drawJoint(f.pip, rightCol, 1.5);
+          drawJoint(f.tip, rightTipCol, 2.0);
+        }
+      }
+      if (showStaff) {
+        drawJoint(lr.staffBase, staffCol, 3.2);
+        drawJoint(lr.staffGrip, staffGripCol, 4.1);
+        drawJoint(lr.staffTop, staffCol, 3.6);
+      }
+      if (showLegs) {
+        drawJoint(lr.hipL, leftCol, 3.5);
+        drawJoint(lr.kneeL, leftCol, 3.3);
+        drawJoint(lr.hipR, rightCol, 3.5);
+        drawJoint(lr.kneeR, rightCol, 3.3);
+      }
+      if (showFeet) {
+        drawJoint(lr.ankleL, leftCol, 3.0);
+        drawJoint(lr.toeL, leftCol, 2.5);
+        drawJoint(lr.ankleR, rightCol, 3.0);
+        drawJoint(lr.toeR, rightCol, 2.5);
+      }
+
+      targetCtx.setLineDash([]);
       targetCtx.restore();
     }
 

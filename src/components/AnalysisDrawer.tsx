@@ -89,6 +89,12 @@ export function AnalysisDrawer({
               ? 'Base 1.650v com refinamento Loop manifold nas mãos e punhos (transição sem T-junctions) e rig geodésico anti-quebra.'
               : meshMode === 'subCC'
               ? 'Base estrutural 1.650v com subdivisão Catmull-Clark em todo o corpo + rig geodésico nos dedos.'
+              : meshMode === 'raw1100'
+              ? 'Base estrutural reduzida 1.100v (meia-malha 1.100v / 2.130 tris) com rig geodésico isolado para mãos e pernas.'
+              : meshMode === 'child650'
+              ? 'Base estrutural Infantil 650v (meia-malha 650v / 1.253 tris em losangos diagonais, estatura infantil 74% ancorada em Y=-412, tórax e proporção cabeça/corpo juvenil, 0 non-manifold e 100% dos movimentos preservados).'
+              : meshMode === 'raw650'
+              ? 'Base estrutural leve 650v (meia-malha 650v / 1.253 tris) com rig geodésico isolado para mãos e pernas.'
               : 'Base estrutural nativa 1.650v original com rig geodésico isolado para mãos e pernas.'}
           </p>
         </section>

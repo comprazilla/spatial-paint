@@ -5,6 +5,7 @@ import type {
 } from './genshinCurvedFlowFront3D';
 import type { Genshin2DLayerId } from './genshin2dPainter';
 import type { VectorPassRole } from './genshin2dVectorData';
+import type { GenshinCharacterVariant } from './genshinCharacterSpec';
 
 /**
  * Construtor 3D Verdadeiro da Cabeça, Rosto, Olhos Dourados, Orelhas e Pescoço Esbelto (`Genshin Impact` Casual V-Pose).
@@ -22,9 +23,10 @@ import type { VectorPassRole } from './genshin2dVectorData';
  *    e relaxamento tangencial: triângulos amplos e suaves no crânio, triângulos finos no rosto (olhos, nariz, boca).
  */
 
-type Vec3 = [number, number, number];
+export type HeadVec3 = [number, number, number];
+type Vec3 = HeadVec3;
 
-interface HeadRigMeta {
+export interface HeadRigMeta {
   sideSign?: -1 | 0 | 1;
   jawWeight?: number;
   upperLipWeight?: number;
@@ -36,12 +38,12 @@ interface HeadRigMeta {
   eyeGazeWeight?: number;
 }
 
-interface HeadPoint3D {
+export interface HeadPoint3D {
   p: Vec3;
   w: HeadRigMeta;
 }
 
-interface RawHeadTri {
+export interface RawHeadTri {
   a: Vec3;
   b: Vec3;
   c: Vec3;
@@ -60,8 +62,7 @@ interface RawHeadTri {
   noRemesh?: boolean;
 }
 
-const GENSHIN_HEAD_PAL = {
-  // Pele anime Genshin limpa e luminosa (ZERO mosaico/camuflagem de triângulos contrastantes!)
+const BLUE_GENSHIN_HEAD_PAL = {
   skinHighlight: '#fde8d9',
   skinLit: '#fde7d7',
   skinBase: '#fde6d6',
@@ -84,7 +85,6 @@ const GENSHIN_HEAD_PAL = {
   scleraLit: '#ffffff',
   scleraShade: '#dce1ee',
   scleraDeep: '#c2cadc',
-  // Íris dourada-âmbar estilo anime Genshin (gradiente de joia luminoso com crescente inferior brilhante)
   irisTopDark: '#3f1c0a',
   irisOuter: '#934c13',
   irisMid: '#e69b22',
@@ -99,7 +99,6 @@ const GENSHIN_HEAD_PAL = {
   inkBrowDark: '#231b31',
   inkCrease: '#9c7264',
   inkSoft: '#6f443b',
-  // Lábios anime delicados (integram suavemente com a pele — sem "boca de salsicha" realista!)
   lipUpper: '#fad8c7',
   lipUpperDark: '#f3c6b4',
   lipLowerLit: '#fde5d6',
@@ -111,6 +110,10 @@ const GENSHIN_HEAD_PAL = {
   teethLit: '#fffaf5',
   teethShade: '#ebe1d8',
 };
+
+function getGenshinHeadPalette(_variant: GenshinCharacterVariant) {
+  return BLUE_GENSHIN_HEAD_PAL;
+}
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -204,7 +207,7 @@ function lerpRigMeta(a: HeadRigMeta, b: HeadRigMeta, t = 0.5): HeadRigMeta {
   };
 }
 
-function createHeadFacetBuilder() {
+export function createHeadFacetBuilder() {
   const tris: RawHeadTri[] = [];
 
   const paintTri = (
@@ -350,7 +353,7 @@ interface RemeshTri {
  *  - Passo B: Edge Flip por qualidade equilátera (elimina triângulos agudos/espetos)
  *  - Passo C: Relaxamento tangencial + suavização orgânica leve nas zonas internas (preservando olhos, lábios, nariz e orelha)
  */
-function remeshHeadShellAdaptive(shellTris: RawHeadTri[], iterations = 3): RawHeadTri[] {
+export function remeshHeadShellAdaptive(shellTris: RawHeadTri[], iterations = 3): RawHeadTri[] {
   if (shellTris.length === 0) return [];
 
   const verts: RemeshVert[] = [];
@@ -838,13 +841,15 @@ function remeshHeadShellAdaptive(shellTris: RawHeadTri[], iterations = 3): RawHe
  * Orelhas 3D + Pescoço Esbelto com Colarinho Clavicular) já no sistema de coordenadas 3D da personagem
  * (`X = x_2d - 600`, `Y = 320 - y_2d`).
  */
-export function buildGenshinTrue3DHeadAndNeck(): {
+export function buildGenshinTrue3DHeadAndNeck(
+  variant: GenshinCharacterVariant = 'blue_genshin'
+): {
   triangles: CurvedFlowTriangle3D[];
   landmarkPoints3D: Array<{ id: string; pos: [number, number, number]; color: string }>;
   landmarkWireSegments3D: LandmarkWireSegment3D[];
 } {
   const b = createHeadFacetBuilder();
-  const PAL = GENSHIN_HEAD_PAL;
+  const PAL = getGenshinHeadPalette(variant);
 
   // ==================== ÂNCORAS SAGITAIS 3D (Calibradas nas referências Frente 0° + Lateral 90°) ====================
   const zHairline = 53;
@@ -945,7 +950,7 @@ export function buildGenshinTrue3DHeadAndNeck(): {
     const browArchBot = pt(sgn * 49.0, 52.0, zGlabella - 7.4, { sideSign: sgn });
     const browTail = pt(sgn * 58.5, 49.0, zEarBase + 46.5, { sideSign: sgn });
 
-    // Anel palpebral 3D amendoado e expressivo estilo Genshin (cobre o topo da íris — zero olhar arregalado!)
+    // Anel palpebral 3D amendoado e expressivo estilo anime
     const eyeIn = pt(sgn * 19.0, 29.0, eyeCenterZ + 7.8, { eyelidWeight: 0.12, sideSign: sgn });
     const eyeUpIn = pt(sgn * 27.0, 38.0, eyeCenterZ + 12.2, { eyelidWeight: 0.85, sideSign: sgn });
     const eyeUpMid = pt(sgn * 37.5, 39.4, eyeCenterZ + 14.0, { eyelidWeight: 1.0, sideSign: sgn });
@@ -1276,7 +1281,7 @@ export function buildGenshinTrue3DHeadAndNeck(): {
     b.paintTri(pNoseUnderTip, noseNostrilDeep, pNoseBase, PAL.skinShadow, 0, [0, -0.5, 0.85]);
     b.paintTri(noseNostrilDeep, noseWing, pNoseBase, PAL.skinWarm, 0, [0, -0.4, 0.9]);
 
-    // 1G. Bochechas, mandíbula e queixo (pele anime uniforme e limpa!)
+    // 1G. Bochechas, mandíbula e queixo (pele anime uniforme sem retalhos contrastantes!)
     b.paintFacet(underEyeIn, underEyeMid, cheekHi, nasoLabial, PAL.skinBase, PAL.skinBase, 0, true, outHint);
     b.paintTri(underEyeIn, nasoLabial, noseWing, PAL.skinBase, 0, outHint);
     b.paintFacet(underEyeMid, underEyeOut, cheekZygo, cheekHi, PAL.skinBase, PAL.skinBase, 0, false, outHint);

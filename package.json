@@ -9,7 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit && node scripts/verify-no-burla.mjs"
+    "lint": "node scripts/verify-no-burla.mjs && tsc --noEmit"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

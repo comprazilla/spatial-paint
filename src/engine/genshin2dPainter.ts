@@ -24,6 +24,7 @@ import {
   buildUnifiedWeldedBodySilhouetteLoop,
   type Pt2,
 } from './genshinCurvedFlowFront3D';
+import type { GenshinCharacterVariant } from './genshinCharacterSpec';
 
 export const GENSHIN_2D_WIDTH = 1200;
 export const GENSHIN_2D_TURNAROUND_WIDTH = 3000;
@@ -60,6 +61,7 @@ export const GENSHIN_2D_LAYERS: Genshin2DLayerMeta[] = [
 ];
 
 export interface Genshin2DPaintOptions {
+  characterVariant?: GenshinCharacterVariant;
   viewMode: Genshin2DViewMode;
   cameraAngle?: Genshin2DCameraAngle;
   darkBg: boolean;
@@ -795,6 +797,15 @@ function filterOutGarmentCutoutLoops2D(
   });
 }
 
+function map2DPassColorForVariant(
+  hex: string,
+  _role: VectorPassRole,
+  _layerId: Genshin2DLayerId,
+  _variant?: GenshinCharacterVariant
+): string {
+  return hex;
+}
+
 function paintLayerVectorPasses(
   ctx: CanvasRenderingContext2D,
   viewId: VectorViewId,
@@ -856,13 +867,20 @@ function paintLayerVectorPasses(
         : pass.loops;
     if (loops.length === 0) continue;
 
+    const passColor = map2DPassColorForVariant(
+      pass.color,
+      pass.role,
+      layerId,
+      opts.characterVariant
+    );
+
     if (mode === 'painted') {
-      ctx.fillStyle = pass.color;
+      ctx.fillStyle = passColor;
       traceVectorLoops(ctx, loops);
       ctx.fill('evenodd');
     } else if (mode === 'lineless') {
       if (pass.role === 'outerLine') continue;
-      ctx.fillStyle = pass.color;
+      ctx.fillStyle = passColor;
       traceVectorLoops(ctx, loops);
       ctx.fill('evenodd');
     } else if (mode === 'celFlat') {
@@ -870,7 +888,7 @@ function paintLayerVectorPasses(
         layerId === 'eyes' &&
         (pass.color === '#d88c27' || pass.color === '#21161e' || pass.color === '#ffffff');
       if (pass.role !== 'base' && !isEyeCore) continue;
-      ctx.fillStyle = pass.color;
+      ctx.fillStyle = passColor;
       traceVectorLoops(ctx, loops);
       ctx.fill('evenodd');
     } else if (mode === 'lineart') {

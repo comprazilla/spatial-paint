@@ -1,8 +1,10 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Bone,
   Box,
+  ChevronDown,
+  Cpu,
   Download,
   FileCode2,
   FlipHorizontal2,
@@ -12,6 +14,7 @@ import {
   Image as ImageIcon,
   Info,
   Layers,
+  LayoutGrid,
   Magnet,
   Pause,
   Play,
@@ -44,7 +47,20 @@ import { AnalysisDrawer } from './components/AnalysisDrawer';
 import { AnimeRebuildV2Lab } from './v2/AnimeRebuildV2Lab';
 import { ProceduralHeadMiniStudio } from './components/ProceduralHeadMiniStudio';
 import { PureProceduralLab } from './components/PureProceduralLab';
-import { AnimeOriginal2DStudio } from './components/AnimeOriginal2DStudio';
+import {
+  AnimeOriginal2DStudio,
+  type AnimeOriginal2DLaunchConfig,
+} from './components/AnimeOriginal2DStudio';
+import { CharacterCatalogModal } from './components/CharacterCatalogModal';
+import {
+  buildUnifiedCharacterCatalog,
+  getActiveCatalogItemId,
+  type CatalogCharacterItem,
+  type CatalogFilterId,
+  type CatalogLaunchAction,
+  type SavedCharacterEntry,
+} from './engine/characterCatalog';
+import type { GenshinCharacterVariant } from './engine/genshinCharacterSpec';
 import { FaceControlsPanel, type FaceModelOption } from './components/FaceControlsPanel';
 import { HandControlsPanel } from './components/HandControlsPanel';
 import {
@@ -254,19 +270,6 @@ const ACTIONS: Array<{ id: ActionType; label: string }> = [
   { id: 'staffSpin', label: 'Cajado' },
   { id: 'jumpingJack', label: 'Polichinelo' },
 ];
-
-interface SavedCharacterEntry {
-  id: string;
-  name: string;
-  sourceFile: string;
-  jsonUrl: string;
-  previewUrl: string | null;
-  vertexCount: number;
-  triangleCount: number;
-  materialCount: number;
-  textureCount: number;
-  savedAt: string;
-}
 
 const PART_LABEL: Record<IsolationPart, string> = {
   full: 'Corpo Inteiro',
@@ -651,6 +654,11 @@ export default function App() {
   const pureProceduralOpenRef = useRef(pureProceduralOpen);
   pureProceduralOpenRef.current = pureProceduralOpen;
   const [anime2dStudioOpen, setAnime2dStudioOpen] = useState(true);
+  const [activeProceduralVariant, setActiveProceduralVariant] = useState<GenshinCharacterVariant>('blue_genshin');
+  const [anime2dLaunchConfig, setAnime2dLaunchConfig] = useState<AnimeOriginal2DLaunchConfig | null>(null);
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalogInitialFilter, setCatalogInitialFilter] = useState<CatalogFilterId>('all');
+  const [miniEnginesOpen, setMiniEnginesOpen] = useState(false);
   const [hudAngles, setHudAngles] = useState({ yaw: 344, pitch: 4 });
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -2914,6 +2922,30 @@ export default function App() {
     [activeSavedId, showToast]
   );
 
+  const catalogItems = useMemo(
+    () => buildUnifiedCharacterCatalog(savedCharacters),
+    [savedCharacters]
+  );
+
+  const activeCatalogItemId = useMemo(
+    () =>
+      getActiveCatalogItemId({
+        savedCharacters,
+        activeMeshMode: meshMode,
+        activeFaceModel: faceModelOption,
+        activeSavedId,
+        activeImportedName: importedName,
+        isAnime2dOpen: anime2dStudioOpen,
+        activeProceduralVariant,
+      }),
+    [savedCharacters, meshMode, faceModelOption, activeSavedId, importedName, anime2dStudioOpen, activeProceduralVariant]
+  );
+
+  const activeCatalogItem = useMemo(
+    () => catalogItems.find((item) => item.id === activeCatalogItemId) ?? null,
+    [catalogItems, activeCatalogItemId]
+  );
+
   // File import & GLB extraction (preserves full node transforms, UVs, textures, vertex colors & materials)
   const handleGLBFile = useCallback(
     (file: File) => {
@@ -3692,6 +3724,58 @@ export default function App() {
     [meshMode, selectIsolationPart, showToast]
   );
 
+  const handleSelectCatalogCharacter = useCallback(
+    (item: CatalogCharacterItem, overrideAction?: CatalogLaunchAction) => {
+      const actionToRun = overrideAction ?? item.launchAction;
+      setCatalogOpen(false);
+      setMiniEnginesOpen(false);
+
+      if (actionToRun.kind === 'studio_mesh') {
+        setAnime2dStudioOpen(false);
+        setMeshMode(actionToRun.mode);
+        setLayoutMode('single');
+        showToast(`${item.name} ativa no Showroom Studio Base.`);
+        return;
+      }
+      if (actionToRun.kind === 'studio_face') {
+        setAnime2dStudioOpen(false);
+        setLayoutMode('single');
+        void selectFaceModel(actionToRun.faceModel);
+        showToast(`${item.name} ativo no Showroom Studio Base.`);
+        return;
+      }
+      if (actionToRun.kind === 'saved_entry') {
+        setAnime2dStudioOpen(false);
+        setLayoutMode('single');
+        void loadSavedCharacter(actionToRun.entry);
+        return;
+      }
+      if (actionToRun.kind === 'procedural_360') {
+        if (actionToRun.characterVariant) {
+          setActiveProceduralVariant(actionToRun.characterVariant);
+        }
+        setAnime2dLaunchConfig({
+          token: Date.now(),
+          characterVariant: actionToRun.characterVariant,
+          focus: actionToRun.presetFocus,
+          parkHairAside: actionToRun.parkHairAside,
+          parkClothesAside: actionToRun.parkClothesAside,
+          showLandmarks: actionToRun.showLandmarks,
+        });
+        setAnime2dStudioOpen(true);
+        return;
+      }
+      if (actionToRun.kind === 'mini_engine') {
+        setAnime2dStudioOpen(false);
+        if (actionToRun.engine === '0_3d') setHeadMiniStudioOpen(true);
+        else if (actionToRun.engine === 'pure_procedural') setPureProceduralOpen(true);
+        else if (actionToRun.engine === 'pixel_art') setPixelArtModalOpen(true);
+        else if (actionToRun.engine === 'v2_lab') setV2LabOpen(true);
+      }
+    },
+    [loadSavedCharacter, selectFaceModel, setLayoutMode, setMeshMode, showToast]
+  );
+
   const toggleFacePaint3D = useCallback(() => {
     setShowFacePaint3DState((prev) => {
       const next = !prev;
@@ -4414,187 +4498,138 @@ export default function App() {
         </div>
       </div>
 
-      {/* Minimalist 3-Zone Top Bar */}
+      {/* Organized 3-Zone Top Bar */}
       <header className="fixed top-3 left-4 right-4 z-30 flex items-center justify-between gap-2 pointer-events-none">
-        {/* Left Zone: Wordmark + Character Switcher + quiet unboxed active focus */}
-        <div className="pointer-events-auto flex items-center gap-2 rounded-xl bg-white/90 dark:bg-[#091421]/88 backdrop-blur-md border border-slate-900/10 dark:border-sky-200/14 px-2.5 py-1 shadow-sm">
+        {/* Left Zone: Wordmark + Personagens Grid Trigger + Mini Engines Menu + Active Character Info */}
+        <div className="pointer-events-auto relative flex items-center gap-1.5 rounded-xl bg-white/90 dark:bg-[#091421]/88 backdrop-blur-md border border-slate-900/10 dark:border-sky-200/14 px-2.5 py-1 shadow-sm">
           <h1 className="text-xs font-bold tracking-tight whitespace-nowrap shrink-0 pl-0.5">
             Studio Base
           </h1>
           <div className="h-4 w-px bg-slate-900/12 dark:bg-white/14" />
-          <div className="flex items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => setHeadMiniStudioOpen(true)}
-              title="Abrir Engine 0→3D (Construção de Personagens a partir das 3 vistas)"
-              className="px-2 py-0.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer bg-indigo-600 text-white hover:bg-indigo-500 shadow-xs"
-            >
-              Engine 0→3D
-            </button>
-            <button
-              type="button"
-              onClick={() => setAnime2dStudioOpen(true)}
-              title="Abrir Pintura 2D Original feita do zero no Three.js (Pré-3D)"
-              className="px-2 py-0.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer bg-sky-600 text-white hover:bg-sky-500 shadow-xs"
-            >
-              Pintura 2D
-            </button>
-            <button
-              type="button"
-              onClick={() => setPureProceduralOpen(true)}
-              title="Abrir Engine Procedural Pura (Original Colado vs Nova Procedural sem .GLB/SkinnedMesh)"
-              className="px-2 py-0.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer bg-emerald-600 text-white hover:bg-emerald-500 shadow-xs"
-            >
-              Procedural Pura
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                restoreNativeBase();
-                setLayoutMode('showcase3');
-              }}
-              title="Comparar as 3 malhas estruturais lado a lado: 650v vs 1.100v vs 1.650v Original"
-              className={`px-2 py-0.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                layoutMode === 'showcase3'
-                  ? 'bg-amber-600 text-white shadow-xs'
-                  : 'text-amber-700 dark:text-amber-300 hover:bg-amber-500/15'
-              }`}
-            >
-              Showcase 3 Malhas
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMeshMode('astralMage');
-                setLayoutMode('single');
-              }}
-              title="Personagem Maga Astral (Remesh Estrutural · Losangos Diagonais · Rosto Astral · 5 Dedos Mãos/Pés + Capa Astral)"
-              className={`px-2 py-0.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                layoutMode === 'single' &&
-                meshMode === 'astralMage' &&
-                faceModelOption !== 'lowpoly_face' &&
-                !importedName &&
-                !activeSavedId
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/15'
-              }`}
-            >
-              Maga Astral
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMeshMode('child650');
-                setLayoutMode('single');
-              }}
-              title="Focar Malha Estrutural Infantil 650v (Proporção Infantil 74% sem quebrar losangos nem movimentos)"
-              className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                layoutMode === 'single' &&
-                meshMode === 'child650' &&
-                faceModelOption !== 'lowpoly_face' &&
-                !importedName &&
-                !activeSavedId
-                  ? 'bg-slate-900 text-white dark:bg-sky-600 dark:text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/12'
-              }`}
-            >
-              650v Infantil
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMeshMode('raw650');
-                setLayoutMode('single');
-              }}
-              title="Focar Malha Estrutural Reduzida 650v Adulta"
-              className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                layoutMode === 'single' &&
-                meshMode === 'raw650' &&
-                faceModelOption !== 'lowpoly_face' &&
-                !importedName &&
-                !activeSavedId
-                  ? 'bg-slate-900 text-white dark:bg-sky-600 dark:text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/12'
-              }`}
-            >
-              650v Adulta
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMeshMode('raw1100');
-                setLayoutMode('single');
-              }}
-              title="Focar Malha Estrutural Reduzida 1.100v"
-              className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                layoutMode === 'single' &&
-                meshMode === 'raw1100' &&
-                faceModelOption !== 'lowpoly_face' &&
-                !importedName &&
-                !activeSavedId
-                  ? 'bg-slate-900 text-white dark:bg-sky-600 dark:text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/12'
-              }`}
-            >
-              1100v
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMeshMode('raw1650');
-                setLayoutMode('single');
-              }}
-              title="Focar Base Feminina Estrutural Original 1.650v"
-              className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                layoutMode === 'single' &&
-                (meshMode === 'raw1650' || meshMode === 'handRefined') &&
-                faceModelOption !== 'lowpoly_face' &&
-                !importedName &&
-                !activeSavedId
-                  ? 'bg-slate-900 text-white dark:bg-sky-600 dark:text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/12'
-              }`}
-            >
-              Base 1650v
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setLayoutMode('single');
-                void selectFaceModel('lowpoly_face');
-              }}
-              title="Rosto Planar + Pescoço Integrado Low-Poly (Modelado do Zero em Three.js)"
-              className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                layoutMode === 'single' &&
-                faceModelOption === 'lowpoly_face' &&
-                !importedName &&
-                !activeSavedId
-                  ? 'bg-teal-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/12'
-              }`}
-            >
-              Low-Poly 3D
-            </button>
-            {savedCharacters.slice(0, 4).map((ch) => (
+
+          <button
+            type="button"
+            onClick={() => {
+              setMiniEnginesOpen(false);
+              setCatalogInitialFilter('all');
+              setCatalogOpen(true);
+            }}
+            title="Abrir Catálogo em Grid de Personagens (origens, engines, notas inacabadas e importados)"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-sky-600 text-white hover:bg-sky-500 shadow-xs"
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+            <span>Personagens ({catalogItems.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMiniEnginesOpen((v) => !v)}
+            title="Abrir Mini Engines do projeto (3D Procedural 360°, Engine 0→3D, Pixel Art HD, Procedural Pura, Lab V2)"
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              miniEnginesOpen
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/12'
+            }`}
+          >
+            <Cpu className="w-3.5 h-3.5" />
+            <span>Mini Engines</span>
+            <ChevronDown className="w-3 h-3 opacity-75" />
+          </button>
+
+          {/* Compact Mini Engines Dropdown */}
+          {miniEnginesOpen && (
+            <div className="absolute top-full left-0 mt-2 w-80 rounded-xl bg-white dark:bg-[#0b1523] border border-slate-900/15 dark:border-slate-700/80 shadow-xl p-1.5 z-40">
+              <div className="px-2.5 py-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400">
+                Motores de Criação e Estudo
+              </div>
               <button
-                key={ch.id}
                 type="button"
-                onClick={() => void loadSavedCharacter(ch)}
-                title={`Personagem salvo no projeto: ${ch.name} (${ch.vertexCount.toLocaleString('pt-BR')}v · ${ch.textureCount} tex)`}
-                className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap max-w-[110px] truncate cursor-pointer ${
-                  activeSavedId === ch.id
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/10 dark:hover:bg-white/12'
-                }`}
+                onClick={() => {
+                  setMiniEnginesOpen(false);
+                  setAnime2dStudioOpen(true);
+                }}
+                className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-sky-500/10 transition-colors cursor-pointer"
               >
-                {ch.name}
+                <div className="text-xs font-bold text-sky-700 dark:text-sky-300">
+                  3D Procedural 360° (Pintura → Curvas)
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Anime Casual Pose V (Referência inacabada · Cabelo a fazer)
+                </div>
               </button>
-            ))}
-          </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMiniEnginesOpen(false);
+                  setHeadMiniStudioOpen(true);
+                }}
+                className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-indigo-500/10 transition-colors cursor-pointer"
+              >
+                <div className="text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                  Engine 0→3D (Cabeça & Corpo)
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Construção guiada pelas 3 vistas com cloth & salvamento no projeto
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMiniEnginesOpen(false);
+                  setPixelArtModalOpen(true);
+                }}
+                className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-amber-500/10 transition-colors cursor-pointer"
+              >
+                <div className="text-xs font-bold text-amber-700 dark:text-amber-300">
+                  Pixel Art HD (2.5D / Scout 3D)
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Princesa Texel em grid + cena urbana 3D Tropa de Exploração
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMiniEnginesOpen(false);
+                  setPureProceduralOpen(true);
+                }}
+                className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-emerald-500/10 transition-colors cursor-pointer"
+              >
+                <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                  Procedural Pura (Comparativo)
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Estudo sem .GLB e sem SkinnedMesh
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMiniEnginesOpen(false);
+                  setV2LabOpen(true);
+                }}
+                className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-teal-500/10 transition-colors cursor-pointer"
+              >
+                <div className="text-xs font-bold text-teal-700 dark:text-teal-300">
+                  Lab 2D→3D V2 (Rebuild 360°)
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Rosto 2K e cabelos escaneados aplicáveis ao Studio Base
+                </div>
+              </button>
+            </div>
+          )}
+
           <span aria-hidden="true" className="hidden lg:inline text-slate-300 dark:text-slate-600">
             ·
           </span>
-          <span className="hidden lg:inline text-[11px] font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap">
+          <span className="hidden lg:inline text-[11px] font-semibold text-slate-800 dark:text-slate-100 whitespace-nowrap max-w-[160px] truncate">
+            {importedName ?? activeCatalogItem?.name ?? 'Base 1650v'}
+          </span>
+          <span aria-hidden="true" className="hidden xl:inline text-slate-300 dark:text-slate-600">
+            ·
+          </span>
+          <span className="hidden xl:inline text-[11px] font-medium text-amber-700 dark:text-amber-300 whitespace-nowrap">
             {PART_LABEL[isolationPart]}
           </span>
           {analysisReport && (
@@ -4618,24 +4653,13 @@ export default function App() {
           )}
         </div>
 
-        {/* Center Zone: View Mode + Render Engine */}
-        <div className="pointer-events-auto hidden sm:flex items-center gap-1.5 rounded-xl bg-white/90 dark:bg-[#091421]/88 backdrop-blur-md border border-slate-900/10 dark:border-sky-200/14 px-1.5 py-1 shadow-sm">
+        {/* Center Zone: View Mode + Render Engine + Face Switcher */}
+        <div className="pointer-events-auto hidden md:flex items-center gap-1.5 rounded-xl bg-white/90 dark:bg-[#091421]/88 backdrop-blur-md border border-slate-900/10 dark:border-sky-200/14 px-1.5 py-1 shadow-sm">
           <div className="flex items-center gap-0.5">
             <button
               type="button"
-              onClick={() => setLayoutMode('showcase3')}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                layoutMode === 'showcase3'
-                  ? 'bg-amber-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
-              }`}
-            >
-              3 Malhas Lado a Lado
-            </button>
-            <button
-              type="button"
               onClick={() => setLayoutMode('single')}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 layoutMode === 'single'
                   ? 'bg-slate-900 text-white dark:bg-sky-600 dark:text-white'
                   : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
@@ -4646,13 +4670,28 @@ export default function App() {
             <button
               type="button"
               onClick={() => setLayoutMode('sheet')}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+              className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                 layoutMode === 'sheet'
                   ? 'bg-slate-900 text-white dark:bg-sky-600 dark:text-white'
                   : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
               }`}
             >
               6 Ângulos
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                restoreNativeBase();
+                setLayoutMode('showcase3');
+              }}
+              title="Comparar as 3 malhas estruturais lado a lado: 650v vs 1.100v vs 1.650v Original"
+              className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                layoutMode === 'showcase3'
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+              }`}
+            >
+              3 Malhas
             </button>
           </div>
 
@@ -4711,24 +4750,20 @@ export default function App() {
             }`}
           >
             <Bone className="w-3 h-3" />
-            Rig · Ossos
+            Rig
           </button>
 
-          <div className="h-4 w-px bg-slate-900/12 dark:bg-white/14" />
+          <div className="hidden xl:block h-4 w-px bg-slate-900/12 dark:bg-white/14" />
 
-          {/* Direct Expression Switcher (for Textured Characters like Maga Astral) or Face Model Switcher */}
+          {/* Compact Expression / Face Model Switcher */}
           {importedTexturedMeta ? (
-            <div className="flex items-center gap-0.5">
-              <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 uppercase tracking-wider px-1">
-                Expressão:
-              </span>
+            <div className="hidden xl:flex items-center gap-0.5">
               {(
                 [
                   { id: 'neutra', label: 'Neutra' },
                   { id: 'sorriso', label: 'Sorriso' },
                   { id: 'alegre', label: 'Alegre' },
                   { id: 'foco', label: 'Foco' },
-                  { id: 'surpresa', label: 'Surpresa' },
                 ] as const
               ).map((expr) => (
                 <button
@@ -4747,25 +4782,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  const isBlinking = facePose.blink > 0.5;
-                  updateFaceField('blink', isBlinking ? 0 : 1);
-                }}
-                className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  facePose.blink > 0.5
-                    ? 'bg-amber-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
-                }`}
-              >
-                Piscar
-              </button>
-              <button
-                type="button"
-                onClick={() => {
                   setRostoSubTab('rosto');
                   setActiveInspector((prev) => (prev === 'rosto' ? null : 'rosto'));
                 }}
-                title="Abrir controles finos de expressão (Sorriso, Abrir Boca, Sobrancelhas, Pálpebras, Giro)"
-                className={`ml-0.5 px-2 py-1 rounded-lg text-[10.5px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                className={`px-2 py-1 rounded-lg text-[10.5px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
                   activeInspector === 'rosto'
                     ? 'bg-teal-600 text-white'
                     : 'bg-teal-500/15 text-teal-800 dark:text-teal-300 hover:bg-teal-500/25'
@@ -4775,26 +4795,10 @@ export default function App() {
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-0.5">
-              <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider px-1">
-                Rosto:
-              </span>
-              <button
-                type="button"
-                onClick={() => selectFaceModel('lowpoly_face')}
-                title="Rosto Planar + Pescoço Integrado Low-Poly (Modelado do Zero em Three.js)"
-                className={`px-2 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
-                  faceModelOption === 'lowpoly_face'
-                    ? 'bg-teal-600 text-white shadow-xs'
-                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
-                }`}
-              >
-                Low-Poly
-              </button>
+            <div className="hidden xl:flex items-center gap-0.5">
               <button
                 type="button"
                 onClick={() => selectFaceModel('original')}
-                title="Restaurar Rosto Base Original (Fortiche / Arcane)"
                 className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   faceModelOption === 'original'
                     ? 'bg-slate-900 text-white dark:bg-sky-600 dark:text-white'
@@ -4806,7 +4810,6 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => selectFaceModel('anime2k_paint')}
-                title="Ativar Rosto Anime 2K com Pintura 3D (Textura UV Three.js)"
                 className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
                   faceModelOption === 'anime2k' || faceModelOption === 'anime2k_paint'
                     ? 'bg-teal-600 text-white shadow-xs'
@@ -4818,44 +4821,21 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => selectFaceModel('anime2k_sculpt')}
-                title="Rosto Anime 2K com Só Escultura 3D (Sem Pintura UV)"
-                className={`hidden md:inline-block px-1.5 py-1 rounded-lg text-[10.5px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  faceModelOption === 'anime2k_sculpt'
-                    ? 'bg-purple-600 text-white shadow-xs'
+                onClick={() => selectFaceModel('lowpoly_face')}
+                className={`px-2 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  faceModelOption === 'lowpoly_face'
+                    ? 'bg-teal-600 text-white shadow-xs'
                     : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
                 }`}
               >
-                Só 3D
+                Low-Poly
               </button>
             </div>
           )}
         </div>
 
-        {/* Right Zone: Pixel Art HD + V2 2D->3D Lab Toggle + Reference Toggle + Primary Export CTA */}
-        <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl bg-white/90 dark:bg-[#091421]/88 backdrop-blur-md border border-slate-900/10 dark:border-sky-200/14 px-2 py-1 shadow-sm">
-          <button
-            type="button"
-            onClick={() => setPixelArtModalOpen(true)}
-            title="Abrir Pixel Art HD (2.5D/3D): Estudo Levi / Tropa de Exploração na Muralha ao Pôr do Sol"
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer bg-amber-500/18 text-amber-900 dark:text-amber-300 hover:bg-amber-500/28 border border-amber-500/35 shadow-xs"
-          >
-            <Gamepad2 className="w-3.5 h-3.5 text-amber-500" />
-            Pixel Art HD
-          </button>
-          <button
-            type="button"
-            onClick={() => setV2LabOpen(true)}
-            title="Abrir Laboratório Isolado V2: Imagem Anime 2D → Desenho 2D à Mão → Rebuild 360° com Malha"
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap cursor-pointer ${
-              v2LabOpen || v2AppliedToStudio
-                ? 'bg-teal-600 text-white'
-                : 'bg-teal-500/15 text-teal-800 dark:text-teal-300 hover:bg-teal-500/25'
-            }`}
-          >
-            <Wand2 className="w-3.5 h-3.5" />
-            2D→3D V2
-          </button>
+        {/* Right Zone: Reference Toggle + Primary Export CTA */}
+        <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl bg-white/90 dark:bg-[#091421]/88 backdrop-blur-md border border-slate-900/10 dark:border-sky-200/14 px-2 py-1 shadow-sm shrink-0">
           {v2AppliedToStudio && (
             <button
               type="button"
@@ -6477,10 +6457,28 @@ export default function App() {
         onClose={() => setPureProceduralOpen(false)}
       />
 
-      {/* From-Scratch 2D Anime Painting in Three.js (Pre-3D Concept) */}
+      {/* From-Scratch 2D Anime Painting & 3D Procedural 360° Studio */}
       <AnimeOriginal2DStudio
         open={anime2dStudioOpen}
         onClose={() => setAnime2dStudioOpen(false)}
+        launchConfig={anime2dLaunchConfig}
+        onCharacterVariantChange={setActiveProceduralVariant}
+        onOpenProceduralCatalog={() => {
+          setCatalogInitialFilter('procedural_360');
+          setCatalogOpen(true);
+        }}
+      />
+
+      {/* Unified Character & Origin Grid Catalog */}
+      <CharacterCatalogModal
+        open={catalogOpen}
+        items={catalogItems}
+        activeItemId={activeCatalogItemId}
+        initialFilter={catalogInitialFilter}
+        darkBg={isDark}
+        onClose={() => setCatalogOpen(false)}
+        onSelectCharacter={handleSelectCatalogCharacter}
+        onDeleteSavedCharacter={(entry) => void deleteSavedCharacter(entry)}
       />
     </div>
   );

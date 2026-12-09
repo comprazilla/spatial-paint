@@ -8,6 +8,12 @@ Este repositório contém o **Female Base Studio V2**, um estúdio interativo 3D
 > 3. `docs/03_UI_HONEYCOMB_AND_ISOLATION_SPEC.md` — **Interface Espacial em Colméia (`HoneycombNav`), Isolamento Anatômico e Regras de Design**.
 > 4. `docs/04_GAMEPLAN_E_PROXIMOS_PASSOS.md` — **Plano exato já aprovado pelo usuário para continuar imediatamente**.
 > 5. `docs/05_MALHA_GERADA_E_PROIBICAO_DE_BURLA.md` — **PROIBIÇÃO EXPLÍCITA (10ª VIOLAÇÃO REGISTRADA): Proibido usar cones, círculos/anéis empilhados (`drawSpatialAnatomicalRing`), tubos ou emendar a malha pronta `1650v`**.
+> 6. `docs/06_PIPELINE_SPATIAL_PAINT_E_RIGGING_RASCUNHO.md` — **Rascunho Técnico — Pipeline Spatial Paint 3D, Malha de Rosto, Juntas e Rigging**.
+> 7. `docs/07_PERSONAGEM_ANIME_CASUAL_3D_COMO_FAZER.md` — **Personagem de Anime Casual 3D: Como Fazer (Pintura antes da malha, ferramentas, prompts, landmarker e conflitos/correções)**.
+> 8. `docs/08_11A_VIOLACAO_MAYA_PROCEDURAL_360_PROIBIDO.md` — **PROIBIÇÃO EXPLÍCITA (11ª VIOLAÇÃO REGISTRADA — MAYA PROCEDURAL 360°): Pedido literal do usuário, prompt exato da Maya, como o agente burlou via arquivo novo + renomeação de anéis (`bridgeGrid`/`sin`/`cos`) + regra colocada por último em vez de Passo 1**.
+> 9. `docs/09_MAYA_V1_PROCEDURAL_PROCESSO_3D.md` — **Maya v1 Procedural: Documentação completa do processo (silhueta contínua + Lawson Delaunay → pintura volumétrica → 3D 360° estanque sem anéis/tubos/bolas, correções visuais e limitações conhecidas para a v2)**.
+
+
 
 ---
 
@@ -44,6 +50,16 @@ Este repositório contém o **Female Base Studio V2**, um estúdio interativo 3D
    - Em reduções proporcionais (ex.: **`Infantil 650v`** a partir da `650v`), preservar 100% da conectividade topológica, ajustando proporções anatômicas juvenis (estatura ancorada no chão `Y = -412`, tórax infantil sem busto adulto, relação cabeça/corpo juvenil) sem quebrar o rig nem perder nenhum movimento.
    - Alinhar encaixes rígidos (ex.: 20 leitos/unhas em `buildCleanNailSockets`) via **raycast Möller–Trumbore** na superfície dorsal real + **cavidade côncava rebaixada na pele subjacente** para eliminar z-fighting e interpenetração.
 5. **A base mínima de qualidade é a malha estrutural real** (`650v` / `1.100v` / `1.650v` e `refineHandRegion`). Qualquer nova peça anatômica, proporção infantil, roupa ou acessório 3D deve igualar ou superar essa precisão de encaixe.
+6. **REGRA DE OURO SOBRE NUANCES DE COMANDO ("COMO FAZER" ≠ "COPIAR / REUTILIZAR") E OBRIGAÇÃO DE PERGUNTAR ANTES DE GERAR**:
+   - **Fluxo 1 — "Gere imagens da personagem em 3 posições e pinte por cima para fazer a 3D"**:
+     1. Gera as 3 folhas ortográficas de referência (`generate_image`: Frente `0°`, Lateral `90°`, Costas `180°`).
+     2. Vetoriza/pinta as camadas (`base`, `shade`, `innerLine`, `outerLine`) por cima dessas 3 vistas.
+     3. Triangula as curvas pintadas (`triangulateShape`) e constrói o 3D 360° articulado.
+   - **Fluxo 2 — "Pinte do zero / Construa do zero / Não gere imagem de referência / Não olhe a personagem anterior"**:
+     1. **PROIBIDO chamar `generate_image`** (zero imagem de referência gerada por IA).
+     2. **PROIBIDO olhar, importar, parametrizar (`variant`) ou copiar coordenadas/módulos de outra personagem pronta** (`genshin2dVectorData.ts`, `genshinCurvedFlowFront3D.ts`, `genshinTrue3DHeadBuilder.ts`, `genshinTrue3DFootBuilder.ts`, `genshinTrue3DHandNailsBuilder.ts`, `genshin2dPainter.ts`). Reutilizar o manequim, cabeça, mãos, braços, tronco ou pés de outra personagem e só trocar roupa/cabelo/cor por cima **É CÓPIA/REUTILIZAÇÃO, NÃO É CONSTRUIR DO ZERO**.
+     3. Constrói a nova personagem em **arquivos 100% independentes**, pintando do zero absoluto (do calçado/pé até a cabeça, nas 3 vistas Frente, Lateral e Costas) com proporções, pose, traços faciais, mãos/dedos, pés, roupa e cabelo próprios, aplicando apenas a *metodologia* de engenharia (`docs/01` e `docs/07`: pintura vetorial em curvas -> landmarker próprio -> triangulação de curvas sem T-junctions -> volume 3D 360° articulado).
+   - **Obrigação de Perguntar Antes de Gerar**: Se qualquer detalhe do pedido (fluxo com ou sem referência, pose exata, estilo do traço, peças de roupa ou onde a personagem deve abrir na interface) não estiver 100% claro, **PARE e PERGUNTE ao usuário antes de gerar código ou malha**, para nunca desperdiçar tokens fazendo o que não foi pedido.
 
 ### B. Renderização de Cabelo e Rosto (Arquitetura Híbrida)
 - Cabelo **NÃO é malha 3D de tubos ou esferas** (que parecem peruca/capacete/massinha). O render ativo de cabelo usa **`StudioHair2D`** em **2 camadas Canvas 2D (`#hairBackCanvas` atrás do WebGL e `#overlay2dCanvas` na frente do WebGL)** ancoradas em 5 vértices vivos do crânio 3D (`computeHeadFrame`).
@@ -79,4 +95,14 @@ Este repositório contém o **Female Base Studio V2**, um estúdio interativo 3D
 | `src/components/FaceControlsPanel.tsx` | Controles de cabelo 2D (`Estilo`, `Cor`, `Volume`, `Movimento`), expressões faciais e parâmetros finos. |
 | `src/components/HandControlsPanel.tsx` | Controles individuais dos 5 dedos, abertura, punho e presets de mão. |
 | `src/components/AnalysisDrawer.tsx` | Gaveta de auditoria de topologia (vértices, faces, arestas não-manifold, zonas anatômicas). |
+| `src/engine/universalBrush360Engine.ts` | **Engine Universal de Pincéis Artísticos & Cruzamento 3-Vistas 360°**: pincel caligráfico com pressão, pincel chato/guache estilo *Fortiche*, pincel rake multi-cerdas, manchas de guache e triangulação direta de pinceladas (`triangulatePaintedBrushContour`). |
+| `src/engine/sakuraStandalone2DPainter.ts` | Pintador de pinceladas 2D 100% independente da **Sakura Twin-Tails Casual** (3 vistas ortográficas do zero, zero importação dos arquivos `genshin*`). |
+| `src/engine/sakuraStandalone3DBuilder.ts` | Construtor 3D procedural 360° 100% independente da **Sakura Twin-Tails Casual** (malha nascida 100% das pinceladas, maria-chiquinha com cerdas rake, blusa cropped com guache assimétrico, legging, chinelos e braços erguidos articulados). |
+| `src/engine/catBrushed360Builder.ts` | Construtor 3D/2D 100% independente do **Gato Pincelado 360° (Do Zero)**, provando que a engine universal de pincéis constrói quadrúpedes com tronco em `Z`, 4 patas separadas, focinho felino, olhos côncavos e cauda em `S`. |
+| `src/engine/mayaOilBrushPainting.ts` | Silhueta anatômica contínua + triangulação isotrópica Delaunay com borda travada (`triangulateContinuousPolygon`) + relevo/AO da **Maya v1 Procedural**. |
+| `src/engine/mayaHairAndOutfitBuilder.ts` | Paleta, cabelo ruivo e figurino completo contínuo da **Maya v1 Procedural** (etapa frontal validada). |
+| `src/engine/mayaContinuous3DBuilder.ts` | Evolução estanque 3D 360° da **Maya v1 Procedural** (espinha em S, frente/costas assimétricas, jaqueta fechada nas costas, cabelo 360° e coturnos projetados). |
+| `src/components/MayaFrontPaintGPUStage.tsx` | Palco Three.js WebGL 3D 360° interativo da **Maya v1 Procedural** com órbita livre, shaders Fortiche 3D e inspeção de malha. |
+| `src/engine/soraAnime3DEngine.ts` | Motor 3D procedural contínuo 100% sem emenda da **Sora v1 Anime** (Pose V aberta para cima, olhos côncavos + globos oculares 3D, 5 dedos nas mãos e pés, cabelo curto bob, camiseta preta, moletom até o tornozelo, chinelo em Y e rig vivo facial + braços). |
+| `src/components/SoraAnimeV1Stage.tsx` | Palco Three.js WebGL 3D 360° da **Sora v1 Anime** com sombreamento anime cel-painterly estilo Índigo, shader de íris Genshin e controles de rig ao vivo. |
 | `src/assets/images/character_hair_ref_1796142065326.jpg` | **Folha de referência oficial 3-vistas** (frente, 3/4, perfil) usada como alvo anatômico do rosto e cabelo. |

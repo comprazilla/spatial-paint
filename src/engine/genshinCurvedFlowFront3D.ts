@@ -4,6 +4,7 @@ import {
   type VectorPassRole,
 } from './genshin2dVectorData';
 import type { Genshin2DLayerId, Genshin2DViewMode } from './genshin2dPainter';
+import type { GenshinCharacterVariant } from './genshinCharacterSpec';
 import { buildGenshinTrue3DHeadAndNeck } from './genshinTrue3DHeadBuilder';
 import { buildGenshinTrue3DWig } from './genshinTrue3DWigBuilder';
 import { buildGenshinTrue3DOutfit } from './genshinTrue3DOutfitBuilder';
@@ -12,6 +13,8 @@ import {
   clipBodyTriangleOutsideFingerTips,
 } from './genshinTrue3DHandNailsBuilder';
 import { buildGenshinTrue3DAnatomicalFeet } from './genshinTrue3DFootBuilder';
+
+export type { GenshinCharacterVariant };
 
 /**
  * Pipeline Procedural 360° em Curvas (`Genshin Impact` Casual V-Pose):
@@ -96,24 +99,24 @@ export const PARKED_CLOTHES_OFFSET_2D = { dx: 335, dy: 45 };
 export const PARKED_HAIR_OFFSET_2D = { dx: -335, dy: 330 };
 export const PARKED_SIDE_HAIR_OFFSET_2D = { dx: 245, dy: 210 };
 
-// No 3D, recuamos as peças guardadas em Z (-180) para que nunca fiquem na frente do busto/rosto ao girar para 45° ou 90°
+// No 3D, afastamos bem a roupa (+640 à direita) e o cabelo (-640 à esquerda) para nunca atrapalharem a personagem em 0°, 45° ou 90°
 export const PARKED_CLOTHES_OFFSET_3D: [number, number, number] = [
-  385,
+  640,
   -PARKED_CLOTHES_OFFSET_2D.dy,
-  -185,
+  -40,
 ];
 
 export const PARKED_HAIR_OFFSET_3D: [number, number, number] = [
-  -290,
-  -295,
-  0,
+  -640,
+  -245,
+  -40,
 ];
 
-// Posição do Cabelo Lateral Recortado no plano YZ (visível em 45° e 90° ao lado sem obstruir a personagem)
+// Posição do Cabelo Lateral Recortado junto à peruca distante (nunca atrás do corpo)
 export const PARKED_SIDE_HAIR_OFFSET_3D: [number, number, number] = [
-  -55,
+  -640,
   -215,
-  -335,
+  -340,
 ];
 
 function hexToLinearRgb(hex: string): [number, number, number] {
@@ -2270,11 +2273,14 @@ function appendCutoutSideHairReference3D(outTriangles: CurvedFlowTriangle3D[]): 
   }
 }
 
-let _cachedCurvedFlowMesh: GenshinCurvedFlowMesh | null = null;
+const _cachedCurvedFlowMeshes: Partial<Record<GenshinCharacterVariant, GenshinCurvedFlowMesh>> = {};
 
-export function buildGenshinCurvedFlowFront3D(): GenshinCurvedFlowMesh {
-  if (_cachedCurvedFlowMesh) {
-    return _cachedCurvedFlowMesh;
+export function buildGenshinCurvedFlowFront3D(
+  variant: GenshinCharacterVariant = 'blue_genshin'
+): GenshinCurvedFlowMesh {
+  const cached = _cachedCurvedFlowMeshes[variant];
+  if (cached) {
+    return cached;
   }
 
   const allTriangles: CurvedFlowTriangle3D[] = [];
@@ -2385,9 +2391,8 @@ export function buildGenshinCurvedFlowFront3D(): GenshinCurvedFlowMesh {
     }
   };
 
-  // 1. CABEÇA, ROSTO, OLHOS DOURADOS 3D, ORELHAS E PESCOÇO ESBELTO EM 3D VERDADEIRO
-  //    (Escultura anatômica real 360° + Remalhagem Adaptativa Botsch-Kobbelt PN-Hermite!)
-  const true3DHead = buildGenshinTrue3DHeadAndNeck();
+  // 1. CABEÇA, ROSTO, OLHOS 3D, ORELHAS E PESCOÇO ESBELTO EM 3D VERDADEIRO
+  const true3DHead = buildGenshinTrue3DHeadAndNeck(variant);
   for (let i = 0; i < true3DHead.triangles.length; i++) {
     allTriangles.push(true3DHead.triangles[i]);
   }
@@ -2424,15 +2429,14 @@ export function buildGenshinCurvedFlowFront3D(): GenshinCurvedFlowMesh {
     );
   }
 
-  // 3. PERUCA 3D COMPLETA 360° (Preserva 100% a pintura original das 3 vistas `front` + `side` + `back`!)
-  const true3DWig = buildGenshinTrue3DWig(PARKED_HAIR_OFFSET_3D);
+  // 3. PERUCA 3D COMPLETA 360°
+  const true3DWig = buildGenshinTrue3DWig(PARKED_HAIR_OFFSET_3D, variant);
   for (let i = 0; i < true3DWig.length; i++) {
     allTriangles.push(true3DWig[i]);
   }
 
-  // 4. ROUPA 3D COMPLETA 360° ESTANQUE (Crop Top Azul Royal + Shorts Jeans com Barra Dobrada,
-  //    fechada em 360° nas costelas, cintura, quadris e coxas sem nenhuma fresta lateral ou buraco!)
-  const true3DOutfit = buildGenshinTrue3DOutfit(PARKED_CLOTHES_OFFSET_3D);
+  // 4. ROUPA 3D COMPLETA 360° ESTANQUE
+  const true3DOutfit = buildGenshinTrue3DOutfit(PARKED_CLOTHES_OFFSET_3D, variant);
   for (let i = 0; i < true3DOutfit.length; i++) {
     allTriangles.push(true3DOutfit[i]);
   }
@@ -2486,21 +2490,25 @@ export function buildGenshinCurvedFlowFront3D(): GenshinCurvedFlowMesh {
 
   // 7. PÉS ANATÔMICOS 3D ESCULPIDOS + 10 DEDOS INDIVIDUAIS + 10 UNHAS DOS PÉS
   //    (Tornozelo soldado exatamente em `y = 1400`, maléolos, tendão de Aquiles, calcanhar, arco plantar medial e 5 dedos!)
-  const true3DFeet = buildGenshinTrue3DAnatomicalFeet({
-    evalFrontZ: (x2d, y2d) => evaluateUnifiedAnteriorDepthZ(x2d, y2d),
-    evalBackZ: (x2d, y2d) => evaluateUnifiedPosteriorDepthZ(x2d, y2d),
-    evalSeamZ: (x2d, y2d) => evaluateUnifiedSeamZ(x2d, y2d),
-  });
+  const true3DFeet = buildGenshinTrue3DAnatomicalFeet(
+    {
+      evalFrontZ: (x2d, y2d) => evaluateUnifiedAnteriorDepthZ(x2d, y2d),
+      evalBackZ: (x2d, y2d) => evaluateUnifiedPosteriorDepthZ(x2d, y2d),
+      evalSeamZ: (x2d, y2d) => evaluateUnifiedSeamZ(x2d, y2d),
+    },
+    variant
+  );
   for (let i = 0; i < true3DFeet.length; i++) {
     allTriangles.push(true3DFeet[i]);
   }
 
-  _cachedCurvedFlowMesh = {
+  const builtMesh: GenshinCurvedFlowMesh = {
     triangles: allTriangles,
     landmarkPoints3D: true3DHead.landmarkPoints3D,
     landmarkWireSegments3D: true3DHead.landmarkWireSegments3D,
   };
-  return _cachedCurvedFlowMesh;
+  _cachedCurvedFlowMeshes[variant] = builtMesh;
+  return builtMesh;
 }
 
 /**

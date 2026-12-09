@@ -40,8 +40,8 @@ export const AnimeCasual2DCanvas: React.FC<AnimeCasual2DCanvasProps> = ({ mode }
       mode === 'faceOnly'
         ? 'anime_rosto_planar_pescoco_2d.png'
         : mode === 'turnaround'
-        ? 'anime_casual_moletom_turnaround_2d.png'
-        : 'anime_casual_moletom_rosto_2d.png';
+          ? 'anime_casual_moletom_turnaround_2d.png'
+          : 'anime_casual_moletom_rosto_2d.png';
     a.click();
   };
 

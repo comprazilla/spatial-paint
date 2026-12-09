@@ -2,6 +2,7 @@ import type {
   ArticulatedVertex3D,
   CurvedFlowTriangle3D,
 } from './genshinCurvedFlowFront3D';
+import type { GenshinCharacterVariant } from './genshinCharacterSpec';
 
 /**
  * Construtor Procedural 3D Anatômico em PEÇA ÚNICA CONTÍNUA dos Pés Descalços + 10 Dedos + 10 Unhas
@@ -63,6 +64,12 @@ const FOOT_PAL = {
   nailCrown: hexToLinearRgb('#fae0d8'),
   nailTip: hexToLinearRgb('#fff8f3'),
 };
+
+function getFootPalette(_variant: GenshinCharacterVariant) {
+  return FOOT_PAL;
+}
+
+let _activeFootPal = FOOT_PAL;
 
 const Y_FLOOR = -1214.0;
 
@@ -538,10 +545,10 @@ function buildSculptedToeAndNail(
       const cosMid = (Math.cos(colAngles[c]) + Math.cos(colAngles[cn])) * 0.5;
       const col =
         cosMid < -0.35
-          ? FOOT_PAL.skinDeep
+          ? _activeFootPal.skinDeep
           : cosMid > 0.25
-            ? FOOT_PAL.skinLit
-            : FOOT_PAL.skinWarm;
+            ? _activeFootPal.skinLit
+            : _activeFootPal.skinWarm;
       pushOrientedQuad(out, p00, p10, p11, p01, col, outHint);
     }
   }
@@ -550,7 +557,7 @@ function buildSculptedToeAndNail(
   const baseCap: Vec3 = [toeCenters[0][0], toeCenters[0][1], spec.baseZ - 6.0];
   for (let c = 0; c < N; c++) {
     const cn = (c + 1) % N;
-    pushOrientedTri(out, rings[0][c], rings[0][cn], baseCap, FOOT_PAL.skinWarm, [0, 0, -1]);
+    pushOrientedTri(out, rings[0][c], rings[0][cn], baseCap, _activeFootPal.skinWarm, [0, 0, -1]);
   }
 
   // 2. Calota 5×5 toda em quads arredondada em U na ponta do dedo, costurada 1-para-1 em `R5[0..15]`
@@ -597,7 +604,7 @@ function buildSculptedToeAndNail(
 
   for (let gi = 0; gi < 4; gi++) {
     for (let gj = 0; gj < 4; gj++) {
-      const col = gj >= 2 ? FOOT_PAL.skinLit : FOOT_PAL.skinBase;
+      const col = gj >= 2 ? _activeFootPal.skinLit : _activeFootPal.skinBase;
       pushOrientedQuad(
         out,
         capGrid[gi][gj],
@@ -745,7 +752,7 @@ function buildSculptedToeAndNail(
       borderV[kn],
       trenchV[kn],
       trenchV[k],
-      isDistal ? FOOT_PAL.skinLit : FOOT_PAL.cuticleWall,
+      isDistal ? _activeFootPal.skinLit : _activeFootPal.cuticleWall,
       [0, 1, 0.2]
     );
     pushOrientedQuad(
@@ -754,7 +761,7 @@ function buildSculptedToeAndNail(
       trenchV[kn],
       platePerim[kn],
       platePerim[k],
-      isDistal ? FOOT_PAL.cuticleWall : FOOT_PAL.trenchCrevice,
+      isDistal ? _activeFootPal.cuticleWall : _activeFootPal.trenchCrevice,
       [0, 1, 0.2]
     );
   }
@@ -765,14 +772,14 @@ function buildSculptedToeAndNail(
       const isCenter = c === 1 || c === 2;
       const col =
         r === 2
-          ? FOOT_PAL.nailTip
+          ? _activeFootPal.nailTip
           : r === 0
             ? isCenter
-              ? FOOT_PAL.nailLunula
-              : FOOT_PAL.nailBed
+              ? _activeFootPal.nailLunula
+              : _activeFootPal.nailBed
             : isCenter
-              ? FOOT_PAL.nailCrown
-              : FOOT_PAL.nailBed;
+              ? _activeFootPal.nailCrown
+              : _activeFootPal.nailBed;
       pushOrientedQuad(
         out,
         plateV[r][c],
@@ -856,15 +863,15 @@ function buildSingleAnatomicalFoot(
       const col =
         sIdx === 0
           ? sinA >= 0
-            ? FOOT_PAL.skinBase
-            : FOOT_PAL.skinWarm
+            ? _activeFootPal.skinBase
+            : _activeFootPal.skinWarm
           : isArchHollow
-            ? FOOT_PAL.skinDeep
+            ? _activeFootPal.skinDeep
             : sinA > 0.25
-              ? FOOT_PAL.skinLit
+              ? _activeFootPal.skinLit
               : sinA < -0.35
-                ? FOOT_PAL.skinShade
-                : FOOT_PAL.skinBase;
+                ? _activeFootPal.skinShade
+                : _activeFootPal.skinBase;
 
       pushOrientedQuad(out, p00, p10, p11, p01, col, outHint);
     }
@@ -876,7 +883,7 @@ function buildSingleAnatomicalFoot(
   const frontApex: Vec3 = [lastCenter[0], lastCenter[1], lastCenter[2] + 2.0];
   for (let p = 0; p < PERIM_SEGS; p++) {
     const np = (p + 1) % PERIM_SEGS;
-    pushOrientedTri(out, lastRow[p], lastRow[np], frontApex, FOOT_PAL.skinWarm, [0, 0, 1]);
+    pushOrientedTri(out, lastRow[p], lastRow[np], frontApex, _activeFootPal.skinWarm, [0, 0, 1]);
   }
 
   // 5 Dedos Esculpidos + 5 Cavidades Ungueais Rebaixadas + 5 Unhas Integradas por Pé
@@ -890,8 +897,10 @@ function buildSingleAnatomicalFoot(
  * 10 dedos esculpidos e 10 unhas dos pés, soldados perfeitamente às canelas em `y = 1400`.
  */
 export function buildGenshinTrue3DAnatomicalFeet(
-  samplers: AnkleDepthSamplers
+  samplers: AnkleDepthSamplers,
+  variant: GenshinCharacterVariant = 'blue_genshin'
 ): CurvedFlowTriangle3D[] {
+  _activeFootPal = getFootPalette(variant);
   const triangles: CurvedFlowTriangle3D[] = [];
   buildSingleAnatomicalFoot(-1, samplers, triangles);
   buildSingleAnatomicalFoot(1, samplers, triangles);

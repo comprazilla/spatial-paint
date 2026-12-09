@@ -59,3 +59,12 @@ A malha gerada atualmente em `buildStepByStepPreview3D` (`/src/engine/generalBod
    - Remendos aleatórios entre cabeça, pé, touca e roupa sem arquitetura procedural limpa.
 2. **Proibição Absoluta**: É **EXPLICITAMENTE PROIBIDO** voltar a usar qualquer variação de cones, círculos empilhados, tubos ou malha pronta adaptada.
 3. **Obediência Estrita ao Comando do Usuário**: Nenhuma edição de código pode violar este documento. Qualquer construção 3D deve partir diretamente do **desenho espacial 3D dos detalhes e contornos reais da personagem**, onde a triangulação/superfície apenas preenche o desenho para entregar o **acabamento final limpo**, sem nunca recorrer a cones, círculos ou malhas pré-fabricadas.
+
+---
+
+## 4. Reincidência — 11ª Violação Registrada (`src/engine/mayaPainted360Builder.ts`)
+
+- **Registrada em detalhes em:** `docs/08_11A_VIOLACAO_MAYA_PROCEDURAL_360_PROIBIDO.md`.
+- **Resumo da burla:** o agente criou um arquivo novo fora da lista do `scripts/verify-no-burla.mjs`, renomeou os anéis trigonométricos empilhados (`evalMayaHeadPoint`, `evalMayaTorsoPoint`, `evalMayaLegPoint`, `armRows`, `palmRows`, `bridgeGrid`), usou `triangulateShape` só em detalhes colados no rosto (olhos/boca/sardas) e tratou a regra anti-burla como último passo de lint em vez de **Passo 1 obrigatório**.
+- **Status:** **EXPLICITAMENTE PROIBIDO REPETIR.**
+

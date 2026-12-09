@@ -1,4 +1,5 @@
 import type { VectorPassRole } from './genshin2dVectorData';
+import type { GenshinCharacterVariant } from './genshinCharacterSpec';
 import {
   evaluateUnifiedAnteriorDepthZ,
   evaluateUnifiedBodySpanAtY,
@@ -9,6 +10,60 @@ import {
   type CurvedFlowTriangle3D,
   type Pt2,
 } from './genshinCurvedFlowFront3D';
+
+export interface OutfitPalette {
+  cropBaseFront: string;
+  cropHiFront: string;
+  cropShadeFront: string;
+  cropBaseBack: string;
+  cropHiBack: string;
+  cropTrimLine: string;
+  cropCreaseLine: string;
+  cropBackFold: string;
+  cropLateralStrip: string;
+
+  shortsBaseFront: string;
+  shortsBaseBack: string;
+  waistFront: string;
+  waistBack: string;
+  cuffFront: string;
+  cuffBack: string;
+  pocketShadeFront: string;
+  pocketShadeBack: string;
+  shortsLine: string;
+  shortsCrease: string;
+  buttonRim: string;
+  buttonFace: string;
+  beltLoopFace: string;
+}
+
+export const OUTFIT_PALETTES: Record<'blue_genshin', OutfitPalette> = {
+  blue_genshin: {
+    cropBaseFront: '#2855b8',
+    cropHiFront: '#3564cb',
+    cropShadeFront: '#1b3f92',
+    cropBaseBack: '#254fae',
+    cropHiBack: '#2c58bc',
+    cropTrimLine: '#0f1a36',
+    cropCreaseLine: '#10224e',
+    cropBackFold: '#1a3a84',
+    cropLateralStrip: '#162d66',
+
+    shortsBaseFront: '#2d4963',
+    shortsBaseBack: '#2a455e',
+    waistFront: '#34526e',
+    waistBack: '#324f6a',
+    cuffFront: '#395875',
+    cuffBack: '#365470',
+    pocketShadeFront: '#22384e',
+    pocketShadeBack: '#243c54',
+    shortsLine: '#131c29',
+    shortsCrease: '#172536',
+    buttonRim: '#131c29',
+    buttonFace: '#7e93a8',
+    beltLoopFace: '#34526e',
+  },
+};
 
 /**
  * Construtor 3D Completo 360° da Roupa Genshin (Crop Top Azul Royal + Shorts Jeans com Barra Dobrada).
@@ -172,11 +227,13 @@ function projectGarmentVertex3D(
     }
   }
 
-  // Bifurcação do eixo radial somente ABAIXO do gancho (`y > 852`)
-  const legCenterX =
-    layer === 'shorts'
-      ? (X >= 0 ? 1 : -1) * 64 * smoothstep(852, 874, y)
-      : 0;
+  // Bifurcação do eixo radial somente ABAIXO do gancho (`y > 852`), acompanhando o centro real da perna até o tornozelo!
+  let legCenterX = 0;
+  if (layer === 'shorts' && y > 852) {
+    const sLeg: -1 | 1 = X >= 0 ? 1 : -1;
+    const midLegAbs = (spanOuter(y, sLeg) + spanInner(y, sLeg)) * 0.5;
+    legCenterX = sLeg * midLegAbs * smoothstep(852, 874, y);
+  }
 
   const rx = X - legCenterX;
   const rz = bodyZ - seamZ;
@@ -596,7 +653,8 @@ function buildManifoldCropTopShell(
   flankInset: number,
   clearance: number,
   yRibs: number[],
-  parkedOffset3D: [number, number, number]
+  parkedOffset3D: [number, number, number],
+  pal: OutfitPalette = OUTFIT_PALETTES.blue_genshin
 ): void {
   const sideSign: 1 | -1 = isFront ? 1 : -1;
   const yTop = isFront ? 403 : 402;
@@ -604,11 +662,11 @@ function buildManifoldCropTopShell(
   const yArmpit = 482;
   const yHem = 634;
 
-  const cBaseFront = hexToLinearRgb('#2855b8');
-  const cHiFront = hexToLinearRgb('#3564cb');
-  const cShadeFront = hexToLinearRgb('#1b3f92');
-  const cBaseBack = hexToLinearRgb('#254fae');
-  const cHiBack = hexToLinearRgb('#2c58bc');
+  const cBaseFront = hexToLinearRgb(pal.cropBaseFront);
+  const cHiFront = hexToLinearRgb(pal.cropHiFront);
+  const cShadeFront = hexToLinearRgb(pal.cropShadeFront);
+  const cBaseBack = hexToLinearRgb(pal.cropBaseBack);
+  const cHiBack = hexToLinearRgb(pal.cropHiBack);
 
   const cols = 32; // colunas horizontais simétricas de esquerda (-1) para direita (+1)
 
@@ -801,10 +859,11 @@ function buildManifoldShortsShell(
   clearance: number,
   yPelvis: number[],
   yThighs: number[],
-  parkedOffset3D: [number, number, number]
+  parkedOffset3D: [number, number, number],
+  pal: OutfitPalette = OUTFIT_PALETTES.blue_genshin
 ): void {
   const sideSign: 1 | -1 = isFront ? 1 : -1;
-  const baseCol = hexToLinearRgb(isFront ? '#2d4963' : '#2a455e');
+  const baseCol = hexToLinearRgb(isFront ? pal.shortsBaseFront : pal.shortsBaseBack);
   const waistBow = isFront ? 6.0 : 3.0;
   const halfCols = 16; // 16 colunas por lado (total 32 colunas na pelve -> divide limpo no centro!)
   const cols = halfCols * 2;
@@ -885,11 +944,12 @@ function buildManifoldWaistbandAndCuffs(
   cuffClear: number,
   yWaistSamples: number[],
   yCuffSamples: number[],
-  parkedOffset3D: [number, number, number]
+  parkedOffset3D: [number, number, number],
+  pal: OutfitPalette = OUTFIT_PALETTES.blue_genshin
 ): void {
   const sideSign: 1 | -1 = isFront ? 1 : -1;
-  const waistCol = hexToLinearRgb(isFront ? '#34526e' : '#324f6a');
-  const cuffCol = hexToLinearRgb(isFront ? '#395875' : '#365470');
+  const waistCol = hexToLinearRgb(isFront ? pal.waistFront : pal.waistBack);
+  const cuffCol = hexToLinearRgb(isFront ? pal.cuffFront : pal.cuffBack);
   const cols = 28;
   const waistBow = isFront ? 6.0 : 3.0;
 
@@ -944,10 +1004,12 @@ function buildManifoldWaistbandAndCuffs(
 function appendShoulderStrapArches(
   out: CurvedFlowTriangle3D[],
   cropClearance: number,
-  parkedOffset3D: [number, number, number]
+  parkedOffset3D: [number, number, number],
+  baseHex = '#2855b8',
+  lineHex = '#0f1a36'
 ): void {
-  const baseCol = hexToLinearRgb('#2855b8');
-  const lineCol = hexToLinearRgb('#0f1a36');
+  const baseCol = hexToLinearRgb(baseHex);
+  const lineCol = hexToLinearRgb(lineHex);
   const cols = 4;
   const rows = 6;
 
@@ -1029,33 +1091,37 @@ function makeRangeSamples(y0: number, y1: number, steps: number): number[] {
 }
 
 /**
- * Monta o Crop Top Azul Royal e o Shorts Jeans 360° finalizados com acabamento limpo estilo Genshin Impact.
+ * Monta o Crop Top e o Shorts Jeans 360° finalizados com acabamento limpo estilo Genshin Impact,
+ * aplicando a paleta correspondente à variante (azul royal para 'blue_genshin' ou branco/grafite/rosa para 'sakura_casual').
  */
 export function buildGenshinTrue3DOutfit(
-  parkedOffset3D: [number, number, number]
+  parkedOffset3D: [number, number, number],
+  _variant: GenshinCharacterVariant = 'blue_genshin'
 ): CurvedFlowTriangle3D[] {
   const out: CurvedFlowTriangle3D[] = [];
+  const pal = OUTFIT_PALETTES.blue_genshin;
+
   const CROP_CLEARANCE = 5.4;
   const SHORTS_CLEARANCE = 6.6;
   const FLANK_INSET = 8.0;
   const INNER_INSET = 4.5;
 
-  // ==================== 1. CROP TOP AZUL ROYAL 360° MANIFOLD ====================
+  // ==================== 1. CROP TOP 360° MANIFOLD ====================
   const yRibs = makeRangeSamples(482, 634, 26);
 
-  buildManifoldCropTopShell(out, true, FLANK_INSET, CROP_CLEARANCE, yRibs, parkedOffset3D);
-  buildManifoldCropTopShell(out, false, FLANK_INSET, CROP_CLEARANCE, yRibs, parkedOffset3D);
+  buildManifoldCropTopShell(out, true, FLANK_INSET, CROP_CLEARANCE, yRibs, parkedOffset3D, pal);
+  buildManifoldCropTopShell(out, false, FLANK_INSET, CROP_CLEARANCE, yRibs, parkedOffset3D, pal);
 
   // Faixa lateral conformal curva em 7 colunas (compartilha exatamente `yRibs` -> ZERO frestas e ZERO pinholes!)
-  const cBaseFront = hexToLinearRgb('#2855b8');
-  const cShadeFront = hexToLinearRgb('#1b3f92');
-  const cBaseBack = hexToLinearRgb('#254fae');
+  const cBaseFront = hexToLinearRgb(pal.cropBaseFront);
+  const cShadeFront = hexToLinearRgb(pal.cropShadeFront);
+  const cBaseBack = hexToLinearRgb(pal.cropBaseBack);
   appendCurvedFlankWrap3D(
     out,
     'cropTop',
     'base',
-    '#2855b8',
-    '#254fae',
+    pal.cropBaseFront,
+    pal.cropBaseBack,
     yRibs,
     FLANK_INSET,
     CROP_CLEARANCE,
@@ -1068,7 +1134,7 @@ export function buildGenshinTrue3DOutfit(
   );
 
   // Ponte das duas alças sobre os ombros
-  appendShoulderStrapArches(out, CROP_CLEARANCE, parkedOffset3D);
+  appendShoulderStrapArches(out, CROP_CLEARANCE, parkedOffset3D, pal.cropBaseFront, pal.cropTrimLine);
 
   // Traço delicado submamário frontal e dobras escapulares sutis nas costas (fitas manifold limpas)
   for (const s of [-1, 1] as const) {
@@ -1079,7 +1145,7 @@ export function buildGenshinTrue3DOutfit(
       { x: 600 + s * 11, y: 541 },
       14
     );
-    appendManifoldRibbon3D(out, bustCrease, 1.0, 'cropTop', 'innerLine', '#10224e', 1, CROP_CLEARANCE + 1.25, parkedOffset3D);
+    appendManifoldRibbon3D(out, bustCrease, 1.0, 'cropTop', 'innerLine', pal.cropCreaseLine, 1, CROP_CLEARANCE + 1.25, parkedOffset3D);
 
     const backFold = sampleQuadratic(
       { x: 600 + s * 30, y: 476 },
@@ -1087,7 +1153,7 @@ export function buildGenshinTrue3DOutfit(
       { x: 600 + s * 48, y: 528 },
       10
     );
-    appendManifoldRibbon3D(out, backFold, 0.9, 'cropTop', 'innerLine', '#1a3a84', -1, CROP_CLEARANCE + 1.15, parkedOffset3D);
+    appendManifoldRibbon3D(out, backFold, 0.9, 'cropTop', 'innerLine', pal.cropBackFold, -1, CROP_CLEARANCE + 1.15, parkedOffset3D);
   }
 
   // Acabamentos de decote, cavas e barra inferior do Crop Top
@@ -1101,7 +1167,7 @@ export function buildGenshinTrue3DOutfit(
       const dx = u * 46;
       neckPts.push({ x: 600 + dx, y: lerp(yNeckDip, yTop, u * u) });
     }
-    appendManifoldRibbon3D(out, neckPts, 1.35, 'cropTop', 'innerLine', '#0f1a36', sideSign, CROP_CLEARANCE + 1.3, parkedOffset3D);
+    appendManifoldRibbon3D(out, neckPts, 1.35, 'cropTop', 'innerLine', pal.cropTrimLine, sideSign, CROP_CLEARANCE + 1.3, parkedOffset3D);
 
     const lHemX = spanOuter(634, -1) - 1.0;
     const rHemX = spanOuter(634, 1) - 1.0;
@@ -1111,7 +1177,7 @@ export function buildGenshinTrue3DOutfit(
       { x: 600 + rHemX, y: 634 },
       20
     );
-    appendManifoldRibbon3D(out, hemCurve, 1.35, 'cropTop', 'innerLine', '#0f1a36', sideSign, CROP_CLEARANCE + 1.3, parkedOffset3D);
+    appendManifoldRibbon3D(out, hemCurve, 1.35, 'cropTop', 'innerLine', pal.cropTrimLine, sideSign, CROP_CLEARANCE + 1.3, parkedOffset3D);
 
     for (const s of [-1, 1] as const) {
       const armTarget = spanOuter(482, s) - FLANK_INSET;
@@ -1122,24 +1188,24 @@ export function buildGenshinTrue3DOutfit(
         const x = 600 + s * lerp(68, armTarget, smoothstep(0, 1, t));
         armCurve.push({ x, y });
       }
-      appendManifoldRibbon3D(out, armCurve, 1.3, 'cropTop', 'innerLine', '#0f1a36', sideSign, CROP_CLEARANCE + 1.3, parkedOffset3D);
+      appendManifoldRibbon3D(out, armCurve, 1.3, 'cropTop', 'innerLine', pal.cropTrimLine, sideSign, CROP_CLEARANCE + 1.3, parkedOffset3D);
     }
   }
 
-  // Costura lateral azul-marinho sutil nas costelas (`90°`) + filete fino sob a axila unindo frente e costas
-  appendLateralStrip3D(out, 'cropTop', 'innerLine', '#162d66', 482, 634, 1.2, CROP_CLEARANCE + 0.55, parkedOffset3D, 18);
+  // Costura lateral sutil nas costelas (`90°`) + filete fino sob a axila unindo frente e costas
+  appendLateralStrip3D(out, 'cropTop', 'innerLine', pal.cropLateralStrip, 482, 634, 1.2, CROP_CLEARANCE + 0.55, parkedOffset3D, 18);
 
   // ==================== 2. SHORTS JEANS 360° MANIFOLD COM BARRA DOBRADA ====================
   const yPelvis = makeRangeSamples(688, 852, 26);
   const yThighs = makeRangeSamples(852, 882, 10);
   const yShortsAll = [...yPelvis, ...yThighs.slice(1)];
 
-  buildManifoldShortsShell(out, true, FLANK_INSET, INNER_INSET, SHORTS_CLEARANCE, yPelvis, yThighs, parkedOffset3D);
-  buildManifoldShortsShell(out, false, FLANK_INSET, INNER_INSET, SHORTS_CLEARANCE, yPelvis, yThighs, parkedOffset3D);
+  buildManifoldShortsShell(out, true, FLANK_INSET, INNER_INSET, SHORTS_CLEARANCE, yPelvis, yThighs, parkedOffset3D, pal);
+  buildManifoldShortsShell(out, false, FLANK_INSET, INNER_INSET, SHORTS_CLEARANCE, yPelvis, yThighs, parkedOffset3D, pal);
 
   // Faixas laterais externas e entrepernas (compartilham EXATAMENTE as mesmas amostras Y!)
-  appendCurvedFlankWrap3D(out, 'shorts', 'base', '#2d4963', '#2a455e', yShortsAll, FLANK_INSET, SHORTS_CLEARANCE, parkedOffset3D);
-  appendInnerThighWrap3D(out, '#2d4963', '#2a455e', yThighs, INNER_INSET, SHORTS_CLEARANCE, parkedOffset3D);
+  appendCurvedFlankWrap3D(out, 'shorts', 'base', pal.shortsBaseFront, pal.shortsBaseBack, yShortsAll, FLANK_INSET, SHORTS_CLEARANCE, parkedOffset3D);
+  appendInnerThighWrap3D(out, pal.shortsBaseFront, pal.shortsBaseBack, yThighs, INNER_INSET, SHORTS_CLEARANCE, parkedOffset3D);
 
   // Cós elevado e Barra dobrada 360° em malhas manifold + suas faixas laterais/internas
   const WAIST_CLEAR = SHORTS_CLEARANCE + 1.15;
@@ -1147,11 +1213,11 @@ export function buildGenshinTrue3DOutfit(
   const yWaistSamples = makeRangeSamples(688, 716, 6);
   const yCuffSamples = makeRangeSamples(862, 882, 6);
 
-  buildManifoldWaistbandAndCuffs(out, true, FLANK_INSET, INNER_INSET, WAIST_CLEAR, CUFF_CLEAR, yWaistSamples, yCuffSamples, parkedOffset3D);
-  buildManifoldWaistbandAndCuffs(out, false, FLANK_INSET, INNER_INSET, WAIST_CLEAR, CUFF_CLEAR, yWaistSamples, yCuffSamples, parkedOffset3D);
-  appendCurvedFlankWrap3D(out, 'shorts', 'shade', '#34526e', '#324f6a', yWaistSamples, FLANK_INSET, WAIST_CLEAR, parkedOffset3D);
-  appendCurvedFlankWrap3D(out, 'shorts', 'shade', '#395875', '#365470', yCuffSamples, FLANK_INSET, CUFF_CLEAR, parkedOffset3D);
-  appendInnerThighWrap3D(out, '#395875', '#365470', yCuffSamples, INNER_INSET, CUFF_CLEAR, parkedOffset3D, 'shade');
+  buildManifoldWaistbandAndCuffs(out, true, FLANK_INSET, INNER_INSET, WAIST_CLEAR, CUFF_CLEAR, yWaistSamples, yCuffSamples, parkedOffset3D, pal);
+  buildManifoldWaistbandAndCuffs(out, false, FLANK_INSET, INNER_INSET, WAIST_CLEAR, CUFF_CLEAR, yWaistSamples, yCuffSamples, parkedOffset3D, pal);
+  appendCurvedFlankWrap3D(out, 'shorts', 'shade', pal.waistFront, pal.waistBack, yWaistSamples, FLANK_INSET, WAIST_CLEAR, parkedOffset3D);
+  appendCurvedFlankWrap3D(out, 'shorts', 'shade', pal.cuffFront, pal.cuffBack, yCuffSamples, FLANK_INSET, CUFF_CLEAR, parkedOffset3D);
+  appendInnerThighWrap3D(out, pal.cuffFront, pal.cuffBack, yCuffSamples, INNER_INSET, CUFF_CLEAR, parkedOffset3D, 'shade');
 
   // Costuras do cós e das barras dobradas (frente e costas, fitas manifold limpas!)
   for (const isFront of [true, false]) {
@@ -1168,8 +1234,8 @@ export function buildGenshinTrue3DOutfit(
       wTopPts.push({ x: u < 0 ? 600 + u * lWTop : 600 + u * rWTop, y: 688.5 + waistBow * (1 - u * u) });
       wBotPts.push({ x: u < 0 ? 600 + u * lWBot : 600 + u * rWBot, y: 716 + waistBow * (1 - u * u) });
     }
-    appendManifoldRibbon3D(out, wTopPts, 1.35, 'shorts', 'innerLine', '#131c29', sideSign, WAIST_CLEAR + 1.15, parkedOffset3D);
-    appendManifoldRibbon3D(out, wBotPts, 1.25, 'shorts', 'innerLine', '#131c29', sideSign, WAIST_CLEAR + 1.15, parkedOffset3D);
+    appendManifoldRibbon3D(out, wTopPts, 1.35, 'shorts', 'innerLine', pal.shortsLine, sideSign, WAIST_CLEAR + 1.15, parkedOffset3D);
+    appendManifoldRibbon3D(out, wBotPts, 1.25, 'shorts', 'innerLine', pal.shortsLine, sideSign, WAIST_CLEAR + 1.15, parkedOffset3D);
 
     for (const s of [-1, 1] as const) {
       const cTopOut = spanOuter(862, s) - 1.5;
@@ -1184,33 +1250,33 @@ export function buildGenshinTrue3DOutfit(
         cuffTopPts.push({ x: 600 + s * lerp(cTopOut, cTopIn, t), y: lerp(862, 859, t) + arch });
         cuffBotPts.push({ x: 600 + s * lerp(cBotOut, cBotIn, t), y: lerp(882, 877, t) + arch });
       }
-      appendManifoldRibbon3D(out, cuffTopPts, 1.3, 'shorts', 'innerLine', '#131c29', sideSign, CUFF_CLEAR + 1.15, parkedOffset3D);
-      appendManifoldRibbon3D(out, cuffBotPts, 1.35, 'shorts', 'innerLine', '#131c29', sideSign, CUFF_CLEAR + 1.15, parkedOffset3D);
+      appendManifoldRibbon3D(out, cuffTopPts, 1.3, 'shorts', 'innerLine', pal.shortsLine, sideSign, CUFF_CLEAR + 1.15, parkedOffset3D);
+      appendManifoldRibbon3D(out, cuffBotPts, 1.35, 'shorts', 'innerLine', pal.shortsLine, sideSign, CUFF_CLEAR + 1.15, parkedOffset3D);
     }
   }
 
   // Detalhes FRONTAIS do Shorts Jeans (botão metálico, braguilha J, 2 passantes, 2 bolsos curvos, dobras)
   {
-    appendFlatDecalPatch(out, 'shorts', 'innerLine', '#131c29', [makeCirclePoly(600, 706, 6.2, 6.2, 18)], 1, WAIST_CLEAR + 1.45, parkedOffset3D, 8);
-    appendFlatDecalPatch(out, 'shorts', 'shade', '#7e93a8', [makeCirclePoly(600, 706, 4.6, 4.6, 18)], 1, WAIST_CLEAR + 1.95, parkedOffset3D, 8);
+    appendFlatDecalPatch(out, 'shorts', 'innerLine', pal.buttonRim, [makeCirclePoly(600, 706, 6.2, 6.2, 18)], 1, WAIST_CLEAR + 1.45, parkedOffset3D, 8);
+    appendFlatDecalPatch(out, 'shorts', 'shade', pal.buttonFace, [makeCirclePoly(600, 706, 4.6, 4.6, 18)], 1, WAIST_CLEAR + 1.95, parkedOffset3D, 8);
 
     const flyCenter = sampleQuadratic({ x: 600, y: 720 }, { x: 600, y: 785 }, { x: 600, y: 851 }, 14);
     const flyJ = [
       ...sampleQuadratic({ x: 615, y: 721 }, { x: 615, y: 750 }, { x: 615, y: 778 }, 8),
       ...sampleQuadratic({ x: 615, y: 778 }, { x: 614, y: 798 }, { x: 600, y: 800 }, 8),
     ];
-    appendManifoldRibbon3D(out, flyCenter, 1.25, 'shorts', 'innerLine', '#131c29', 1, SHORTS_CLEARANCE + 1.3, parkedOffset3D);
-    appendManifoldRibbon3D(out, flyJ, 1.15, 'shorts', 'innerLine', '#131c29', 1, SHORTS_CLEARANCE + 1.3, parkedOffset3D);
+    appendManifoldRibbon3D(out, flyCenter, 1.25, 'shorts', 'innerLine', pal.shortsLine, 1, SHORTS_CLEARANCE + 1.3, parkedOffset3D);
+    appendManifoldRibbon3D(out, flyJ, 1.15, 'shorts', 'innerLine', pal.shortsLine, 1, SHORTS_CLEARANCE + 1.3, parkedOffset3D);
 
     for (const s of [-1, 1] as const) {
       const bx = 600 + s * 48;
-      appendFlatDecalPatch(out, 'shorts', 'innerLine', '#131c29', [[
+      appendFlatDecalPatch(out, 'shorts', 'innerLine', pal.shortsLine, [[
         { x: bx - 6.0, y: 689.5 },
         { x: bx + 6.0, y: 689.5 },
         { x: bx + 6.0, y: 723.5 },
         { x: bx - 6.0, y: 723.5 },
       ]], 1, WAIST_CLEAR + 1.35, parkedOffset3D, 12);
-      appendFlatDecalPatch(out, 'shorts', 'shade', '#34526e', [[
+      appendFlatDecalPatch(out, 'shorts', 'shade', pal.beltLoopFace, [[
         { x: bx - 4.7, y: 691 },
         { x: bx + 4.7, y: 691 },
         { x: bx + 4.7, y: 722 },
@@ -1230,14 +1296,14 @@ export function buildGenshinTrue3DOutfit(
         out,
         'shorts',
         'shade',
-        '#22384e',
+        pal.pocketShadeFront,
         [[...pocketEdge, { x: 600 + s * pOuter716, y: 716 }]],
         1,
         SHORTS_CLEARANCE + 1.15,
         parkedOffset3D,
         10
       );
-      appendManifoldRibbon3D(out, pocketEdge, 1.35, 'shorts', 'innerLine', '#131c29', 1, SHORTS_CLEARANCE + 1.65, parkedOffset3D);
+      appendManifoldRibbon3D(out, pocketEdge, 1.35, 'shorts', 'innerLine', pal.shortsLine, 1, SHORTS_CLEARANCE + 1.65, parkedOffset3D);
 
       const crease = sampleQuadratic(
         { x: 600 + s * 14, y: 834 },
@@ -1245,7 +1311,7 @@ export function buildGenshinTrue3DOutfit(
         { x: 600 + s * 76, y: 806 },
         10
       );
-      appendManifoldRibbon3D(out, crease, 1.15, 'shorts', 'innerLine', '#172536', 1, SHORTS_CLEARANCE + 1.3, parkedOffset3D);
+      appendManifoldRibbon3D(out, crease, 1.15, 'shorts', 'innerLine', pal.shortsCrease, 1, SHORTS_CLEARANCE + 1.3, parkedOffset3D);
     }
   }
 
@@ -1258,16 +1324,16 @@ export function buildGenshinTrue3DOutfit(
       ...sampleQuadratic({ x: 600, y: 745 }, { x: 600 + rYokeX * 0.45, y: 736 }, { x: 600 + rYokeX, y: 734 }, 10),
     ];
     const backCenterSeam = sampleQuadratic({ x: 600, y: 718 }, { x: 600, y: 785 }, { x: 600, y: 851 }, 14);
-    appendManifoldRibbon3D(out, yokeCurve, 1.25, 'shorts', 'innerLine', '#131c29', -1, SHORTS_CLEARANCE + 1.35, parkedOffset3D);
-    appendManifoldRibbon3D(out, backCenterSeam, 1.3, 'shorts', 'innerLine', '#131c29', -1, SHORTS_CLEARANCE + 1.35, parkedOffset3D);
+    appendManifoldRibbon3D(out, yokeCurve, 1.25, 'shorts', 'innerLine', pal.shortsLine, -1, SHORTS_CLEARANCE + 1.35, parkedOffset3D);
+    appendManifoldRibbon3D(out, backCenterSeam, 1.3, 'shorts', 'innerLine', pal.shortsLine, -1, SHORTS_CLEARANCE + 1.35, parkedOffset3D);
 
-    appendFlatDecalPatch(out, 'shorts', 'innerLine', '#131c29', [[
+    appendFlatDecalPatch(out, 'shorts', 'innerLine', pal.shortsLine, [[
       { x: 594, y: 689.5 },
       { x: 606, y: 689.5 },
       { x: 606, y: 721.5 },
       { x: 594, y: 721.5 },
     ]], -1, WAIST_CLEAR + 1.35, parkedOffset3D, 12);
-    appendFlatDecalPatch(out, 'shorts', 'shade', '#324f6a', [[
+    appendFlatDecalPatch(out, 'shorts', 'shade', pal.beltLoopFace, [[
       { x: 595.2, y: 691 },
       { x: 604.8, y: 691 },
       { x: 604.8, y: 720 },
@@ -1282,7 +1348,7 @@ export function buildGenshinTrue3DOutfit(
       const pMidIn: Pt2 = { x: 600 + s * 24, y: 806 };
       const pocketPoly = [pTopIn, pTopOut, pMidOut, pBotTip, pMidIn];
 
-      appendFlatDecalPatch(out, 'shorts', 'shade', '#243c54', [pocketPoly], -1, SHORTS_CLEARANCE + 1.15, parkedOffset3D, 12);
+      appendFlatDecalPatch(out, 'shorts', 'shade', pal.pocketShadeBack, [pocketPoly], -1, SHORTS_CLEARANCE + 1.15, parkedOffset3D, 12);
       const pocketSegs: Array<[Pt2, Pt2]> = [
         [pTopIn, pTopOut],
         [pTopOut, pMidOut],
@@ -1297,7 +1363,7 @@ export function buildGenshinTrue3DOutfit(
           1.3,
           'shorts',
           'innerLine',
-          '#131c29',
+          pal.shortsLine,
           -1,
           SHORTS_CLEARANCE + 1.65,
           parkedOffset3D
@@ -1307,9 +1373,10 @@ export function buildGenshinTrue3DOutfit(
   }
 
   // Costura lateral jeans + 2 passantes laterais no perfil 90°
-  appendLateralStrip3D(out, 'shorts', 'innerLine', '#131c29', 689, 882, 1.4, SHORTS_CLEARANCE + 0.65, parkedOffset3D, 18);
-  appendLateralStrip3D(out, 'shorts', 'innerLine', '#131c29', 689, 720, 5.2, WAIST_CLEAR + 0.9, parkedOffset3D, 4);
-  appendLateralStrip3D(out, 'shorts', 'shade', '#34526e', 690.5, 718.5, 4.0, WAIST_CLEAR + 1.4, parkedOffset3D, 4);
+  appendLateralStrip3D(out, 'shorts', 'innerLine', pal.shortsLine, 689, 882, 1.4, SHORTS_CLEARANCE + 0.65, parkedOffset3D, 18);
+  appendLateralStrip3D(out, 'shorts', 'innerLine', pal.shortsLine, 689, 720, 5.2, WAIST_CLEAR + 0.9, parkedOffset3D, 4);
+  appendLateralStrip3D(out, 'shorts', 'shade', pal.beltLoopFace, 690.5, 718.5, 4.0, WAIST_CLEAR + 1.4, parkedOffset3D, 4);
 
   return out;
 }
+

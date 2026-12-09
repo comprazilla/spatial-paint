@@ -6,12 +6,15 @@ import {
   Activity,
   Bone,
   Box,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Copy,
   Download,
   Eye,
+  FileText,
   FlipHorizontal2,
   Grid,
   Hand,
@@ -44,11 +47,6 @@ import {
   computeAnimeSkinVertexColor,
   type AnimeFaceFinishBundle,
 } from '../engine/proceduralAnimeFaceFinish';
-import {
-  buildMeshFromPackedJSON,
-  FEMALE_BASE_1650_URL,
-  FEMALE_BASE_650_URL,
-} from '../engine/meshEngine';
 import {
   DEFAULT_MAGE_OUTFIT_LAYER,
   MAGE_OUTFIT_PALETTES,
@@ -112,16 +110,26 @@ import {
   type SpatialPaintedMeshRigBuffers,
 } from '../engine/spatialFacePaintEngine';
 import { MiniStudioTracingPanel } from './MiniStudioTracingPanel';
+import {
+  MAYA_DEFAULT_PARAMS,
+  MAYA_RUIVA_PROMPT_TEXT,
+  buildMayaFaceFinish,
+  buildMayaHeadAndBody,
+  buildMayaRedheadHair,
+  buildMayaUrbanOutfit,
+  computeMayaSkinVertexColor,
+  createMayaEmeraldEyeTexture,
+  stepMayaRedheadHair,
+  type MayaHairMeshData,
+} from '../engine/mayaRedheadMotor0';
 import type {
   FaceExpressionId,
   FacePoseState,
   MageOutfitColorId,
   MageOutfitLayerState,
   MeshShell,
-  PackedMeshJSON,
 } from '../engine/types';
 
-const ANIME_BASE_POSE_URL = '/assets/characters/base_pose_textura_anime.json';
 const LEGACY_GRAY_SIDE_PLUMB_U = 0.51;
 const LEGACY_GRAY_FIG_HEIGHT = 482;
 const LEGACY_GRAY_FIG_BOT_Y = -426;
@@ -133,15 +141,11 @@ interface ProceduralHeadMiniStudioProps {
   onSavedToMainStudio?: (savedId: string, openInMainStudio?: boolean) => void;
 }
 
-type CharacterProfileId = 'urbanExplorer' | 'magaAstral';
+type CharacterProfileId = 'mayaRuiva' | 'magaAstral' | 'urbanExplorer';
 type ShadingMode = 'anime' | 'clay' | 'zones' | 'normals';
-type Ref3DKey = 'ref650' | 'refAnime' | 'ref1650';
-type RefPlaneMode = Ref3DKey | 'cage3d' | 'side' | 'off';
+type RefPlaneMode = 'cage3d' | 'side' | 'off';
 type DockTab = 'steps' | 'sculpt' | 'display' | 'hair' | 'rig';
 type WigViewMode = 'isolated' | 'guideHead' | 'character';
-
-const isRef3DMode = (m: RefPlaneMode): m is Ref3DKey =>
-  m === 'ref650' || m === 'refAnime' || m === 'ref1650';
 
 const ZONE_HEX: Record<HeadZone, number> = {
   profile: 0xf97316,
@@ -229,7 +233,15 @@ function buildHeadBufferGeometry(
   shading: ShadingMode,
   blushStrength: number,
   bustOnly = false,
-  mirrorHalfHighlight = false
+  mirrorHalfHighlight = false,
+  skinColorFn: (
+    x: number,
+    y: number,
+    z: number,
+    zone: HeadZone,
+    head: ProceduralHeadResult,
+    blushStrength: number
+  ) => [number, number, number] = computeAnimeSkinVertexColor
 ): { mainGeom: THREE.BufferGeometry; outlineGeom: THREE.BufferGeometry } {
   const V = head.verts.length;
   const smoothNx = new Float32Array(V);
@@ -336,7 +348,7 @@ function buildHeadBufferGeometry(
 
       let rgb: [number, number, number];
       if (shading === 'anime') {
-        rgb = computeAnimeSkinVertexColor(vt.x, vt.y, vt.z, zone, head, blushStrength);
+        rgb = skinColorFn(vt.x, vt.y, vt.z, zone, head, blushStrength);
       } else if (shading === 'zones') {
         rgb = ZONE_SURFACE_RGB[zone];
       } else {
@@ -732,11 +744,16 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
 
-  // Active Character Profile: Preview Mode (V2 Face Landmarker + General Body/Clothing 1->8) OR Saved Maga 0->3D
-  const [characterProfile, setCharacterProfile] = useState<CharacterProfileId>('urbanExplorer');
+  // Active Character Profile: 100% From-Scratch Motor 0 — Maya (Aventureira Urbana Ruiva)
+  const [characterProfile, setCharacterProfile] = useState<CharacterProfileId>('mayaRuiva');
   const [step, setStep] = useState<number>(MAX_BUILD_STEP);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [params, setParams] = useState<ProceduralHeadParams>(DEFAULT_HEAD_PARAMS);
+  const [params, setParams] = useState<ProceduralHeadParams>(() => ({
+    ...MAYA_DEFAULT_PARAMS,
+  }));
+  const [showMayaOutfit, setShowMayaOutfit] = useState<boolean>(true);
+  const [showPromptModal, setShowPromptModal] = useState<boolean>(false);
+  const [copiedPrompt, setCopiedPrompt] = useState<boolean>(false);
   const [shading, setShading] = useState<ShadingMode>('anime');
   const [showAnimeFinish, setShowAnimeFinish] = useState<boolean>(true);
   const [showOutline, setShowOutline] = useState<boolean>(true);
@@ -753,6 +770,7 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
   mageOutfitRef.current = mageOutfit;
   const [hairState, setHairState] = useState<ProceduralHairState>(() => ({
     ...DEFAULT_PROCEDURAL_HAIR_STATE,
+    enabled: true,
     color: 'astral',
     motionAmount: 0.55,
     style: 'shoulder',
@@ -760,8 +778,8 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
   const hairStateRef = useRef<ProceduralHairState>(hairState);
   hairStateRef.current = hairState;
   const [showOutfitWire, setShowOutfitWire] = useState<boolean>(false);
-  const [showHairWire, setShowHairWire] = useState<boolean>(true);
-  const [wigViewMode, setWigViewMode] = useState<WigViewMode>('guideHead');
+  const [showHairWire, setShowHairWire] = useState<boolean>(false);
+  const [wigViewMode, setWigViewMode] = useState<WigViewMode>('character');
   const [dockOpen, setDockOpen] = useState<boolean>(true);
   const [dockTab, setDockTab] = useState<DockTab>('steps');
   const dockTabRef = useRef<DockTab>(dockTab);
@@ -842,9 +860,31 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
   const spatialRigRef = useRef<SpatialPaintedMeshRigBuffers | null>(null);
   spatialRigRef.current = spatialBuild.mesh;
 
-  // 100% genuine procedural diagonal-losango edge-loop body for Maga (Salva)
-  const headData = useMemo(() => buildProceduralHead(params, step), [params, step]);
-  const animeFinish = useMemo(() => buildAnimeFaceFinish(headData, params), [headData, params]);
+  // 100% genuine procedural diagonal-losango edge-loop body for Maya Ruiva (default) or Maga
+  const headData = useMemo(
+    () =>
+      characterProfile === 'mayaRuiva'
+        ? buildMayaHeadAndBody(params, step)
+        : buildProceduralHead(params, step),
+    [characterProfile, params, step]
+  );
+  const animeFinish = useMemo(
+    () =>
+      characterProfile === 'mayaRuiva'
+        ? buildMayaFaceFinish(headData, params)
+        : buildAnimeFaceFinish(headData, params),
+    [characterProfile, headData, params]
+  );
+  const mayaHairData = useMemo<MayaHairMeshData | null>(
+    () => (characterProfile === 'mayaRuiva' ? buildMayaRedheadHair(headData) : null),
+    [characterProfile, headData]
+  );
+  const mayaHairDataRef = useRef<MayaHairMeshData | null>(mayaHairData);
+  mayaHairDataRef.current = mayaHairData;
+  const mayaOutfitData = useMemo(
+    () => (characterProfile === 'mayaRuiva' ? buildMayaUrbanOutfit(headData) : null),
+    [characterProfile, headData]
+  );
   const skeletonSnap: SkeletonRigSnapshot = useMemo(
     () => extractSkeletonFromProceduralHead(headData, animeFinish.eyeCenterL),
     [headData, animeFinish]
@@ -899,6 +939,22 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
     hairGpu: MageGpuPart;
     hairMat: THREE.MeshStandardMaterial;
     hairWireMat: THREE.LineBasicMaterial;
+    mayaEyeTex: THREE.CanvasTexture;
+    mayaHairGroup: THREE.Group;
+    mayaHairMesh: THREE.Mesh;
+    mayaHairOutlineMesh: THREE.Mesh;
+    mayaHairWireLines: THREE.LineSegments;
+    mayaClipMesh: THREE.Mesh;
+    mayaOutfitGroup: THREE.Group;
+    mayaFabricMesh: THREE.Mesh;
+    mayaFabricOutlineMesh: THREE.Mesh;
+    mayaLeatherMesh: THREE.Mesh;
+    mayaLeatherOutlineMesh: THREE.Mesh;
+    mayaMetalMesh: THREE.Mesh;
+    mayaHairMat: THREE.MeshStandardMaterial;
+    mayaFabricMat: THREE.MeshStandardMaterial;
+    mayaLeatherMat: THREE.MeshStandardMaterial;
+    mayaBrassMat: THREE.MeshStandardMaterial;
     guideHeadMat: THREE.MeshStandardMaterial;
     hairLastColorSig: string;
     grid: THREE.GridHelper;
@@ -931,20 +987,6 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
     neckPivot: [number, number, number];
     resetDynamicLookPose: () => void;
     refPlane: THREE.Mesh;
-    ref3dGroup: THREE.Group;
-    ref3dMat: THREE.MeshStandardMaterial;
-    ref3dWireMat: THREE.LineBasicMaterial;
-    ref3dSlots: Partial<
-      Record<
-        Ref3DKey,
-        {
-          group: THREE.Group;
-          bounds: { minY: number; maxY: number; avgZ: number };
-        }
-      >
-    >;
-    ensureRef3DLoaded: (key: Ref3DKey) => void;
-    activeRef3D: Ref3DKey;
     animeSkinMat: THREE.MeshStandardMaterial;
     clayMat: THREE.MeshStandardMaterial;
     zoneMat: THREE.MeshStandardMaterial;
@@ -1015,7 +1057,7 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#0c1322');
+    scene.background = new THREE.Color('#f2ede4');
 
     // Subtle studio IBL via RoomEnvironment
     const pmrem = new THREE.PMREMGenerator(renderer);
@@ -1026,12 +1068,12 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
     pmrem.dispose();
 
     const camera = new THREE.PerspectiveCamera(32, width / height, 2, 2800);
-    camera.position.set(42, -126, 740);
+    camera.position.set(170, -195, 900);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftGl;
     controls.dampingFactor = 0.08;
-    controls.target.set(0, -148, -10);
+    controls.target.set(0, -215, 0);
     controls.minDistance = 42;
     controls.maxDistance = 1580;
     controls.minPolarAngle = 0.01;
@@ -1326,19 +1368,34 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
     hairBenchGroup.add(benchAxisX, benchAxisZ, benchPlumb);
     scene.add(hairBenchGroup);
 
-    // Materials
+    // Materials (with stylized anime/Fortiche painterly warm terminator + rim shader)
     const animeSkinMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.72,
       metalness: 0.0,
       emissive: new THREE.Color('#2c1614'),
-      emissiveIntensity: 0.42,
+      emissiveIntensity: 0.36,
       envMapIntensity: 0.45,
       side: THREE.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: 1,
       polygonOffsetUnits: 1,
     });
+    animeSkinMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <dithering_fragment>',
+        `
+        vec3 nView = normalize(vNormal);
+        vec3 vDir = normalize(vViewPosition);
+        float ndv = clamp(dot(nView, vDir), 0.0, 1.0);
+        float term = exp(-pow((ndv - 0.42) / 0.28, 2.0));
+        gl_FragColor.rgb += vec3(0.055, 0.022, 0.018) * term;
+        float rim = pow(1.0 - ndv, 3.0);
+        gl_FragColor.rgb += vec3(0.09, 0.08, 0.11) * rim;
+        #include <dithering_fragment>
+        `
+      );
+    };
     const clayMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.56,
@@ -1756,14 +1813,28 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
     hairWireGeo.setAttribute('position', hairPosAttr);
     hairWireGeo.setIndex(new THREE.BufferAttribute(hairCtx.wireIndices, 1));
 
-    // Lightweight MeshStandardMaterial (DoubleSide) — eliminates expensive sheen/clearcoat + duplicate inner pass!
     const hairMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.44,
+      roughness: 0.42,
       metalness: 0.04,
       envMapIntensity: 0.52,
       side: THREE.DoubleSide,
     });
+    hairMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <dithering_fragment>',
+        `
+        vec3 hN = normalize(vNormal);
+        vec3 hV = normalize(vViewPosition);
+        float hNdv = clamp(dot(hN, hV), 0.0, 1.0);
+        float angelRing = exp(-pow((hN.y - 0.34) / 0.16, 2.0)) * smoothstep(0.2, 0.85, hNdv);
+        gl_FragColor.rgb += vec3(0.16, 0.14, 0.22) * angelRing;
+        float hRim = pow(1.0 - hNdv, 2.8);
+        gl_FragColor.rgb += vec3(0.12, 0.10, 0.18) * hRim;
+        #include <dithering_fragment>
+        `
+      );
+    };
 
     const hairMesh = new THREE.Mesh(hairGeo, hairMat);
     hairMesh.castShadow = false;
@@ -1801,11 +1872,128 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
       wireLines: hairWireLines,
     };
 
-    // Stylized golden anime eyeballs (Maga) + semi-realistic hazel eyeballs (Urban Explorer)
+    // Stylized golden anime eyeballs (Maga) + semi-realistic hazel (Urban) + emerald-amber (Maya Ruiva)
     const eyeTex = createGoldenAnimeEyeTexture();
     const urbanEyeTex = createUrbanRealisticEyeTexture();
+    const mayaEyeTex = createMayaEmeraldEyeTexture();
+
+    // Maya Redhead Dedicated Groups & Fortiche Painterly Materials
+    const mayaHairMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.40,
+      metalness: 0.05,
+      envMapIntensity: 0.56,
+      side: THREE.DoubleSide,
+    });
+    mayaHairMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <dithering_fragment>',
+        `
+        vec3 mhN = normalize(vNormal);
+        vec3 mhV = normalize(vViewPosition);
+        float mhNdv = clamp(dot(mhN, mhV), 0.0, 1.0);
+        float goldHalo = exp(-pow((mhN.y - 0.32) / 0.17, 2.0)) * smoothstep(0.18, 0.85, mhNdv);
+        gl_FragColor.rgb += vec3(0.24, 0.14, 0.05) * goldHalo;
+        float mhRim = pow(1.0 - mhNdv, 2.5);
+        gl_FragColor.rgb += vec3(0.26, 0.15, 0.05) * mhRim;
+        #include <dithering_fragment>
+        `
+      );
+    };
+
+    const mayaFabricMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      map: clothWeaveTex,
+      roughness: 0.78,
+      metalness: 0.02,
+      envMapIntensity: 0.36,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    mayaFabricMat.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <dithering_fragment>',
+        `
+        vec3 mfN = normalize(vNormal);
+        vec3 mfV = normalize(vViewPosition);
+        float mfNdv = clamp(dot(mfN, mfV), 0.0, 1.0);
+        float mfRim = pow(1.0 - mfNdv, 3.0);
+        gl_FragColor.rgb += vec3(0.08, 0.06, 0.04) * mfRim;
+        #include <dithering_fragment>
+        `
+      );
+    };
+
+    const mayaLeatherMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.44,
+      metalness: 0.08,
+      envMapIntensity: 0.52,
+      side: THREE.DoubleSide,
+    });
+
+    const mayaBrassMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.24,
+      metalness: 0.86,
+      envMapIntensity: 1.1,
+      side: THREE.DoubleSide,
+    });
+
+    const mayaHairGroup = new THREE.Group();
+    mayaHairGroup.visible = false;
+    headGroup.add(mayaHairGroup);
+
+    const mayaHairMesh = new THREE.Mesh(new THREE.BufferGeometry(), mayaHairMat);
+    mayaHairMesh.frustumCulled = false;
+    mayaHairGroup.add(mayaHairMesh);
+
+    const mayaHairOutlineMesh = new THREE.Mesh(new THREE.BufferGeometry(), mageOutlineMat);
+    mayaHairOutlineMesh.frustumCulled = false;
+    mayaHairGroup.add(mayaHairOutlineMesh);
+
+    const mayaHairWireLines = new THREE.LineSegments(new THREE.BufferGeometry(), hairWireMat);
+    mayaHairWireLines.frustumCulled = false;
+    mayaHairWireLines.visible = false;
+    mayaHairWireLines.renderOrder = 11;
+    mayaHairGroup.add(mayaHairWireLines);
+
+    const mayaClipMesh = new THREE.Mesh(new THREE.BufferGeometry(), mayaBrassMat);
+    mayaClipMesh.frustumCulled = false;
+    mayaHairGroup.add(mayaClipMesh);
+
+    const mayaOutfitGroup = new THREE.Group();
+    mayaOutfitGroup.visible = false;
+    headGroup.add(mayaOutfitGroup);
+
+    const mayaFabricMesh = new THREE.Mesh(new THREE.BufferGeometry(), mayaFabricMat);
+    mayaFabricMesh.castShadow = !isSoftGl;
+    mayaFabricMesh.receiveShadow = !isSoftGl;
+    mayaFabricMesh.frustumCulled = false;
+    mayaOutfitGroup.add(mayaFabricMesh);
+
+    const mayaFabricOutlineMesh = new THREE.Mesh(new THREE.BufferGeometry(), mageOutlineMat);
+    mayaFabricOutlineMesh.frustumCulled = false;
+    mayaOutfitGroup.add(mayaFabricOutlineMesh);
+
+    const mayaLeatherMesh = new THREE.Mesh(new THREE.BufferGeometry(), mayaLeatherMat);
+    mayaLeatherMesh.castShadow = !isSoftGl;
+    mayaLeatherMesh.receiveShadow = !isSoftGl;
+    mayaLeatherMesh.frustumCulled = false;
+    mayaOutfitGroup.add(mayaLeatherMesh);
+
+    const mayaLeatherOutlineMesh = new THREE.Mesh(new THREE.BufferGeometry(), mageOutlineMat);
+    mayaLeatherOutlineMesh.frustumCulled = false;
+    mayaOutfitGroup.add(mayaLeatherOutlineMesh);
+
+    const mayaMetalMesh = new THREE.Mesh(new THREE.BufferGeometry(), mayaBrassMat);
+    mayaMetalMesh.frustumCulled = false;
+    mayaOutfitGroup.add(mayaMetalMesh);
+
     const eyeMat = new THREE.MeshPhysicalMaterial({
-      map: eyeTex,
+      map: mayaEyeTex,
       roughness: 0.12,
       metalness: 0.0,
       clearcoat: 1.0,
@@ -1866,133 +2054,6 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
       }
     };
     img.src = '/assets/characters/maga_astral_mirai.png';
-
-    // 3D Reference Mannequins standing side-by-side (650v / Anime / 1650v — visual reference only, zero copied verts!)
-    const ref3dGroup = new THREE.Group();
-    const ref3dMat = new THREE.MeshStandardMaterial({
-      color: 0xe2bda6,
-      roughness: 0.62,
-      metalness: 0.02,
-      transparent: true,
-      opacity: 0.88,
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
-    });
-    const ref3dWireMat = new THREE.LineBasicMaterial({
-      color: 0x1e293b,
-      transparent: true,
-      opacity: 0.45,
-    });
-    scene.add(ref3dGroup);
-
-    const ref3dSlots: Partial<
-      Record<
-        Ref3DKey,
-        {
-          group: THREE.Group;
-          bounds: { minY: number; maxY: number; avgZ: number };
-        }
-      >
-    > = {};
-    const ref3dLoading = new Set<Ref3DKey>();
-    const ref3dUrls: Record<Ref3DKey, string> = {
-      ref650: FEMALE_BASE_650_URL,
-      refAnime: ANIME_BASE_POSE_URL,
-      ref1650: FEMALE_BASE_1650_URL,
-    };
-
-    const ensureRef3DLoaded = (key: Ref3DKey) => {
-      if (ref3dSlots[key] || ref3dLoading.has(key)) return;
-      ref3dLoading.add(key);
-      fetch(ref3dUrls[key])
-        .then((res) => (res.ok ? res.json() : null))
-        .then((json: (PackedMeshJSON & { mirrored?: boolean; scale?: number }) | null) => {
-          if (isDisposed || !json) return;
-          let verts: Array<{ x: number; y: number; z: number }> = [];
-          const tris: Array<[number, number, number]> = [];
-          if (json.mirrored === false && Array.isArray(json.v) && Array.isArray(json.f)) {
-            const sc = json.scale || 10;
-            for (let i = 0; i < json.v.length; i += 3) {
-              verts.push({ x: json.v[i] / sc, y: json.v[i + 1] / sc, z: json.v[i + 2] / sc });
-            }
-            for (let i = 0; i < json.f.length; i += 3) {
-              tris.push([json.f[i], json.f[i + 1], json.f[i + 2]]);
-            }
-          } else {
-            const rawMesh = buildMeshFromPackedJSON(json);
-            verts = rawMesh.verts;
-            for (const f of rawMesh.faces) {
-              if (f.v.length !== 3) continue;
-              tris.push([f.v[0], f.v[1], f.v[2]]);
-            }
-          }
-
-          let rMinY = Infinity;
-          let rMaxY = -Infinity;
-          let zSum = 0;
-          let zCnt = 0;
-          for (const v of verts) {
-            if (v.y < rMinY) rMinY = v.y;
-            if (v.y > rMaxY) rMaxY = v.y;
-            zSum += v.z;
-            zCnt++;
-          }
-          const avgZ = zCnt > 0 ? zSum / zCnt : 0;
-          const bounds = { minY: rMinY, maxY: rMaxY, avgZ };
-
-          const posArr: number[] = [];
-          const edgeSet = new Set<string>();
-          const wireArr: number[] = [];
-          for (const [a, b, c] of tris) {
-            const va = verts[a];
-            const vb = verts[b];
-            const vc = verts[c];
-            if (!va || !vb || !vc) continue;
-            posArr.push(va.x, va.y, va.z, vb.x, vb.y, vb.z, vc.x, vc.y, vc.z);
-            const pairs: Array<[number, number]> = [
-              [a, b],
-              [b, c],
-              [c, a],
-            ];
-            for (const [u, v] of pairs) {
-              const k = u < v ? `${u}_${v}` : `${v}_${u}`;
-              if (edgeSet.has(k)) continue;
-              edgeSet.add(k);
-              const vu = verts[u];
-              const vv = verts[v];
-              wireArr.push(vu.x, vu.y, vu.z, vv.x, vv.y, vv.z);
-            }
-          }
-
-          const slotGroup = new THREE.Group();
-          const g = new THREE.BufferGeometry();
-          g.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
-          g.computeVertexNormals();
-          slotGroup.add(new THREE.Mesh(g, ref3dMat));
-
-          const wg = new THREE.BufferGeometry();
-          wg.setAttribute('position', new THREE.Float32BufferAttribute(wireArr, 3));
-          slotGroup.add(new THREE.LineSegments(wg, ref3dWireMat));
-
-          const sc = (40.4 - -430.0) / Math.max(1, rMaxY - rMinY);
-          slotGroup.scale.setScalar(sc);
-          slotGroup.position.set(-220, -430.0 - rMinY * sc, -6.0 - avgZ * sc);
-
-          slotGroup.visible =
-            !threeRef.current || threeRef.current.activeRef3D === key;
-          ref3dGroup.add(slotGroup);
-          ref3dSlots[key] = { group: slotGroup, bounds };
-          if (threeRef.current) {
-            threeRef.current.requestRender();
-          }
-        })
-        .catch(() => {
-          // Reference 3D mesh is optional visual aid
-        });
-    };
-
-    ensureRef3DLoaded('ref650');
 
     // On-demand render scheduler with software-WebGL fence (per threejs/SKILL.md)
     let rafId = 0;
@@ -2060,6 +2121,12 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
       hairGroup.rotation.set(0, 0, 0);
       hairGroup.scale.set(1, 1, 1);
       hairGroup.updateMatrix();
+
+      mayaHairGroup.matrixAutoUpdate = true;
+      mayaHairGroup.position.set(0, 0, 0);
+      mayaHairGroup.rotation.set(0, 0, 0);
+      mayaHairGroup.scale.set(1, 1, 1);
+      mayaHairGroup.updateMatrix();
 
       const hatPart = mageParts.hat;
       if (hatPart) {
@@ -2208,6 +2275,7 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
           applyPivotTransformToObject(eyesGroup, piv, curHeadYaw, curHeadPitch, curBreathY);
           applyPivotTransformToObject(animeFeaturesGroup, piv, curHeadYaw, curHeadPitch, curBreathY);
           applyPivotTransformToObject(hairGroup, piv, curHeadYaw, curHeadPitch, curBreathY);
+          applyPivotTransformToObject(mayaHairGroup, piv, curHeadYaw, curHeadPitch, curBreathY);
           const hatGpu = mageParts.hat;
           if (hatGpu && hatGpu.mesh.visible) {
             applyPivotTransformToObject(hatGpu.mesh, piv, curHeadYaw, curHeadPitch, curBreathY);
@@ -2273,15 +2341,31 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
         }
       }
 
-      // Step 3-State Shoulder / Bob Hair (works cleanly for both profiles!)
+      // Step Maya Redhead Long Wavy Hair secondary sway OR 3-State Shoulder Bob Hair
       const activeHair = hairStateRef.current;
-      if (activeHair.enabled && !isOrbiting) {
+      if (characterProfileRef.current === 'mayaRuiva' && activeHair.enabled && !isOrbiting) {
+        const mHair = mayaHairDataRef.current;
+        const mPosAttr = mayaHairMesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+        if (mHair && mPosAttr && mPosAttr.count === mHair.hairVertCount) {
+          const motionScale = activeHair.motionAmount * waveOut.hairWaveFactor;
+          if (motionScale > 0.005) {
+            const hairIntervalMs = isSoftGl ? 105 : fpsIntervalMs;
+            if (now - lastHairStepTime >= hairIntervalMs) {
+              lastHairStepTime = now;
+              stepMayaRedheadHair(mHair, waveClockSec, motionScale);
+              (mPosAttr.array as Float32Array).set(mHair.hairPos);
+              mPosAttr.needsUpdate = true;
+              needsRender = true;
+            }
+            keepRunning = true;
+            idleDelayMs = isSoftGl ? 95 : Math.max(24, fpsIntervalMs - 4);
+          }
+        }
+      } else if (characterProfileRef.current === 'magaAstral' && activeHair.enabled && !isOrbiting) {
         const hatCurrentlyOn =
-          characterProfileRef.current === 'magaAstral'
-            ? dockTabRef.current === 'hair'
-              ? mageOutfitRef.current.hatEnabled
-              : mageOutfitRef.current.enabled && mageOutfitRef.current.hatEnabled
-            : false;
+          dockTabRef.current === 'hair'
+            ? mageOutfitRef.current.hatEnabled
+            : mageOutfitRef.current.enabled && mageOutfitRef.current.hatEnabled;
         const hairTransitioning =
           hatCurrentlyOn !== hairCtx.lastHatActive ||
           hairCtx.unfluffTimer > 0 ||
@@ -2471,6 +2555,22 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
       hairGpu,
       hairMat,
       hairWireMat,
+      mayaEyeTex,
+      mayaHairGroup,
+      mayaHairMesh,
+      mayaHairOutlineMesh,
+      mayaHairWireLines,
+      mayaClipMesh,
+      mayaOutfitGroup,
+      mayaFabricMesh,
+      mayaFabricOutlineMesh,
+      mayaLeatherMesh,
+      mayaLeatherOutlineMesh,
+      mayaMetalMesh,
+      mayaHairMat,
+      mayaFabricMat,
+      mayaLeatherMat,
+      mayaBrassMat,
       guideHeadMat,
       hairLastColorSig: '',
       grid,
@@ -2503,12 +2603,6 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
       neckPivot: [0, -39, -5],
       resetDynamicLookPose,
       refPlane,
-      ref3dGroup,
-      ref3dMat,
-      ref3dWireMat,
-      ref3dSlots,
-      ensureRef3DLoaded,
-      activeRef3D: 'ref650',
       animeSkinMat,
       clayMat,
       zoneMat,
@@ -2562,13 +2656,6 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
       rigJointMat.dispose();
       rigBoneGeom.dispose();
       rigBoneMat.dispose();
-      ref3dGroup.traverse((obj) => {
-        if (obj instanceof THREE.Mesh || obj instanceof THREE.LineSegments) {
-          obj.geometry.dispose();
-        }
-      });
-      ref3dMat.dispose();
-      ref3dWireMat.dispose();
       grid.geometry.dispose();
       if (Array.isArray(grid.material)) grid.material.forEach((m) => m.dispose());
       else grid.material.dispose();
@@ -2628,6 +2715,17 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
       hairWireGeo.dispose();
       hairMat.dispose();
       hairWireMat.dispose();
+      mayaEyeTex.dispose();
+      mayaHairMesh.geometry.dispose();
+      mayaHairWireLines.geometry.dispose();
+      mayaClipMesh.geometry.dispose();
+      mayaFabricMesh.geometry.dispose();
+      mayaLeatherMesh.geometry.dispose();
+      mayaMetalMesh.geometry.dispose();
+      mayaHairMat.dispose();
+      mayaFabricMat.dispose();
+      mayaLeatherMat.dispose();
+      mayaBrassMat.dispose();
       guideHeadMat.dispose();
       hairBenchGrid.geometry.dispose();
       if (Array.isArray(hairBenchGrid.material)) hairBenchGrid.material.forEach((m) => m.dispose());
@@ -2671,14 +2769,26 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
     if (!open || !t) return;
 
     const isPreviewMode = characterProfile === 'urbanExplorer';
-    const isHairBench = !isPreviewMode && dockTab === 'hair';
+    const isMayaMode = characterProfile === 'mayaRuiva';
+    const isHairBench = !isPreviewMode && !isMayaMode && dockTab === 'hair';
     const showBodyOnBench = !isPreviewMode && (!isHairBench || wigViewMode === 'character');
     const showGuideHeadOnBench = !isPreviewMode && isHairBench && wigViewMode === 'guideHead';
+
+    // Neutral light studio background for Maya (per prompt) vs dark studio for other profiles
+    const wantBgHex = isMayaMode ? 0xf2ede4 : 0x0c1322;
+    if (!(t.scene.background instanceof THREE.Color) || t.scene.background.getHex() !== wantBgHex) {
+      t.scene.background = new THREE.Color(wantBgHex);
+    }
+    t.outlineMat.color.setHex(isMayaMode ? 0x3a241e : 0x45283a);
 
     // Reset dynamic look matrices cleanly before refreshing geometry
     t.resetDynamicLookPose();
 
-    const wantEyeTex = isPreviewMode ? t.urbanEyeTex : t.eyeTex;
+    const wantEyeTex = isPreviewMode
+      ? t.urbanEyeTex
+      : isMayaMode
+      ? t.mayaEyeTex
+      : t.eyeTex;
     if (t.eyeMat.map !== wantEyeTex) {
       t.eyeMat.map = wantEyeTex;
       t.eyeMat.needsUpdate = true;
@@ -2693,6 +2803,8 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
       t.eyesGroup.visible = false;
       t.mageOutfitGroup.visible = false;
       t.hairGroup.visible = false;
+      t.mayaHairGroup.visible = false;
+      t.mayaOutfitGroup.visible = false;
       t.hairBenchGroup.visible = false;
       t.rigOverlayGroup.visible = false;
       t.headPivotCache = null;
@@ -2770,13 +2882,14 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
     } else {
       t.grayPreviewGroup.visible = false;
 
-      // 1. Update sculpted head geometry + subtle inverted-hull anime silhouette outline
+      // 1. Update sculpted head geometry + subtle inverted-hull anime/Fortiche silhouette outline
       const { mainGeom, outlineGeom } = buildHeadBufferGeometry(
         headData,
         shading,
         params.blushStrength,
         showGuideHeadOnBench,
-        mirrorHalfMode && !showGuideHeadOnBench
+        mirrorHalfMode && !showGuideHeadOnBench,
+        isMayaMode ? computeMayaSkinVertexColor : computeAnimeSkinVertexColor
       );
       t.headMesh.geometry.dispose();
       t.headMesh.geometry = mainGeom;
@@ -2926,31 +3039,7 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
       syncSkeletonOverlayGPU(skeletonSnap, t.rigJointMesh, t.rigBoneLines);
     }
 
-    // 7. Reference mode: 3D mannequin OR 3-View Simultaneous Orthographic Cage OR 2D sheet OR Off
-    const showing3d = !isPreviewMode && !isHairBench && isRef3DMode(refMode);
-    t.ref3dGroup.visible = showing3d;
-    t.ref3dMat.opacity = refOpacity;
-    t.ref3dWireMat.opacity = Math.min(0.65, refOpacity * 0.52);
-    if (showing3d) {
-      t.activeRef3D = refMode;
-      t.ensureRef3DLoaded(refMode);
-      (['ref650', 'refAnime', 'ref1650'] as Ref3DKey[]).forEach((k) => {
-        const slot = t.ref3dSlots[k];
-        if (!slot) return;
-        slot.group.visible = k === refMode;
-        if (k === refMode && step >= 13) {
-          const sc = (crownTopY - floorBaseY) / Math.max(1, slot.bounds.maxY - slot.bounds.minY);
-          slot.group.scale.setScalar(sc);
-          slot.group.position.set(
-            -220,
-            floorBaseY - slot.bounds.minY * sc,
-            -6.0 - slot.bounds.avgZ * sc
-          );
-        }
-      });
-    }
-
-    // 7b. 3-View Simultaneous Orthographic Projection Cage (Front, Side 90°, Back Gray Clay PNGs — Maga mode only)
+    // 7. Reference mode: 3-View Orthographic Cage OR 2D sheet OR Off (zero ready-made 3D base meshes!)
     const showingCage = !isPreviewMode && !isHairBench && refMode === 'cage3d';
     t.orthoCageGroup.visible = showingCage;
     if (showingCage) {
@@ -2977,8 +3066,128 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
       t.refPlane.scale.set(1, 1, 1);
     }
 
-    // 8 & 9. Maga (Salva) Adaptive Outfit & 3-State Shoulder Wig
-    if (!isPreviewMode) {
+    // 8 & 9. Maya Redhead Long Wavy Half-Up Hair & Urban Outfit OR Maga Outfit & Bob Wig
+    if (isMayaMode) {
+      t.mageOutfitGroup.visible = false;
+      t.hairGroup.visible = false;
+
+      // Sync Maya's custom long wavy copper-red half-up ponytail hair + brass barrette
+      const hVis = hairState.enabled && step >= 6 && Boolean(mayaHairData);
+      t.mayaHairGroup.visible = hVis;
+      if (hVis && mayaHairData) {
+        const hg = new THREE.BufferGeometry();
+        const posAttr = new THREE.BufferAttribute(new Float32Array(mayaHairData.hairPos), 3);
+        posAttr.setUsage(THREE.DynamicDrawUsage);
+        hg.setAttribute('position', posAttr);
+        hg.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(mayaHairData.hairNorms), 3));
+        const colLinear = new Float32Array(mayaHairData.hairColors.length);
+        for (let v = 0; v < mayaHairData.hairVertCount; v++) {
+          const i3 = v * 3;
+          _tmpOutfitColor.setRGB(
+            mayaHairData.hairColors[i3],
+            mayaHairData.hairColors[i3 + 1],
+            mayaHairData.hairColors[i3 + 2],
+            THREE.SRGBColorSpace
+          );
+          colLinear[i3] = _tmpOutfitColor.r;
+          colLinear[i3 + 1] = _tmpOutfitColor.g;
+          colLinear[i3 + 2] = _tmpOutfitColor.b;
+        }
+        hg.setAttribute('color', new THREE.BufferAttribute(colLinear, 3));
+        hg.setIndex(new THREE.BufferAttribute(mayaHairData.hairIndices, 1));
+        t.mayaHairMesh.geometry.dispose();
+        t.mayaHairMesh.geometry = hg;
+        t.mayaHairOutlineMesh.geometry = hg;
+        t.mayaHairOutlineMesh.visible = showOutline && shading === 'anime';
+
+        const hwg = new THREE.BufferGeometry();
+        hwg.setAttribute('position', posAttr);
+        hwg.setIndex(new THREE.BufferAttribute(mayaHairData.hairWireIndices, 1));
+        t.mayaHairWireLines.geometry.dispose();
+        t.mayaHairWireLines.geometry = hwg;
+        t.mayaHairWireLines.visible = showHairWire || showOutfitWire;
+
+        const cg = new THREE.BufferGeometry();
+        cg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(mayaHairData.clipPos), 3));
+        cg.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(mayaHairData.clipNorms), 3));
+        const clipColLin = new Float32Array(mayaHairData.clipColors.length);
+        for (let v = 0; v < mayaHairData.clipColors.length; v += 3) {
+          _tmpOutfitColor.setRGB(
+            mayaHairData.clipColors[v],
+            mayaHairData.clipColors[v + 1],
+            mayaHairData.clipColors[v + 2],
+            THREE.SRGBColorSpace
+          );
+          clipColLin[v] = _tmpOutfitColor.r;
+          clipColLin[v + 1] = _tmpOutfitColor.g;
+          clipColLin[v + 2] = _tmpOutfitColor.b;
+        }
+        cg.setAttribute('color', new THREE.BufferAttribute(clipColLin, 3));
+        cg.setIndex(new THREE.BufferAttribute(mayaHairData.clipIndices, 1));
+        t.mayaClipMesh.geometry.dispose();
+        t.mayaClipMesh.geometry = cg;
+      }
+
+      // Sync Maya's custom Urban Adventurer Outfit (Moss Jacket, Cream Tank, Charcoal Cargo, Leather Belt & Boots, Brass Buckle)
+      const oVis = showMayaOutfit && step >= 16 && Boolean(mayaOutfitData);
+      t.mayaOutfitGroup.visible = oVis;
+      if (oVis && mayaOutfitData) {
+        const buildColoredGeo = (
+          pos: Float32Array,
+          norms: Float32Array,
+          cols: Float32Array,
+          indices: Uint32Array
+        ) => {
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+          g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(norms), 3));
+          const lin = new Float32Array(cols.length);
+          for (let i = 0; i < cols.length; i += 3) {
+            _tmpOutfitColor.setRGB(cols[i], cols[i + 1], cols[i + 2], THREE.SRGBColorSpace);
+            lin[i] = _tmpOutfitColor.r;
+            lin[i + 1] = _tmpOutfitColor.g;
+            lin[i + 2] = _tmpOutfitColor.b;
+          }
+          g.setAttribute('color', new THREE.BufferAttribute(lin, 3));
+          g.setIndex(new THREE.BufferAttribute(indices, 1));
+          return g;
+        };
+
+        const fg = buildColoredGeo(
+          mayaOutfitData.fabricPos,
+          mayaOutfitData.fabricNorms,
+          mayaOutfitData.fabricColors,
+          mayaOutfitData.fabricIndices
+        );
+        t.mayaFabricMesh.geometry.dispose();
+        t.mayaFabricMesh.geometry = fg;
+        t.mayaFabricOutlineMesh.geometry = fg;
+        t.mayaFabricOutlineMesh.visible = showOutline && shading === 'anime';
+
+        const lg = buildColoredGeo(
+          mayaOutfitData.leatherPos,
+          mayaOutfitData.leatherNorms,
+          mayaOutfitData.leatherColors,
+          mayaOutfitData.leatherIndices
+        );
+        t.mayaLeatherMesh.geometry.dispose();
+        t.mayaLeatherMesh.geometry = lg;
+        t.mayaLeatherOutlineMesh.geometry = lg;
+        t.mayaLeatherOutlineMesh.visible = showOutline && shading === 'anime';
+
+        const mg = buildColoredGeo(
+          mayaOutfitData.metalPos,
+          mayaOutfitData.metalNorms,
+          mayaOutfitData.metalColors,
+          mayaOutfitData.metalIndices
+        );
+        t.mayaMetalMesh.geometry.dispose();
+        t.mayaMetalMesh.geometry = mg;
+      }
+    } else if (!isPreviewMode) {
+      t.mayaHairGroup.visible = false;
+      t.mayaOutfitGroup.visible = false;
+
       const outfit = updateProceduralMageOutfit(t.mageOutfitCtx, headData, params, step, mageOutfit);
       const mPal = MAGE_OUTFIT_PALETTES[mageOutfit.color] || MAGE_OUTFIT_PALETTES.ametista;
       t.mageInnerMat.color.setRGB(
@@ -3082,6 +3291,9 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
     showPreviewLandmarks3D,
     headData,
     animeFinish,
+    mayaHairData,
+    mayaOutfitData,
+    showMayaOutfit,
     skeletonSnap,
     params,
     shading,
@@ -3223,18 +3435,33 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
         setMageOutfit((prev) => ({ ...prev, enabled: false }));
         const cx = showLandmarkerPanel ? -46 : 0;
         animateCameraTo([22, 10, 355], [cx, 4, 0]);
+      } else if (next === 'mayaRuiva') {
+        setShowWire(false);
+        setShowHairWire(false);
+        setRefMode('off');
+        setParams({ ...MAYA_DEFAULT_PARAMS });
+        setShowMayaOutfit(true);
+        setHairState((prev) => ({ ...prev, enabled: true, motionAmount: 0.55 }));
+        animateCameraTo([170, -195, 900], [0, -215, 0]);
       } else {
         setShowWire(false);
+        setShowHairWire(false);
         setRefMode('off');
-        setParams(DEFAULT_HEAD_PARAMS);
-        setMageOutfit((prev) => ({ ...prev, enabled: true }));
+        setParams({
+          ...DEFAULT_HEAD_PARAMS,
+          leftArmRaise: -0.42,
+          rightArmRaise: -0.42,
+          leftElbowBend: 0.08,
+          rightElbowBend: 0.08,
+        });
+        setMageOutfit((prev) => ({ ...prev, enabled: false }));
         setHairState((prev) => ({
           ...prev,
           enabled: true,
           color: 'astral',
           style: 'shoulder',
         }));
-        animateCameraTo([0, -238, 1140], [0, -252, 0]);
+        animateCameraTo([175, -185, 860], [0, -210, 0]);
       }
     },
     [animateCameraTo, showLandmarkerPanel]
@@ -3441,25 +3668,29 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
 
       {/* Minimal Top-Left Title + Character Selector (NO backdrop-blur over WebGL!) */}
       <div className="pointer-events-auto fixed top-3 left-3 z-20 flex items-center gap-2.5 rounded-xl bg-[#0e1729]/95 border border-slate-700/70 px-3 py-2 shadow-lg">
-        <div className="flex items-center justify-center w-7 h-7 rounded-lg bg-indigo-600/90 text-white shrink-0">
+        <div
+          className={`flex items-center justify-center w-7 h-7 rounded-lg text-white shrink-0 ${
+            characterProfile === 'mayaRuiva' ? 'bg-orange-600/95' : 'bg-indigo-600/90'
+          }`}
+        >
           <Sparkles className="w-4 h-4" />
         </div>
         <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <span className="text-xs font-bold tracking-tight text-white">
               Engine 0→3D
             </span>
             <div className="flex items-center gap-0.5 rounded-md bg-slate-900 border border-slate-700 p-0.5">
               <button
                 type="button"
-                onClick={() => switchCharacterProfile('urbanExplorer')}
+                onClick={() => switchCharacterProfile('mayaRuiva')}
                 className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
-                  characterProfile === 'urbanExplorer'
-                    ? 'bg-emerald-600 text-white'
+                  characterProfile === 'mayaRuiva'
+                    ? 'bg-orange-600 text-white'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Pintura 3D 0→1
+                Maya Ruiva
               </button>
               <button
                 type="button"
@@ -3470,22 +3701,96 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Maga (Salva)
+                Base 0→3D
+              </button>
+              <button
+                type="button"
+                onClick={() => switchCharacterProfile('urbanExplorer')}
+                className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                  characterProfile === 'urbanExplorer'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Pintura 3D
               </button>
             </div>
+            {characterProfile === 'mayaRuiva' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowMayaOutfit((v) => !v)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold border cursor-pointer ${
+                    showMayaOutfit
+                      ? 'bg-emerald-900/80 text-emerald-200 border-emerald-600/70'
+                      : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-white'
+                  }`}
+                >
+                  {showMayaOutfit ? 'Roupa ON' : 'Roupa OFF'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowPromptModal((v) => !v)}
+                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-900/70 text-amber-200 border border-amber-600/70 hover:bg-amber-800 cursor-pointer"
+                >
+                  <FileText className="w-3 h-3" />
+                  Prompt Salvo
+                </button>
+              </>
+            )}
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 border border-slate-700">
               {characterProfile === 'urbanExplorer'
                 ? `${previewStep}/${MAX_PREVIEW_STEP}`
                 : `${step}/${MAX_BUILD_STEP}`}
             </span>
           </div>
-          <p className="text-[11px] text-slate-400 truncate max-w-[330px]">
-            {characterProfile === 'urbanExplorer'
+          <p className="text-[11px] text-slate-400 truncate max-w-[360px]">
+            {characterProfile === 'mayaRuiva'
+              ? 'Maya — Ruiva Fortiche (rosto oval, olhos esmeralda, sardas, meio-rabo longo e figurino urbano)'
+              : characterProfile === 'urbanExplorer'
               ? `${activePreviewStepInfo.title} — ${activePreviewStepInfo.subtitle}`
               : saveNotice || `${activeStepInfo.title} — ${activeStepInfo.subtitle}`}
           </p>
         </div>
       </div>
+
+      {/* Saved Prompt Modal (for easy copy/reuse across engine comparisons) */}
+      {showPromptModal && (
+        <div className="pointer-events-auto fixed top-20 left-3 z-30 w-[min(420px,92vw)] rounded-xl bg-[#0e1729] border border-amber-600/60 shadow-2xl p-3.5 text-slate-100">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex items-center gap-1.5">
+              <FileText className="w-4 h-4 text-amber-400" />
+              <span className="text-xs font-bold text-amber-200">
+                Prompt Salvo — Maya Ruiva (Teste Comparativo)
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(MAYA_RUIVA_PROMPT_TEXT).catch(() => {});
+                  setCopiedPrompt(true);
+                  window.setTimeout(() => setCopiedPrompt(false), 1800);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold bg-amber-600 hover:bg-amber-500 text-white cursor-pointer"
+              >
+                {copiedPrompt ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                {copiedPrompt ? 'Copiado!' : 'Copiar'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowPromptModal(false)}
+                className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          <pre className="whitespace-pre-wrap text-[11px] leading-relaxed text-slate-200 bg-slate-900/90 border border-slate-700/80 rounded-lg p-2.5 max-h-[52vh] overflow-y-auto font-sans">
+            {MAYA_RUIVA_PROMPT_TEXT}
+          </pre>
+        </div>
+      )}
 
       {/* Top-Right Compact Camera Presets + Export + Exit to Full Studio */}
       <div className="pointer-events-auto fixed top-3 right-3 z-20 flex items-center gap-1.5">
@@ -3615,10 +3920,7 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
             <>
               <button
                 type="button"
-                onClick={() => {
-                  const cx = isRef3DMode(refMode) ? -42 : 0;
-                  animateCameraTo([cx, -238, isRef3DMode(refMode) ? 1160 : 1140], [cx, -252, 0]);
-                }}
+                onClick={() => animateCameraTo([0, -210, 960], [0, -210, 0])}
                 className="px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
               >
                 Corpo Int.
@@ -3660,10 +3962,7 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  const cx = isRef3DMode(refMode) ? -60 : 0;
-                  animateCameraTo([cx + 48, -285, isRef3DMode(refMode) ? 500 : 420], [cx, -295, 0]);
-                }}
+                onClick={() => animateCameraTo([48, -285, 420], [0, -295, 0])}
                 className="px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
               >
                 Pernas
@@ -3677,10 +3976,7 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  const cx = isRef3DMode(refMode) ? -42 : 0;
-                  animateCameraTo([cx, -172, isRef3DMode(refMode) ? -920 : -860], [cx, -190, 0]);
-                }}
+                onClick={() => animateCameraTo([0, -172, -860], [0, -190, 0])}
                 className="px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-300 hover:bg-slate-800 hover:text-white cursor-pointer"
               >
                 Costas
@@ -4769,7 +5065,7 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
 
                   <div className="flex items-center gap-1">
                     <ImageIcon className="w-3.5 h-3.5 text-slate-400 mr-0.5" />
-                    {(['cage3d', 'ref650', 'refAnime', 'ref1650', 'side', 'off'] as RefPlaneMode[]).map(
+                    {(['cage3d', 'side', 'off'] as RefPlaneMode[]).map(
                       (mode) => (
                         <button
                           key={mode}
@@ -4778,8 +5074,6 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
                             setRefMode(mode);
                             if (mode === 'cage3d') {
                               animateCameraTo([180, -145, 980], [0, -165, 0]);
-                            } else if (isRef3DMode(mode)) {
-                              animateCameraTo([-58, -155, 1140], [-58, -142, 0]);
                             }
                           }}
                           className={`px-2 py-1 rounded-md font-semibold cursor-pointer ${
@@ -4789,13 +5083,7 @@ export const ProceduralHeadMiniStudio: React.FC<ProceduralHeadMiniStudioProps> =
                           }`}
                         >
                           {mode === 'cage3d'
-                            ? '3 Vistas 3D'
-                            : mode === 'ref650'
-                            ? 'Ref 650v'
-                            : mode === 'refAnime'
-                            ? 'Ref Anime'
-                            : mode === 'ref1650'
-                            ? 'Ref 1650v'
+                            ? '3 Vistas 2D'
                             : mode === 'side'
                             ? 'Ref 2D'
                             : 'Sem Ref'}

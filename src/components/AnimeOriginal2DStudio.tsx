@@ -438,7 +438,7 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
     });
   }, [activeStage, getActiveHandle]);
 
-  // Apply expression preset uniformly across all 5 characters
+  // Apply expression preset uniformly across all characters
   const applyExpressionPreset = useCallback((preset: UnifiedExpressionPreset) => {
     setRig((prev) => {
       if (preset === 'serio') {

@@ -59,7 +59,7 @@ export const DEFAULT_UNIFIED_RIG: UnifiedRigState = {
   poseScrub: 0.25,
   armPose: 0,
   fingerCurl: 0,
-  smile: 0.15,
+  smile: 0.12,
   mouthOpen: 0,
   blink: 0,
   eyeGazeX: 0,

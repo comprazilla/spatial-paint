@@ -2,6 +2,11 @@
 
 Este repositório contém o **Female Base Studio V2**, um estúdio interativo 3D/2D estilizado (inspiração *Arcane / Fortiche* e ilustração 2D com contorno) baseado em uma malha anatômica estrutural real (`Arcane-Base-V2-RealMesh`, 1.650 vértices espelhados na base, refinada com subdivisão seletiva sem T-junctions e retopologia híbrida Quads + Triângulos).
 
+> **PASSO 1 OBRIGATÓRIO (ANTES DE ESCREVER QUALQUER CÓDIGO DE PERSONAGEM OU MALHA):**
+> 0. **PRIMEIRA AÇÃO OBRIGATÓRIA:** Ler e executar `node scripts/verify-no-burla.mjs` **ANTES** de criar ou alterar qualquer arquivo de geometria.
+>    - O `verify-no-burla.mjs` varre **automaticamente** TODOS os arquivos novos em `src/engine/` e `*Stage.tsx` / `*Viewport.tsx`, com **trava estrutural** que bloqueia (mesmo se a função for renomeada!): anéis/tubos trigonométricos empilhados (`2*PI` + `sin`/`cos` em grade linha-a-linha), cabeça/corpo em grade polar UV-Sphere (`phi`/`theta`), balão inflado de recorte 2D (`sqrt(1 - u*u)`), primitivas prontas e reuso da malha `1650v`.
+>    - **TRAVA PÓS-CONSTRUÇÃO (NUNCA MOSTRAR VIOLAÇÃO AO USUÁRIO):** Depois de gerar, executar obrigatoriamente `node scripts/verify-no-burla.mjs` e checar a topologia/wireframe. Se disparar qualquer bloqueio ou aparecer tubo/anel empilhado/grade esférica, **ABORTAR E DESCARTAR imediatamente — NUNCA mostrar esse resultado ao usuário.**
+>
 > **LEITURA OBRIGATÓRIA ANTES DE ALTERAR QUALQUER CÓDIGO:**
 > 1. `docs/01_MESH_CONSTRUCTION_AND_ANATOMY_RULES.md` — **Regras inegociáveis de modelagem/polígonos** (base mínima de qualidade atual, proibição de tubos/cilindros repetidos e atalhos com esferas/bolas, encaixe anatômico real de polígonos).
 > 2. `docs/02_HYBRID_RENDERING_AND_HAIR_2D_SKILL.md` — **Pipeline Híbrido WebGL + Canvas 2D + Engine de Cabelo 2D (`StudioHair2D`)**.

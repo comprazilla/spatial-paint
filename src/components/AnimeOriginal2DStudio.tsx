@@ -1,34 +1,34 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Box,
-  Camera,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
-  Columns3,
-  Crosshair,
   Download,
   Eye,
   EyeOff,
   Grid,
   Image as ImageIcon,
   Layers,
-  LayoutGrid,
-  Maximize2,
   Moon,
-  Move,
-  Package,
-  PenTool,
+  Pause,
+  Play,
   RotateCcw,
   RotateCw,
+  Scissors,
+  Sliders,
   Sparkles,
   Sun,
+  Upload,
+  User,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import {
   DEFAULT_GENSHIN_2D_LAYERS,
-  GENSHIN_2D_LAYERS,
   type Genshin2DLayerId,
-  type Genshin2DViewMode,
 } from '../engine/genshin2dPainter';
 import {
   GENSHIN_PROP_OPTIONS,
@@ -36,6 +36,30 @@ import {
   type GenshinCharacterVariant,
   type StudioPropId,
 } from '../engine/genshinCharacterSpec';
+import { DEFAULT_ASTRAL_CAPE_LAYER } from '../engine/astralCapeLayer';
+import { DEFAULT_CLOTHING_LAYER } from '../engine/clothLayer';
+import { DEFAULT_MORPHS, DEFAULT_SKIN_LAYER } from '../engine/deform';
+import { DEFAULT_HAIR_LAYER, HAIR_PALETTES } from '../engine/hairLayer';
+import { DEFAULT_MAGE_OUTFIT_LAYER } from '../engine/mageOutfitLayer';
+import { DEFAULT_SHORTS_LAYER } from '../engine/shortsLayer';
+import type {
+  AstralCapeLayerState,
+  ClothingLayerState,
+  HairColorId,
+  HairLayerState,
+  HairStyleId,
+  IsolationPart,
+  MageOutfitLayerState,
+  MorphState,
+  ShortsLayerState,
+  SkinLayerState,
+} from '../engine/types';
+import { BasketballPlayer3DStage } from './BasketballPlayer3DStage';
+import {
+  EngineZeroBuilderStage,
+  type EngineZeroBasePreset,
+  type EngineZeroBuilderHandle,
+} from './EngineZeroBuilderStage';
 import {
   GenshinHollowFront3DViewport,
   type Genshin3DViewportActions,
@@ -43,38 +67,30 @@ import {
   type Hollow3DFocusPreset,
   type PropTransformMode,
 } from './GenshinHollowFront3DViewport';
-import genshinFrontImg from '../assets/images/genshin_vpose_palms_back_1796605230548.jpg';
 import { MayaFrontPaintGPUStage } from './MayaFrontPaintGPUStage';
 import { SoraAnimeV1Stage } from './SoraAnimeV1Stage';
-import { BasketballPlayer3DStage } from './BasketballPlayer3DStage';
-
-type FocusPreset = Hollow3DFocusPreset;
-
-const ORBIT_3D_OPTIONS: Array<{
-  id: Hollow3DCameraOrbitPreset;
-  label: string;
-}> = [
-  { id: 'front0', label: 'Frente 0°' },
-  { id: 'fatia8_45', label: 'Fatia de 8 (45°)' },
-  { id: 'side90', label: 'Lateral 90°' },
-  { id: 'quarterBack135', label: '3/4 Costas 135°' },
-  { id: 'back180', label: 'Costas 180°' },
-  { id: 'turnaround3', label: '3 Vistas (GPU)' },
-];
-
-const FOCUS_PRESETS: Record<FocusPreset, { label: string }> = {
-  full: { label: 'Personagem Completa' },
-  face: { label: 'Rosto (Zoom)' },
-  wig: { label: 'Cabelo / Peruca 3D' },
-  outfit: { label: 'Tronco & Roupa' },
-  hands: { label: 'Braços & Mãos V' },
-  feet: { label: 'Pernas & Pés' },
-};
+import { FpsCounterBadge } from './FpsCounterBadge';
+import {
+  DEFAULT_UNIFIED_LIGHTING,
+  DEFAULT_UNIFIED_RIG,
+  type EngineStageId,
+  type EngineWorkflowStep,
+  type UnifiedActionId,
+  type UnifiedCameraAngle,
+  type UnifiedExpressionPreset,
+  type UnifiedFocusId,
+  type UnifiedLightingState,
+  type UnifiedRigState,
+  type UnifiedStageHandle,
+  type UnifiedStyleMode,
+} from './unifiedEngineTypes';
 
 export interface AnimeOriginal2DLaunchConfig {
   token: number;
+  stage?: EngineStageId;
+  step?: EngineWorkflowStep;
   characterVariant?: GenshinCharacterVariant;
-  focus?: FocusPreset;
+  focus?: Hollow3DFocusPreset;
   parkHairAside?: boolean;
   parkClothesAside?: boolean;
   showLandmarks?: boolean;
@@ -88,6 +104,102 @@ export interface AnimeOriginal2DStudioProps {
   onCharacterVariantChange?: (variant: GenshinCharacterVariant) => void;
 }
 
+const STAGE_TABS: Array<{ id: EngineStageId; label: string; short: string }> = [
+  { id: 'basketball', label: 'Basquete V3', short: 'Basquete' },
+  { id: 'sora', label: 'Sora Anime', short: 'Sora' },
+  { id: 'maya', label: 'Maya V1', short: 'Maya' },
+  { id: 'indigo', label: 'Índigo 360°', short: 'Índigo' },
+  { id: 'engine0', label: 'Engine 0 Builder', short: 'Engine 0' },
+];
+
+const STYLE_MODES: Array<{ id: UnifiedStyleMode; label: string }> = [
+  { id: 'pintado', label: 'Pintado' },
+  { id: 'argila', label: 'Argila' },
+  { id: 'zonas', label: 'Zonas' },
+  { id: 'normal', label: 'Normal' },
+];
+
+const EXPRESSION_PRESETS: Array<{ id: UnifiedExpressionPreset; label: string }> = [
+  { id: 'serio', label: 'Sério' },
+  { id: 'sorrir', label: 'Sorrir (+Olhos)' },
+  { id: 'falando', label: 'Falando (3D)' },
+  { id: 'piscar', label: 'Piscar' },
+];
+
+const ACTION_PRESETS: Array<{ id: UnifiedActionId; label: string }> = [
+  { id: 'idle', label: 'Repouso' },
+  { id: 'walk', label: 'Andar' },
+  { id: 'jump', label: 'Pular' },
+  { id: 'sit', label: 'Sentar' },
+  { id: 'clapFront', label: 'Mãos Unidas' },
+  { id: 'armsUp', label: 'Posição Y' },
+];
+
+const ENGINE0_BASE_PRESETS: Array<{ id: EngineZeroBasePreset; label: string }> = [
+  { id: 'base1650', label: '1650v' },
+  { id: 'base1100', label: '1100v' },
+  { id: 'base650', label: '650v' },
+  { id: 'child650', label: 'Infantil' },
+  { id: 'astralMage', label: 'Maga' },
+];
+
+const ENGINE0_ISOLATION_OPTIONS: Array<{ id: IsolationPart; label: string }> = [
+  { id: 'full', label: 'Inteiro' },
+  { id: 'head', label: 'Rosto' },
+  { id: 'hands', label: 'Mãos' },
+  { id: 'arms', label: 'Braços' },
+  { id: 'legs', label: 'Pernas' },
+  { id: 'feet', label: 'Pés' },
+];
+
+const HAIR_STYLE_OPTIONS: Array<{ id: HairStyleId; label: string }> = [
+  { id: 'medio', label: 'Médio' },
+  { id: 'curto', label: 'Curto' },
+  { id: 'longo', label: 'Longo' },
+  { id: 'rabo', label: 'Rabo' },
+  { id: 'afro', label: 'Afro' },
+  { id: 'chanel2k', label: 'Chanel' },
+];
+
+const HAIR_COLOR_OPTIONS: Array<{ id: HairColorId; label: string }> = [
+  { id: 'castanho', label: 'Castanho' },
+  { id: 'preto', label: 'Preto' },
+  { id: 'ruivo', label: 'Ruivo' },
+  { id: 'loiro', label: 'Loiro' },
+  { id: 'azul', label: 'Azul' },
+  { id: 'platinado', label: 'Platinado' },
+];
+
+const ENGINE0_FACE_MORPHS: Array<{
+  key: keyof MorphState;
+  label: string;
+  min: number;
+  max: number;
+}> = [
+  { key: 'chinHeight', label: 'Altura / Afinar Queixo', min: 0.72, max: 1.28 },
+  { key: 'jawWidth', label: 'Largura da Mandíbula', min: 0.72, max: 1.28 },
+  { key: 'cheekVolume', label: 'Volume da Bochecha', min: 0.72, max: 1.28 },
+  { key: 'eyeSize', label: 'Tamanho dos Olhos', min: 0.78, max: 1.28 },
+  { key: 'browArch', label: 'Arco da Sobrancelha', min: 0.72, max: 1.28 },
+];
+
+const ENGINE0_BODY_MORPHS: Array<{
+  key: keyof MorphState;
+  label: string;
+  min: number;
+  max: number;
+}> = [
+  { key: 'head', label: 'Cabeça (Escala)', min: 0.82, max: 1.24 },
+  { key: 'shoulders', label: 'Ombros', min: 0.78, max: 1.28 },
+  { key: 'bust', label: 'Busto', min: 0.72, max: 1.38 },
+  { key: 'armWidth', label: 'Largura dos Braços', min: 0.74, max: 1.32 },
+  { key: 'waist', label: 'Cintura', min: 0.72, max: 1.32 },
+  { key: 'belly', label: 'Barriga', min: 0.76, max: 1.36 },
+  { key: 'hips', label: 'Quadril', min: 0.78, max: 1.34 },
+  { key: 'thighs', label: 'Coxas', min: 0.76, max: 1.34 },
+  { key: 'calves', label: 'Panturrilha', min: 0.74, max: 1.34 },
+];
+
 export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
   open,
   onClose,
@@ -95,969 +207,1833 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
   launchConfig,
   onCharacterVariantChange,
 }) => {
-  const webglCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const viewportActionsRef = useRef<Genshin3DViewportActions | null>(null);
-
-  const [characterVariant, setCharacterVariant] = useState<GenshinCharacterVariant>(
-    () => launchConfig?.characterVariant ?? 'blue_genshin'
-  );
-  const [activeStage, setActiveStage] = useState<'basketball' | 'sora' | 'maya' | 'indigo'>(() =>
-    launchConfig?.characterVariant ? 'indigo' : 'basketball'
-  );
-  const [tab, setTab] = useState<Genshin2DViewMode>('painted');
-  const [orbitPreset3D, setOrbitPreset3D] = useState<Hollow3DCameraOrbitPreset>('fatia8_45');
-  const [lastSingleOrbitRef, setLastSingleOrbit] = useState<Hollow3DCameraOrbitPreset>('fatia8_45');
-  const [openShell3D, setOpenShell3D] = useState(false);
-  const [focus, setFocus] = useState<FocusPreset>('full');
+  // Unified stage + workflow navigation
+  const [activeStage, setActiveStage] = useState<EngineStageId>('basketball');
+  const [activeStep, setActiveStep] = useState<EngineWorkflowStep>('construcao');
   const [darkBg, setDarkBg] = useState(false);
+  const [styleMode, setStyleMode] = useState<UnifiedStyleMode>('pintado');
+  const [lighting, setLighting] = useState<UnifiedLightingState>(DEFAULT_UNIFIED_LIGHTING);
+  const [rig, setRig] = useState<UnifiedRigState>(DEFAULT_UNIFIED_RIG);
 
-  // Personagem Completa Montada por padrão (todos os 4 passos seguem disponíveis nos botões para inspeção!)
-  // 1. Imagem de referência no fundo no centro do canvas
-  const [showRefBackdrop, setShowRefBackdrop] = useState(false);
-  // 2. Roupa vestida na personagem (clique para separar ao lado no ar)
-  const [parkClothesAside, setParkClothesAside] = useState(false);
-  // 3. Cabelo 360° montado na cabeça (clique para separar estilo peruca no ar)
-  const [parkHairAside, setParkHairAside] = useState(false);
-  // 4. Overlay opcional de aberturas funcionais (olhos/boca)
-  const [showFaceLandmarker, setShowFaceLandmarker] = useState(false);
-
-  const [showWireframe3D, setShowWireframe3D] = useState(false);
-  const [explode3D, setExplode3D] = useState(0);
-
-  // Pose padrão original em V 100% intacta (zero distorção nos braços por padrão)
-  const [mouthOpen3D, setMouthOpen3D] = useState(0);
-  const [smile3D, setSmile3D] = useState(0);
-  const [blink3D, setBlink3D] = useState(0);
-  const [fingerCurl3D, setFingerCurl3D] = useState(0);
-  const [thumbPose3D, setThumbPose3D] = useState(0);
-  const [armRaise3D, setArmRaise3D] = useState(0);
-
-  const [activePropId, setActivePropId] = useState<StudioPropId>('none');
-  const [propTransformMode, setPropTransformMode] = useState<PropTransformMode>('off');
-  const [liveIdle3D, setLiveIdle3D] = useState(true);
-  const [showObjectsPanel, setShowObjectsPanel] = useState(false);
-
-  const [resetSignal3D, setResetSignal3D] = useState(0);
-  const [meshStats3D, setMeshStats3D] = useState<{
-    vertices: number;
-    triangles: number;
-    landmarks: number;
-  }>({
-    vertices: 0,
-    triangles: 0,
-    landmarks: 92,
-  });
-  const [showLayersPanel, setShowLayersPanel] = useState(false);
-  const [visibleLayers, setVisibleLayers] = useState<Record<Genshin2DLayerId, boolean>>({
-    ...DEFAULT_GENSHIN_2D_LAYERS,
-  });
+  // Shared visibility & dock state
+  const [showHair, setShowHair] = useState(true);
+  const [showOutfit, setShowOutfit] = useState(true);
+  const [hairBustOnly, setHairBustOnly] = useState(false);
+  const [showWireframe, setShowWireframe] = useState(false);
+  const [autoRotate, setAutoRotate] = useState(false);
+  const [activeAngle, setActiveAngle] = useState<UnifiedCameraAngle>('front');
+  const [activeFocus, setActiveFocus] = useState<UnifiedFocusId>('full');
+  const [showInspector, setShowInspector] = useState(true);
   const [dockCollapsed, setDockCollapsed] = useState(false);
-  const [showRefPip, setShowRefPip] = useState(false);
+  const [triangleCount, setTriangleCount] = useState(0);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
 
+  // Basketball V3 specific construction extras
+  const [showRef, setShowRef] = useState(true);
+  const [refCropFront, setRefCropFront] = useState(true);
+  const [tracingMode, setTracingMode] = useState<'behind' | 'overlay' | 'off'>('off');
+  const [tracingOpacity, setTracingOpacity] = useState(0.55);
+  const [tracingPanel, setTracingPanel] = useState<'front' | 'diag45'>('front');
+  const [showComparisonModal, setShowComparisonModal] = useState(false);
+
+  // Índigo 360° specific state
+  const [indigoVariant, setIndigoVariant] = useState<GenshinCharacterVariant>('blue_genshin');
+  const [indigoOrbitPreset, setIndigoOrbitPreset] = useState<Hollow3DCameraOrbitPreset>('front0');
+  const [indigoFocusPreset, setIndigoFocusPreset] = useState<Hollow3DFocusPreset>('full');
+  const [indigoResetSignal, setIndigoResetSignal] = useState(0);
+  const [indigoOpenShell, setIndigoOpenShell] = useState(false);
+  const [indigoShowRefBackdrop, setIndigoShowRefBackdrop] = useState(false);
+  const [indigoParkHairAside, setIndigoParkHairAside] = useState(false);
+  const [indigoParkClothesAside, setIndigoParkClothesAside] = useState(false);
+  const [indigoShowLandmarks, setIndigoShowLandmarks] = useState(false);
+  const [indigoExplode, setIndigoExplode] = useState(0);
+  const [indigoPropId, setIndigoPropId] = useState<StudioPropId>('none');
+  const [indigoPropMode, setIndigoPropMode] = useState<PropTransformMode>('off');
+  const [indigoVisibleLayers] = useState<Record<Genshin2DLayerId, boolean>>(
+    DEFAULT_GENSHIN_2D_LAYERS
+  );
+
+  // Engine 0 Builder specific state
+  const [e0BasePreset, setE0BasePreset] = useState<EngineZeroBasePreset>('base1650');
+  const [e0Isolation, setE0Isolation] = useState<IsolationPart>('full');
+  const [e0Morphs, setE0Morphs] = useState<MorphState>({ ...DEFAULT_MORPHS });
+  const [e0SkinLayer] = useState<SkinLayerState>({ ...DEFAULT_SKIN_LAYER });
+  const [e0HairLayer, setE0HairLayer] = useState<HairLayerState>({ ...DEFAULT_HAIR_LAYER });
+  const [e0ClothingLayer, setE0ClothingLayer] = useState<ClothingLayerState>({
+    ...DEFAULT_CLOTHING_LAYER,
+  });
+  const [e0ShortsLayer, setE0ShortsLayer] = useState<ShortsLayerState>({
+    ...DEFAULT_SHORTS_LAYER,
+  });
+  const [e0CapeLayer, setE0CapeLayer] = useState<AstralCapeLayerState>({
+    ...DEFAULT_ASTRAL_CAPE_LAYER,
+  });
+  const [e0MageOutfitLayer, setE0MageOutfitLayer] = useState<MageOutfitLayerState>({
+    ...DEFAULT_MAGE_OUTFIT_LAYER,
+  });
+
+  // Imperative refs to the currently mounted viewport
+  const unifiedStageRef = useRef<UnifiedStageHandle | null>(null);
+  const engineZeroRef = useRef<EngineZeroBuilderHandle | null>(null);
+  const indigoCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const indigoActionsRef = useRef<Genshin3DViewportActions | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Clear transient status toast after 3.5s
   useEffect(() => {
-    onCharacterVariantChange?.(characterVariant);
-  }, [characterVariant, onCharacterVariantChange]);
+    if (!statusNote) return;
+    const t = window.setTimeout(() => setStatusNote(null), 3500);
+    return () => window.clearTimeout(t);
+  }, [statusNote]);
 
-  const applyFocus = useCallback((preset: FocusPreset) => {
-    setFocus(preset);
-    setResetSignal3D((n) => n + 1);
-  }, []);
-
+  // Honor external launchConfig from Showroom / Character Catalog
   useEffect(() => {
-    if (!open || !launchConfig) return;
-    if (launchConfig.characterVariant) {
-      setCharacterVariant(launchConfig.characterVariant);
+    if (!launchConfig) return;
+    if (launchConfig.stage) {
+      setActiveStage(launchConfig.stage);
+    } else if (launchConfig.characterVariant) {
+      setActiveStage('indigo');
+      setIndigoVariant(launchConfig.characterVariant);
     }
-    if (typeof launchConfig.parkHairAside === 'boolean') {
-      setParkHairAside(launchConfig.parkHairAside);
-    }
-    if (typeof launchConfig.parkClothesAside === 'boolean') {
-      setParkClothesAside(launchConfig.parkClothesAside);
-    }
-    if (typeof launchConfig.showLandmarks === 'boolean') {
-      setShowFaceLandmarker(launchConfig.showLandmarks);
+    if (launchConfig.step) {
+      setActiveStep(launchConfig.step);
     }
     if (launchConfig.focus) {
-      applyFocus(launchConfig.focus);
-    } else {
-      setResetSignal3D((n) => n + 1);
+      setIndigoFocusPreset(launchConfig.focus);
+      const mappedFocus: UnifiedFocusId =
+        launchConfig.focus === 'face' || launchConfig.focus === 'wig'
+          ? 'face'
+          : launchConfig.focus === 'hands'
+          ? 'hands'
+          : launchConfig.focus === 'feet'
+          ? 'feet'
+          : 'full';
+      setActiveFocus(mappedFocus);
     }
-  }, [open, launchConfig, applyFocus]);
+    if (launchConfig.parkHairAside !== undefined) {
+      setIndigoParkHairAside(launchConfig.parkHairAside);
+    }
+    if (launchConfig.parkClothesAside !== undefined) {
+      setIndigoParkClothesAside(launchConfig.parkClothesAside);
+    }
+    if (launchConfig.showLandmarks !== undefined) {
+      setIndigoShowLandmarks(launchConfig.showLandmarks);
+    }
+  }, [launchConfig]);
 
-  const toggleLayer = useCallback((id: Genshin2DLayerId) => {
-    setVisibleLayers((prev) => ({ ...prev, [id]: !prev[id] }));
+  // Helper to get active UnifiedStageHandle
+  const getActiveHandle = useCallback((): UnifiedStageHandle | null => {
+    if (activeStage === 'engine0') return engineZeroRef.current;
+    if (activeStage === 'indigo') return null;
+    return unifiedStageRef.current;
+  }, [activeStage]);
+
+  const handleSelectStage = useCallback((next: EngineStageId) => {
+    setActiveStage(next);
+    setAutoRotate(false);
+    setActiveAngle(next === 'sora' || next === 'maya' ? 'threeQuarter' : 'front');
+    setActiveFocus('full');
+    if (next !== 'engine0') {
+      setHairBustOnly(false);
+    }
   }, []);
 
-  const handleSelectOrbit = useCallback((nextOrbit: Hollow3DCameraOrbitPreset) => {
-    setOrbitPreset3D(nextOrbit);
-    if (nextOrbit !== 'turnaround3') {
-      setLastSingleOrbit(nextOrbit);
+  const handleSelectAngle = useCallback(
+    (angle: UnifiedCameraAngle) => {
+      setActiveAngle(angle);
+      setAutoRotate(false);
+      if (activeStage === 'indigo') {
+        const map: Record<UnifiedCameraAngle, Hollow3DCameraOrbitPreset> = {
+          front: 'front0',
+          threeQuarter: 'fatia8_45',
+          profile: 'side90',
+          back: 'back180',
+        };
+        setIndigoOrbitPreset(map[angle]);
+        return;
+      }
+      getActiveHandle()?.selectAngle(angle);
+    },
+    [activeStage, getActiveHandle]
+  );
+
+  const handleSelectFocus = useCallback(
+    (focus: UnifiedFocusId) => {
+      setActiveFocus(focus);
+      if (activeStage === 'indigo') {
+        setIndigoFocusPreset(focus);
+        return;
+      }
+      getActiveHandle()?.selectFocus(focus);
+    },
+    [activeStage, getActiveHandle]
+  );
+
+  const handleZoom = useCallback(
+    (factor: number) => {
+      if (activeStage === 'indigo') {
+        // Trigger focus refresh on indigo if needed
+        return;
+      }
+      getActiveHandle()?.zoomBy(factor);
+    },
+    [activeStage, getActiveHandle]
+  );
+
+  const handleResetCamera = useCallback(() => {
+    setAutoRotate(false);
+    setActiveAngle('front');
+    setActiveFocus('full');
+    if (activeStage === 'indigo') {
+      setIndigoOrbitPreset('front0');
+      setIndigoFocusPreset('full');
+      setIndigoResetSignal((s) => s + 1);
+      return;
     }
-    setResetSignal3D((n) => n + 1);
-  }, []);
+    getActiveHandle()?.resetCamera();
+  }, [activeStage, getActiveHandle]);
 
   const handleExportPng = useCallback(() => {
-    const glCanvas = webglCanvasRef.current;
-    if (!glCanvas) return;
-    const url = glCanvas.toDataURL('image/png');
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `casca_3d_gpu_${characterVariant}_${orbitPreset3D}.png`;
-    a.click();
-  }, [characterVariant, orbitPreset3D]);
+    if (activeStage === 'indigo') {
+      const canvas = indigoCanvasRef.current;
+      if (!canvas) return;
+      const a = document.createElement('a');
+      a.download = `indigo-360-${styleMode}.png`;
+      a.href = canvas.toDataURL('image/png');
+      a.click();
+      return;
+    }
+    getActiveHandle()?.exportPng();
+  }, [activeStage, getActiveHandle, styleMode]);
 
+  const handleToggleHairBustMode = useCallback(() => {
+    setHairBustOnly((prev) => {
+      const next = !prev;
+      if (next) {
+        setActiveFocus('face');
+        if (activeStage === 'engine0') {
+          setE0Isolation('head');
+        }
+        window.setTimeout(() => {
+          if (activeStage === 'indigo') {
+            setIndigoFocusPreset('wig');
+          } else {
+            getActiveHandle()?.selectFocus('face');
+          }
+        }, 40);
+      } else {
+        setActiveFocus('full');
+        if (activeStage === 'engine0') {
+          setE0Isolation('full');
+        }
+        window.setTimeout(() => {
+          if (activeStage === 'indigo') {
+            setIndigoFocusPreset('full');
+          } else {
+            getActiveHandle()?.selectFocus('full');
+          }
+        }, 40);
+      }
+      return next;
+    });
+  }, [activeStage, getActiveHandle]);
+
+  // Apply expression preset uniformly across all 5 characters
+  const applyExpressionPreset = useCallback((preset: UnifiedExpressionPreset) => {
+    setRig((prev) => {
+      if (preset === 'serio') {
+        return { ...prev, expression: preset, smile: 0, mouthOpen: 0, blink: 0 };
+      }
+      if (preset === 'sorrir') {
+        return { ...prev, expression: preset, smile: 0.82, mouthOpen: 0.14, blink: 0.08 };
+      }
+      if (preset === 'falando') {
+        return { ...prev, expression: preset, smile: 0.25, mouthOpen: 0.56, blink: 0 };
+      }
+      return { ...prev, expression: preset, smile: 0.12, mouthOpen: 0, blink: 0.96 };
+    });
+  }, []);
+
+  const applyActionPreset = useCallback((action: UnifiedActionId) => {
+    setRig((prev) => ({
+      ...prev,
+      action,
+      paused: false,
+      armPose: action === 'armsUp' ? 1 : action === 'idle' ? 0 : prev.armPose,
+    }));
+  }, []);
+
+  const handleResetRig = useCallback(() => {
+    setRig({ ...DEFAULT_UNIFIED_RIG });
+  }, []);
+
+  const handleEngine0ImportFile = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      if (activeStage !== 'engine0') {
+        setActiveStage('engine0');
+      }
+      const handle = engineZeroRef.current;
+      if (!handle) {
+        setStatusNote('Abra a aba Engine 0 Builder para importar a malha.');
+        return;
+      }
+      try {
+        const msg = await handle.importMeshFile(file);
+        setStatusNote(msg);
+      } catch (err) {
+        setStatusNote(
+          err instanceof Error ? `Erro ao importar: ${err.message}` : 'Falha ao importar malha.'
+        );
+      }
+    },
+    [activeStage]
+  );
+
+  // Sync Tailwind dark class when inside Engine 360°
   if (!open) return null;
 
-  const isTurnaround3 = orbitPreset3D === 'turnaround3';
-  const clothesHidden = !visibleLayers.cropTop && !visibleLayers.shorts;
-  const hairHidden = !visibleLayers.frontHair && !visibleLayers.backHair;
+  const surfaceCls = darkBg
+    ? 'bg-[#0f1726]/95 border-slate-700/80 text-slate-100'
+    : 'bg-white/95 border-slate-200/95 text-slate-900';
 
-  const toggleHideClothes = () => {
-    const nextVisible = clothesHidden;
-    setVisibleLayers((prev) => ({
-      ...prev,
-      cropTop: nextVisible,
-      shorts: nextVisible,
-    }));
+  const mutedTextCls = darkBg ? 'text-slate-400' : 'text-slate-500';
+  const subtleBtnCls = darkBg
+    ? 'bg-slate-800/90 hover:bg-slate-700 text-slate-200 border-slate-700/80'
+    : 'bg-slate-100 hover:bg-slate-200/90 text-slate-700 border-slate-200';
+  const dividerCls = darkBg ? 'bg-slate-700/80' : 'bg-slate-200';
+
+  // Build visible layers for Índigo respecting unified showHair / showOutfit toggles
+  const indigoEffectiveLayers: Record<Genshin2DLayerId, boolean> = {
+    ...indigoVisibleLayers,
+    backHair: showHair,
+    frontHair: showHair,
+    cropTop: showOutfit,
+    shorts: showOutfit,
   };
 
-  const toggleHideHair = () => {
-    const nextVisible = hairHidden;
-    setVisibleLayers((prev) => ({
-      ...prev,
-      frontHair: nextVisible,
-      backHair: nextVisible,
-    }));
-  };
-
-  if (activeStage === 'basketball') {
-    return (
-      <BasketballPlayer3DStage
-        darkBg={darkBg}
-        onToggleDarkBg={() => setDarkBg((v) => !v)}
-        onSwitchToSora={() => setActiveStage('sora')}
-        onSwitchToMaya={() => setActiveStage('maya')}
-        onSwitchToIndigo360={() => setActiveStage('indigo')}
-        onCloseToStudio={onClose}
-      />
-    );
-  }
-
-  if (activeStage === 'sora') {
-    return (
-      <SoraAnimeV1Stage
-        darkBg={darkBg}
-        onToggleDarkBg={() => setDarkBg((v) => !v)}
-        onSwitchToBasketball={() => setActiveStage('basketball')}
-        onSwitchToMaya={() => setActiveStage('maya')}
-        onSwitchToIndigo360={() => setActiveStage('indigo')}
-        onCloseToStudio={onClose}
-      />
-    );
-  }
-
-  if (activeStage === 'maya') {
-    return (
-      <MayaFrontPaintGPUStage
-        darkBg={darkBg}
-        onToggleDarkBg={() => setDarkBg((v) => !v)}
-        onSwitchToBasketball={() => setActiveStage('basketball')}
-        onSwitchToSora={() => setActiveStage('sora')}
-        onSwitchToIndigo360={() => setActiveStage('indigo')}
-        onCloseToStudio={onClose}
-      />
-    );
-  }
+  // Compute live Indigo armRaise & pose animation mapping from unified rig
+  const indigoArmRaise =
+    rig.action === 'armsUp'
+      ? 1
+      : rig.action === 'clapFront'
+      ? 0.48
+      : rig.armPose;
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex flex-col select-none transition-colors ${
-        darkBg ? 'bg-[#0b1220] text-slate-100' : 'bg-[#f4f0e8] text-slate-900'
+      className={`fixed inset-0 z-50 w-screen h-screen overflow-hidden select-none ${
+        darkBg ? 'bg-[#0b111d] text-slate-100' : 'bg-[#f4f1ea] text-slate-900'
       }`}
     >
-      {/* Top Bar */}
-      <header className="fixed top-3 left-4 right-4 z-20 flex flex-wrap items-center justify-between gap-2.5 pointer-events-none">
-        {/* Unified Three.js GPU Mode Switcher (Casca 3D 360° + 3 Vistas GPU + Casca Aberta) */}
-        <div
-          className={`pointer-events-auto flex items-center gap-1.5 rounded-xl border p-1 shadow-sm overflow-x-auto max-w-full ${
-            darkBg
-              ? 'bg-[#0f1928] border-slate-700/70 text-slate-100'
-              : 'bg-white border-slate-900/10 text-slate-900'
-          }`}
-        >
-          <button
-            type="button"
-            onClick={() => setActiveStage('basketball')}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 bg-[#1c2b4a] text-[#e6b33d] hover:bg-[#24375f]"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            Basquete 3D
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveStage('sora')}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 bg-indigo-600 text-white hover:bg-indigo-700"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            Sora v1 Anime
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveStage('maya')}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 bg-amber-600 text-white hover:bg-amber-700"
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            Maya v1 Procedural
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSelectOrbit(lastSingleOrbitRef === 'turnaround3' ? 'fatia8_45' : lastSingleOrbitRef)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-              !isTurnaround3
-                ? 'bg-sky-600 text-white'
-                : darkBg
-                  ? 'text-slate-300 hover:bg-white/10'
-                  : 'text-slate-700 hover:bg-slate-900/8'
-            }`}
-          >
-            <Box className="w-3.5 h-3.5" />
-            Casca 3D 360° (Three.js GPU)
-          </button>
-          <button
-            type="button"
-            onClick={() => handleSelectOrbit('turnaround3')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-              isTurnaround3
-                ? 'bg-sky-600 text-white'
-                : darkBg
-                  ? 'text-slate-300 hover:bg-white/10'
-                  : 'text-slate-700 hover:bg-slate-900/8'
-            }`}
-          >
-            <Columns3 className="w-3.5 h-3.5" />
-            Pintura 3 Vistas (GPU)
-          </button>
-          <button
-            type="button"
-            onClick={() => setOpenShell3D((v) => !v)}
-            title="Abre a casca traseira para inspecionar as curvas humanas esculpidas na casca 3D"
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-              openShell3D
-                ? 'bg-rose-600 text-white'
-                : darkBg
-                  ? 'text-slate-300 hover:bg-white/10'
-                  : 'text-slate-700 hover:bg-slate-900/8'
-            }`}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            {openShell3D ? 'Casca Aberta' : 'Casca 360°'}
-          </button>
+      {/* Hidden file input for Engine 0 (.GLB / .GLTF / .JSON) */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".glb,.gltf,.json"
+        className="hidden"
+        onChange={handleEngine0ImportFile}
+      />
 
-          <span
-            className={`hidden xl:inline px-2 text-[11px] font-mono tabular-nums whitespace-nowrap ${
-              darkBg ? 'text-slate-300' : 'text-slate-600'
-            }`}
-          >
-            {`${meshStats3D.triangles.toLocaleString()} polígonos · WebGL GPU`}
-          </span>
-        </div>
-
-        {/* Character Variant Switcher (shown when multiple variants exist) */}
-        {GENSHIN_VARIANT_OPTIONS.length > 1 && (
-          <div
-            className={`pointer-events-auto flex items-center gap-1 rounded-xl border p-1 shadow-sm shrink-0 ${
-              darkBg
-                ? 'bg-[#0f1928] border-slate-700/70 text-slate-100'
-                : 'bg-white border-slate-900/10 text-slate-900'
-            }`}
-          >
-            {GENSHIN_VARIANT_OPTIONS.map((v) => {
-              const active = characterVariant === v.id;
-              return (
-                <button
-                  key={v.id}
-                  type="button"
-                  onClick={() => setCharacterVariant(v.id)}
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold cursor-pointer transition-all whitespace-nowrap ${
-                    active
-                      ? 'bg-sky-600 text-white shadow-sm'
-                      : darkBg
-                        ? 'text-slate-300 hover:bg-white/10'
-                        : 'text-slate-700 hover:bg-slate-900/8'
-                  }`}
-                  title={v.description}
-                >
-                  <span>{v.shortLabel}</span>
-                </button>
-              );
-            })}
-          </div>
+      {/* ═══════════════════════════════════════════════════════════════════
+          SINGLE ACTIVE 3D VIEWPORT (only 1 WebGL context alive at a time)
+         ═══════════════════════════════════════════════════════════════════ */}
+      <div className="absolute inset-0 w-full h-full">
+        {activeStage === 'basketball' && (
+          <BasketballPlayer3DStage
+            darkBg={darkBg}
+            styleMode={styleMode}
+            lighting={lighting}
+            rig={rig}
+            showHair={showHair}
+            showOutfit={showOutfit}
+            showWireframe={showWireframe}
+            autoRotate={autoRotate}
+            showRef={showRef}
+            refCropFront={refCropFront}
+            onToggleRefCrop={() => setRefCropFront((v) => !v)}
+            onCloseRef={() => setShowRef(false)}
+            tracingMode={tracingMode}
+            tracingOpacity={tracingOpacity}
+            tracingPanel={tracingPanel}
+            showComparisonModal={showComparisonModal}
+            onCloseComparisonModal={() => setShowComparisonModal(false)}
+            onTriangleCountChange={setTriangleCount}
+            stageRef={unifiedStageRef}
+          />
         )}
 
-        {/* Camera Angle Selector (100% Three.js WebGL GPU) */}
+        {activeStage === 'sora' && (
+          <SoraAnimeV1Stage
+            darkBg={darkBg}
+            styleMode={styleMode}
+            lighting={lighting}
+            rig={rig}
+            showHair={showHair}
+            showOutfit={showOutfit}
+            showWireframe={showWireframe}
+            autoRotate={autoRotate}
+            onTriangleCountChange={setTriangleCount}
+            stageRef={unifiedStageRef}
+          />
+        )}
+
+        {activeStage === 'maya' && (
+          <MayaFrontPaintGPUStage
+            darkBg={darkBg}
+            styleMode={styleMode}
+            lighting={lighting}
+            rig={rig}
+            showHair={showHair}
+            showOutfit={showOutfit}
+            showWireframe={showWireframe}
+            autoRotate={autoRotate}
+            onTriangleCountChange={setTriangleCount}
+            stageRef={unifiedStageRef}
+          />
+        )}
+
+        {activeStage === 'indigo' && (
+          <GenshinHollowFront3DViewport
+            characterVariant={indigoVariant}
+            paintMode="painted"
+            darkBg={darkBg}
+            visibleLayers={indigoEffectiveLayers}
+            showRefBackdrop={indigoShowRefBackdrop}
+            parkClothesAside={indigoParkClothesAside}
+            parkHairAside={indigoParkHairAside}
+            showFaceLandmarker={indigoShowLandmarks}
+            explodeAmount={indigoExplode}
+            showWireframe={showWireframe}
+            openShell3D={indigoOpenShell}
+            orbitPreset={indigoOrbitPreset}
+            focusPreset={indigoFocusPreset}
+            resetSignal={indigoResetSignal}
+            mouthOpen3D={rig.mouthOpen}
+            smile3D={rig.smile}
+            blink3D={rig.blink}
+            fingerCurl3D={rig.fingerCurl}
+            thumbPose3D={rig.fingerCurl * 0.7}
+            armRaise3D={indigoArmRaise}
+            activePropId={indigoPropId}
+            propTransformMode={indigoPropMode}
+            liveIdle={!rig.paused}
+            styleMode={styleMode}
+            lightAngleDeg={lighting.lightAngleDeg}
+            shadowStrength={lighting.shadowStrength}
+            onPropTransformModeChange={setIndigoPropMode}
+            onStatsReady={(s) => setTriangleCount(s.triangles)}
+            canvasRefOut={indigoCanvasRef}
+            actionsRefOut={indigoActionsRef}
+          />
+        )}
+
+        {activeStage === 'engine0' && (
+          <EngineZeroBuilderStage
+            darkBg={darkBg}
+            styleMode={styleMode}
+            lighting={lighting}
+            rig={rig}
+            morphs={e0Morphs}
+            basePreset={e0BasePreset}
+            isolationPart={e0Isolation}
+            skinLayer={e0SkinLayer}
+            hairLayer={e0HairLayer}
+            showHair={showHair}
+            hairBustOnly={hairBustOnly}
+            showOutfit={showOutfit}
+            clothingLayer={e0ClothingLayer}
+            shortsLayer={e0ShortsLayer}
+            capeLayer={e0CapeLayer}
+            mageOutfitLayer={e0MageOutfitLayer}
+            showWireframe={showWireframe}
+            autoRotate={autoRotate}
+            onTriangleCountChange={setTriangleCount}
+            onStatusMessage={setStatusNote}
+            stageRef={engineZeroRef}
+          />
+        )}
+      </div>
+
+      {/* ═══════════════════════════════════════════════════════════════════
+          UNIFIED TOP BAR (Stage Selector · Sequential Stepper · Style · Showroom)
+         ═══════════════════════════════════════════════════════════════════ */}
+      <header className="fixed top-3 left-3 right-3 z-30 pointer-events-none flex items-center justify-between gap-2">
         <div
-          className={`pointer-events-auto flex items-center gap-1 rounded-xl border p-1 shadow-sm overflow-x-auto max-w-full ${
-            darkBg
-              ? 'bg-[#0f1928] border-slate-700/70 text-slate-100'
-              : 'bg-white border-slate-900/10 text-slate-900'
-          }`}
+          className={`pointer-events-auto w-full flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border shadow-sm ${surfaceCls}`}
         >
-          {ORBIT_3D_OPTIONS.map((opt) => {
-            const active = orbitPreset3D === opt.id;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => handleSelectOrbit(opt.id)}
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap cursor-pointer transition-colors ${
-                  active
-                    ? 'bg-sky-600 text-white'
-                    : darkBg
-                      ? 'text-slate-300 hover:bg-white/10'
-                      : 'text-slate-700 hover:bg-slate-900/8'
-                }`}
-              >
-                {opt.id === 'turnaround3' && <Columns3 className="w-3 h-3" />}
-                <span>{opt.label}</span>
-              </button>
-            );
-          })}
-        </div>
+          {/* Left: Character / Engine Selector + Live Tri Count */}
+          <div className="flex items-center gap-1 flex-wrap">
+            <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-500/10">
+              {STAGE_TABS.map((tab) => {
+                const active = activeStage === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => handleSelectStage(tab.id)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? tab.id === 'engine0'
+                          ? 'bg-emerald-600 text-white shadow-xs'
+                          : 'bg-amber-500 text-white shadow-xs'
+                        : darkBg
+                        ? 'text-slate-300 hover:bg-slate-700/70'
+                        : 'text-slate-600 hover:bg-slate-200/70'
+                    }`}
+                  >
+                    {tab.short}
+                  </button>
+                );
+              })}
+            </div>
+            <span className={`hidden xl:inline text-[10px] font-mono px-1.5 ${mutedTextCls}`}>
+              {triangleCount > 0 ? `${triangleCount.toLocaleString('pt-BR')} tris` : '360°'}
+            </span>
+          </div>
 
-        <div className="pointer-events-auto flex flex-col items-end gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-sm cursor-pointer transition-colors whitespace-nowrap ${
-              darkBg
-                ? 'bg-[#0f1928] border-slate-700/70 text-slate-200 hover:bg-slate-800'
-                : 'bg-white border-slate-900/10 text-slate-700 hover:bg-slate-100'
-            }`}
+          {/* Center: Continuous Sequential Workflow Stepper (1 -> 2 -> 3) */}
+          <nav
+            aria-label="Etapas da Engine 360°"
+            className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-500/10"
           >
-            <X className="w-3.5 h-3.5" />
-            Estúdio Base
-          </button>
+            {(
+              [
+                {
+                  id: 'construcao' as const,
+                  num: '1',
+                  label: activeStage === 'engine0' ? 'Builder' : 'Construção',
+                },
+                { id: 'expressoes_poses' as const, num: '2', label: 'Expressões & Poses' },
+                { id: 'cabelo_outfit' as const, num: '3', label: 'Cabelo & Outfit' },
+              ] as const
+            ).map((step, idx) => {
+              const active = activeStep === step.id;
+              return (
+                <React.Fragment key={step.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveStep(step.id);
+                      setShowInspector(true);
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-sky-600 text-white shadow-xs'
+                        : darkBg
+                        ? 'text-slate-300 hover:bg-slate-700/70'
+                        : 'text-slate-700 hover:bg-slate-200/70'
+                    }`}
+                  >
+                    <span
+                      className={`inline-flex items-center justify-center w-4 h-4 rounded text-[10px] font-extrabold ${
+                        active
+                          ? 'bg-white/20 text-white'
+                          : darkBg
+                          ? 'bg-slate-700 text-slate-300'
+                          : 'bg-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {step.num}
+                    </span>
+                    <span>{step.label}</span>
+                  </button>
+                  {idx < 2 && (
+                    <ChevronRight className={`w-3 h-3 shrink-0 ${mutedTextCls}`} />
+                  )}
+                </React.Fragment>
+              );
+            })}
+          </nav>
 
-          {onOpenProceduralCatalog && (
+          {/* Right: Style Mode + Theme + Showroom */}
+          <div className="flex items-center gap-1.5">
+            <div className="hidden md:flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-500/10">
+              {STYLE_MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setStyleMode(m.id)}
+                  className={`px-2 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                    styleMode === m.id
+                      ? 'bg-indigo-600 text-white shadow-xs'
+                      : darkBg
+                      ? 'text-slate-300 hover:bg-slate-700/70'
+                      : 'text-slate-600 hover:bg-slate-200/70'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            {onOpenProceduralCatalog && (
+              <button
+                type="button"
+                onClick={onOpenProceduralCatalog}
+                title="Abrir catálogo de personagens"
+                className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${subtleBtnCls}`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Catálogo</span>
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={onOpenProceduralCatalog}
-              title="Abrir catálogo dos personagens criados no 3D Procedural 360° (com notas e detalhes)"
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold shadow-sm cursor-pointer transition-colors whitespace-nowrap ${
-                darkBg
-                  ? 'bg-[#0f1928] border-sky-500/40 text-sky-300 hover:bg-slate-800'
-                  : 'bg-white border-sky-600/25 text-sky-700 hover:bg-sky-50'
-              }`}
+              onClick={() => setDarkBg((v) => !v)}
+              title={darkBg ? 'Modo Claro' : 'Modo Escuro'}
+              className={`p-1.5 rounded-lg border cursor-pointer transition-colors ${subtleBtnCls}`}
             >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              Catálogo 360°
+              {darkBg ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
             </button>
-          )}
+
+            <button
+              type="button"
+              onClick={onClose}
+              title="Voltar ao Studio Base (Showroom)"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap shadow-xs"
+            >
+              <span>Showroom</span>
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* Main Unified Three.js WebGL GPU Stage (Pintura 2D, 3 Vistas GPU & Casca 3D 360°) */}
-      <GenshinHollowFront3DViewport
-        characterVariant={characterVariant}
-        paintMode={tab}
-        darkBg={darkBg}
-        visibleLayers={visibleLayers}
-        showRefBackdrop={showRefBackdrop}
-        parkClothesAside={parkClothesAside}
-        parkHairAside={parkHairAside}
-        showFaceLandmarker={showFaceLandmarker}
-        explodeAmount={explode3D}
-        showWireframe={showWireframe3D}
-        openShell3D={openShell3D}
-        orbitPreset={orbitPreset3D}
-        focusPreset={focus}
-        resetSignal={resetSignal3D}
-        mouthOpen3D={mouthOpen3D}
-        smile3D={smile3D}
-        blink3D={blink3D}
-        fingerCurl3D={fingerCurl3D}
-        thumbPose3D={thumbPose3D}
-        armRaise3D={armRaise3D}
-        activePropId={activePropId}
-        propTransformMode={propTransformMode}
-        liveIdle={liveIdle3D}
-        onPropTransformModeChange={setPropTransformMode}
-        onStatsReady={setMeshStats3D}
-        canvasRefOut={webglCanvasRef}
-        actionsRefOut={viewportActionsRef}
-      />
+      {/* Transient Status Toast */}
+      {statusNote && (
+        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold shadow-lg pointer-events-none">
+          {statusNote}
+        </div>
+      )}
 
-      {/* Optional Corner Reference PIP */}
-      {showRefPip && (
-        <div
-          className={`fixed top-24 right-4 z-20 w-40 sm:w-48 rounded-xl overflow-hidden border shadow-lg ${
-            darkBg ? 'bg-[#0f1928] border-slate-700/70' : 'bg-white border-slate-900/12'
-          }`}
+      {/* ═══════════════════════════════════════════════════════════════════
+          SINGLE CONTEXT-AWARE SEQUENTIAL RIGHT INSPECTOR
+         ═══════════════════════════════════════════════════════════════════ */}
+      {showInspector && (
+        <aside
+          className={`fixed top-16 right-3 z-25 w-[292px] max-h-[calc(100vh-146px)] overflow-y-auto rounded-xl border shadow-lg p-3 space-y-3 ${surfaceCls}`}
         >
-          <div className="flex items-center justify-between px-2.5 py-1 border-b border-slate-900/10 dark:border-white/10">
-            <span className="text-[11px] font-semibold">Ref. Anime Azul 2D</span>
+          {/* Inspector Header */}
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-500/15">
+            <div className="flex items-center gap-1.5 min-w-0">
+              {activeStep === 'construcao' && <Box className="w-4 h-4 text-amber-500 shrink-0" />}
+              {activeStep === 'expressoes_poses' && (
+                <Sliders className="w-4 h-4 text-sky-500 shrink-0" />
+              )}
+              {activeStep === 'cabelo_outfit' && (
+                <Scissors className="w-4 h-4 text-indigo-500 shrink-0" />
+              )}
+              <h2 className="text-xs font-bold truncate">
+                {activeStep === 'construcao'
+                  ? activeStage === 'engine0'
+                    ? '1. Personagem Builder (Engine 0)'
+                    : '1. Construção & Inspeção 3D'
+                  : activeStep === 'expressoes_poses'
+                  ? '2. Expressões & Poses (Rig)'
+                  : '3. Cabelo & Outfit'}
+              </h2>
+            </div>
             <button
               type="button"
-              onClick={() => setShowRefPip(false)}
-              aria-label="Fechar miniatura de referência"
-              className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+              onClick={() => setShowInspector(false)}
+              title="Ocultar painel"
+              className={`p-1 rounded-md cursor-pointer ${mutedTextCls} hover:bg-slate-500/15`}
             >
-              <X className="w-3 h-3" />
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
-          <img
-            src={genshinFrontImg}
-            alt="Referência Anime Casual 2D"
-            referrerPolicy="no-referrer"
-            className="w-full h-auto block object-contain bg-[#f6f3ee]"
-          />
-        </div>
-      )}
 
-      {/* Individual Layers Toggle Card */}
-      {showLayersPanel && !dockCollapsed && (
-        <div
-          className={`fixed bottom-32 left-1/2 -translate-x-1/2 z-20 rounded-xl border shadow-lg px-3 py-2 flex flex-wrap items-center justify-center gap-1.5 max-w-[min(760px,calc(100vw-24px))] ${
-            darkBg ? 'bg-[#0f1928] border-slate-700/70' : 'bg-white border-slate-900/12'
-          }`}
-        >
-          {GENSHIN_2D_LAYERS.map((layer) => {
-            const on = visibleLayers[layer.id];
-            return (
-              <button
-                key={layer.id}
-                type="button"
-                onClick={() => toggleLayer(layer.id)}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
-                  on
-                    ? 'bg-sky-600 text-white'
-                    : 'bg-slate-900/6 dark:bg-white/8 text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                {on ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-                {layer.label}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Procedural 3D Props & Transform Gizmo Card */}
-      {showObjectsPanel && !dockCollapsed && (
-        <div
-          className={`fixed bottom-32 left-1/2 -translate-x-1/2 z-20 rounded-xl border shadow-lg px-3 py-2 flex flex-col items-center gap-2 max-w-[min(820px,calc(100vw-24px))] ${
-            darkBg ? 'bg-[#0f1928] border-slate-700/70' : 'bg-white border-slate-900/12'
-          }`}
-        >
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
-            {GENSHIN_PROP_OPTIONS.map((opt) => {
-              const active = activePropId === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    setActivePropId(opt.id);
-                    if (opt.id === 'none') {
-                      setPropTransformMode('off');
-                    }
-                  }}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
-                    active
-                      ? 'bg-sky-600 text-white'
-                      : darkBg
-                        ? 'bg-white/8 text-slate-300 hover:bg-white/14'
-                        : 'bg-slate-900/6 text-slate-700 hover:bg-slate-900/12'
-                  }`}
-                >
-                  <Package className="w-3 h-3" />
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {activePropId !== 'none' && (
-            <div
-              className={`w-full pt-1.5 border-t flex flex-wrap items-center justify-center gap-1.5 ${
-                darkBg ? 'border-white/10' : 'border-slate-900/10'
-              }`}
-            >
-              <span className="text-[10.5px] font-semibold opacity-70 mr-1">Gizmo 3D:</span>
-              <button
-                type="button"
-                onClick={() => setPropTransformMode('off')}
-                className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer whitespace-nowrap ${
-                  propTransformMode === 'off'
-                    ? 'bg-slate-700 text-white'
-                    : darkBg
-                      ? 'text-slate-300 hover:bg-white/10'
-                      : 'text-slate-700 hover:bg-slate-900/8'
-                }`}
-              >
-                Livre
-              </button>
-              <button
-                type="button"
-                onClick={() => setPropTransformMode(propTransformMode === 'translate' ? 'off' : 'translate')}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer whitespace-nowrap ${
-                  propTransformMode === 'translate'
-                    ? 'bg-amber-600 text-white'
-                    : darkBg
-                      ? 'text-slate-300 hover:bg-white/10'
-                      : 'text-slate-700 hover:bg-slate-900/8'
-                }`}
-              >
-                <Move className="w-3 h-3" />
-                Mover (G)
-              </button>
-              <button
-                type="button"
-                onClick={() => setPropTransformMode(propTransformMode === 'rotate' ? 'off' : 'rotate')}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer whitespace-nowrap ${
-                  propTransformMode === 'rotate'
-                    ? 'bg-amber-600 text-white'
-                    : darkBg
-                      ? 'text-slate-300 hover:bg-white/10'
-                      : 'text-slate-700 hover:bg-slate-900/8'
-                }`}
-              >
-                <RotateCw className="w-3 h-3" />
-                Girar (R)
-              </button>
-              <button
-                type="button"
-                onClick={() => setPropTransformMode(propTransformMode === 'scale' ? 'off' : 'scale')}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer whitespace-nowrap ${
-                  propTransformMode === 'scale'
-                    ? 'bg-amber-600 text-white'
-                    : darkBg
-                      ? 'text-slate-300 hover:bg-white/10'
-                      : 'text-slate-700 hover:bg-slate-900/8'
-                }`}
-              >
-                <Maximize2 className="w-3 h-3" />
-                Escalar (S)
-              </button>
-              <button
-                type="button"
-                onClick={() => viewportActionsRef.current?.resetPropTransform()}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer whitespace-nowrap ${
-                  darkBg ? 'text-slate-300 hover:bg-white/10' : 'text-slate-700 hover:bg-slate-900/8'
-                }`}
-              >
-                <RotateCcw className="w-3 h-3" />
-                Posição Original
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Unified Collapsible Bottom Control Dock */}
-      <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 max-w-[min(1040px,calc(100vw-24px))] w-full pointer-events-none flex justify-center">
-        <div
-          className={`pointer-events-auto rounded-2xl border shadow-lg px-3 py-2 w-fit max-w-full ${
-            darkBg ? 'bg-[#0f1928] border-slate-700/70' : 'bg-white border-slate-900/12'
-          }`}
-        >
-
-            <>
-              {/* Row 1: The 4 Spatial Workflow Steps + Paint Finish Modes */}
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-1 overflow-x-auto">
-                  {/* Step 1: Reference Image in the Background at Center */}
-                  <button
-                    type="button"
-                    onClick={() => setShowRefBackdrop((v) => !v)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      showRefBackdrop
-                        ? 'bg-emerald-600 text-white'
-                        : darkBg
-                          ? 'text-slate-300 hover:bg-white/10'
-                          : 'text-slate-700 hover:bg-slate-900/8'
-                    }`}
-                  >
-                    <ImageIcon className="w-3 h-3" />
-                    1. Ref no Fundo (Centro)
-                  </button>
-
-                  {/* Step 2: Cutout Clothes Parked Far Aside + Direct Hide */}
-                  <button
-                    type="button"
-                    onClick={() => setParkClothesAside((v) => !v)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      parkClothesAside
-                        ? 'bg-indigo-600 text-white'
-                        : darkBg
-                          ? 'text-slate-300 hover:bg-white/10'
-                          : 'text-slate-700 hover:bg-slate-900/8'
-                    }`}
-                  >
-                    2. Roupa Distante
-                  </button>
-                  <button
-                    type="button"
-                    onClick={toggleHideClothes}
-                    title={clothesHidden ? 'Mostrar roupa' : 'Ocultar roupa completamente'}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      clothesHidden
-                        ? 'bg-rose-600 text-white'
-                        : darkBg
-                          ? 'text-slate-300 hover:bg-white/10'
-                          : 'text-slate-700 hover:bg-slate-900/8'
-                    }`}
-                  >
-                    {clothesHidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                    {clothesHidden ? 'Roupa Oculta' : 'Ocultar Roupa'}
-                  </button>
-
-                  {/* Step 3: Cutout Hair Parked Far Aside + Direct Hide */}
-                  <button
-                    type="button"
-                    onClick={() => setParkHairAside((v) => !v)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      parkHairAside
-                        ? 'bg-indigo-600 text-white'
-                        : darkBg
-                          ? 'text-slate-300 hover:bg-white/10'
-                          : 'text-slate-700 hover:bg-slate-900/8'
-                    }`}
-                  >
-                    3. Cabelo Distante
-                  </button>
-                  <button
-                    type="button"
-                    onClick={toggleHideHair}
-                    title={hairHidden ? 'Mostrar cabelo' : 'Ocultar cabelo completamente'}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      hairHidden
-                        ? 'bg-rose-600 text-white'
-                        : darkBg
-                          ? 'text-slate-300 hover:bg-white/10'
-                          : 'text-slate-700 hover:bg-slate-900/8'
-                    }`}
-                  >
-                    {hairHidden ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                    {hairHidden ? 'Cabelo Oculto' : 'Ocultar Cabelo'}
-                  </button>
-
-                  {/* Step 4: Functional Cutouts Overlay (Eye Sockets + Mouth Slit) */}
-                  <button
-                    type="button"
-                    onClick={() => setShowFaceLandmarker((v) => !v)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      showFaceLandmarker
-                        ? 'bg-sky-600 text-white'
-                        : darkBg
-                          ? 'text-slate-300 hover:bg-white/10'
-                          : 'text-slate-700 hover:bg-slate-900/8'
-                    }`}
-                  >
-                    <Crosshair className="w-3 h-3" />
-                    4. Aberturas (Olhos/Boca)
-                  </button>
-
-                  <div className={`h-4 w-px mx-1 ${darkBg ? 'bg-white/15' : 'bg-slate-900/12'}`} />
-
-                  <button
-                    type="button"
-                    onClick={() => setTab('painted')}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      tab === 'painted'
-                        ? 'bg-sky-600 text-white'
-                        : darkBg
-                          ? 'text-slate-200 hover:bg-white/10'
-                          : 'text-slate-700 hover:bg-slate-900/8'
-                    }`}
-                  >
-                    <Sparkles className="w-3 h-3" />
-                    Pintura
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTab('lineless')}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      tab === 'lineless'
-                        ? 'bg-sky-600 text-white'
-                        : darkBg
-                          ? 'text-slate-200 hover:bg-white/10'
-                          : 'text-slate-700 hover:bg-slate-900/8'
-                    }`}
-                  >
-                    Sem Contorno
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTab('lineart')}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      tab === 'lineart'
-                        ? 'bg-sky-600 text-white'
-                        : darkBg
-                          ? 'text-slate-200 hover:bg-white/10'
-                          : 'text-slate-700 hover:bg-slate-900/8'
-                    }`}
-                  >
-                    <PenTool className="w-3 h-3" />
-                    Lineart
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTab('celFlat')}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      tab === 'celFlat'
-                        ? 'bg-sky-600 text-white'
-                        : darkBg
-                          ? 'text-slate-200 hover:bg-white/10'
-                          : 'text-slate-700 hover:bg-slate-900/8'
-                    }`}
-                  >
-                    Cor Base
-                  </button>
+          {/* ─────────────────────────────────────────────────────────────────
+              STEP 1: CONSTRUÇÃO / ENGINE 0 BUILDER
+             ───────────────────────────────────────────────────────────────── */}
+          {activeStep === 'construcao' && (
+            <div className="space-y-3">
+              {/* Mobile/compact Style Mode selector */}
+              <div className="md:hidden">
+                <div className={`text-[10px] font-bold uppercase tracking-wider mb-1 ${mutedTextCls}`}>
+                  Acabamento
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => setDockCollapsed((v) => !v)}
-                  aria-label={dockCollapsed ? 'Expandir controles' : 'Recolher controles'}
-                  className={`p-1 rounded-lg cursor-pointer shrink-0 ${
-                    darkBg
-                      ? 'text-slate-300 hover:text-white hover:bg-white/10'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-900/8'
-                  }`}
-                >
-                  {dockCollapsed ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                </button>
-              </div>
-
-              {/* Row 2: Focus Presets, 3D Articulation, Wireframe, Layers & Export */}
-              {!dockCollapsed && (
-                <div
-                  className={`mt-1.5 pt-1.5 border-t flex flex-wrap items-center gap-1.5 ${
-                    darkBg ? 'border-white/10' : 'border-slate-900/10'
-                  }`}
-                >
-                  {(Object.keys(FOCUS_PRESETS) as FocusPreset[]).map((key) => (
+                <div className="grid grid-cols-4 gap-1">
+                  {STYLE_MODES.map((m) => (
                     <button
-                      key={key}
+                      key={m.id}
                       type="button"
-                      onClick={() => applyFocus(key)}
-                      className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                        focus === key
-                          ? darkBg
-                            ? 'bg-sky-500 text-white'
-                            : 'bg-slate-900 text-white'
-                          : darkBg
-                            ? 'text-slate-200 hover:bg-white/10'
-                            : 'text-slate-700 hover:bg-slate-900/8'
+                      onClick={() => setStyleMode(m.id)}
+                      className={`py-1 rounded-md text-[10px] font-bold cursor-pointer ${
+                        styleMode === m.id
+                          ? 'bg-indigo-600 text-white'
+                          : subtleBtnCls
                       }`}
                     >
-                      {FOCUS_PRESETS[key].label}
+                      {m.label}
                     </button>
                   ))}
+                </div>
+              </div>
 
-                  <div className={`h-3.5 w-px mx-0.5 ${darkBg ? 'bg-white/15' : 'bg-slate-900/12'}`} />
+              {/* Lighting & Shadow Controls (consistent across all 5 characters) */}
+              <div className="space-y-2">
+                <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                  Iluminação & Sombra 3D
+                </div>
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-[11px] font-semibold">
+                    <span>Ângulo da Luz</span>
+                    <span className="font-mono">{Math.round(lighting.lightAngleDeg)}°</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-180}
+                    max={180}
+                    step={2}
+                    value={lighting.lightAngleDeg}
+                    onChange={(e) =>
+                      setLighting((p) => ({ ...p, lightAngleDeg: Number(e.target.value) }))
+                    }
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <div className="flex justify-between text-[11px] font-semibold">
+                    <span>Intensidade da Sombra</span>
+                    <span className="font-mono">{Math.round(lighting.shadowStrength * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.3}
+                    max={1.6}
+                    step={0.05}
+                    value={lighting.shadowStrength}
+                    onChange={(e) =>
+                      setLighting((p) => ({ ...p, shadowStrength: Number(e.target.value) }))
+                    }
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
+                </label>
+              </div>
 
-                  <label className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap">
-                        <span>Boca 3D:</span>
-                        <input
-                          type="range"
-                          min={0}
-                          max={1}
-                          step={0.02}
-                          value={mouthOpen3D}
-                          onChange={(e) => setMouthOpen3D(parseFloat(e.target.value))}
-                          className="w-14 accent-sky-500 cursor-pointer"
-                        />
-                      </label>
+              {/* ENGINE 0 BUILDER SECTION */}
+              {activeStage === 'engine0' && (
+                <div className="space-y-3 pt-2 border-t border-slate-500/15">
+                  {/* Import Mesh Button (.GLB / .JSON) */}
+                  <div className="space-y-1.5">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Importar Malha Pronta (Mãos, Pés, Cabelos, Corpo)
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer transition-colors shadow-xs"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Importar .GLB / .JSON</span>
+                    </button>
+                  </div>
 
-                      <label className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap">
-                        <span>Sorriso:</span>
-                        <input
-                          type="range"
-                          min={0}
-                          max={1}
-                          step={0.02}
-                          value={smile3D}
-                          onChange={(e) => setSmile3D(parseFloat(e.target.value))}
-                          className="w-14 accent-sky-500 cursor-pointer"
-                        />
-                      </label>
-
-                      <label className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap">
-                        <span>Dedos 3D:</span>
-                        <input
-                          type="range"
-                          min={0}
-                          max={1}
-                          step={0.02}
-                          value={fingerCurl3D}
-                          onChange={(e) => setFingerCurl3D(parseFloat(e.target.value))}
-                          className="w-14 accent-sky-500 cursor-pointer"
-                        />
-                      </label>
-
-                      <label className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap">
-                        <span>Polígonos:</span>
+                  {/* Base Presets */}
+                  <div className="space-y-1.5">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Malha Base Anatômica
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {ENGINE0_BASE_PRESETS.map((p) => (
                         <button
+                          key={p.id}
                           type="button"
-                          onClick={() => setShowWireframe3D((v) => !v)}
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                            showWireframe3D
-                              ? 'bg-teal-600 text-white'
-                              : darkBg
-                                ? 'text-slate-200 hover:bg-white/10'
-                                : 'text-slate-700 hover:bg-slate-900/8'
+                          onClick={() => setE0BasePreset(p.id)}
+                          className={`py-1 rounded-md text-[10px] font-bold border cursor-pointer transition-colors ${
+                            e0BasePreset === p.id
+                              ? 'bg-emerald-600 text-white border-emerald-500'
+                              : subtleBtnCls
                           }`}
                         >
-                          <Grid className="w-3 h-3" />
-                          Malha em Curvas
+                          {p.label}
                         </button>
-                      </label>
+                      ))}
+                    </div>
+                  </div>
 
+                  {/* Isolation */}
+                  <div className="space-y-1.5">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Isolamento Anatômico
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {ENGINE0_ISOLATION_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setE0Isolation(opt.id);
+                            if (opt.id === 'head') setActiveFocus('face');
+                            else if (opt.id === 'hands') setActiveFocus('hands');
+                            else if (opt.id === 'feet') setActiveFocus('feet');
+                            else setActiveFocus('full');
+                          }}
+                          className={`py-1 rounded-md text-[10px] font-semibold border cursor-pointer transition-colors ${
+                            e0Isolation === opt.id
+                              ? 'bg-sky-600 text-white border-sky-500'
+                              : subtleBtnCls
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Face Morphs */}
+                  <div className="space-y-2 pt-2 border-t border-slate-500/15">
+                    <div className="flex items-center justify-between">
+                      <span className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                        Feições Faciais (Engine 0)
+                      </span>
                       <button
+                        type="button"
+                        onClick={() => setE0Morphs({ ...DEFAULT_MORPHS })}
+                        className="text-[10px] font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
+                      >
+                        Resetar
+                      </button>
+                    </div>
+                    {ENGINE0_FACE_MORPHS.map((m) => (
+                      <label key={m.key} className="block space-y-0.5">
+                        <div className="flex justify-between text-[11px] font-medium">
+                          <span>{m.label}</span>
+                          <span className="font-mono">{Math.round(e0Morphs[m.key] * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={m.min}
+                          max={m.max}
+                          step={0.01}
+                          value={e0Morphs[m.key]}
+                          onChange={(e) =>
+                            setE0Morphs((prev) => ({
+                              ...prev,
+                              [m.key]: Number(e.target.value),
+                            }))
+                          }
+                          className="w-full accent-emerald-500 cursor-pointer"
+                        />
+                      </label>
+                    ))}
+                  </div>
+
+                  {/* Body Morphs */}
+                  <div className="space-y-2 pt-2 border-t border-slate-500/15">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Anatomia Corporal (Female Base)
+                    </div>
+                    {ENGINE0_BODY_MORPHS.map((m) => (
+                      <label key={m.key} className="block space-y-0.5">
+                        <div className="flex justify-between text-[11px] font-medium">
+                          <span>{m.label}</span>
+                          <span className="font-mono">{Math.round(e0Morphs[m.key] * 100)}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={m.min}
+                          max={m.max}
+                          step={0.01}
+                          value={e0Morphs[m.key]}
+                          onChange={(e) =>
+                            setE0Morphs((prev) => ({
+                              ...prev,
+                              [m.key]: Number(e.target.value),
+                            }))
+                          }
+                          className="w-full accent-emerald-500 cursor-pointer"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* BASKETBALL V3 SPECIFIC EXTRAS */}
+              {activeStage === 'basketball' && (
+                <div className="space-y-2.5 pt-2 border-t border-slate-500/15">
+                  <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                    Referência & Papel Vegetal V3
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowRef((v) => !v)}
+                      className={`inline-flex items-center justify-center gap-1 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                        showRef
+                          ? 'bg-sky-600 text-white border-sky-500'
+                          : subtleBtnCls
+                      }`}
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>Ref. 1:1</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowComparisonModal(true)}
+                      className={`inline-flex items-center justify-center gap-1 py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${subtleBtnCls}`}
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                      <span>V1 / V2 / V3</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-semibold">
+                      <span>Papel Vegetal 1:1</span>
+                      <div className="flex gap-1">
+                        {(['behind', 'overlay', 'off'] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setTracingMode(m)}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                              tracingMode === m
+                                ? 'bg-amber-500 text-white'
+                                : subtleBtnCls
+                            }`}
+                          >
+                            {m === 'behind' ? 'Atrás' : m === 'overlay' ? 'Sobre' : 'Off'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {tracingMode !== 'off' && (
+                      <div className="space-y-1.5">
+                        <div className="flex gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTracingPanel('front');
+                              handleSelectAngle('front');
+                            }}
+                            className={`flex-1 py-1 rounded text-[10px] font-bold border cursor-pointer ${
+                              tracingPanel === 'front'
+                                ? 'bg-sky-600 text-white border-sky-500'
+                                : subtleBtnCls
+                            }`}
+                          >
+                            Frente 0°
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTracingPanel('diag45');
+                              handleSelectAngle('threeQuarter');
+                            }}
+                            className={`flex-1 py-1 rounded text-[10px] font-bold border cursor-pointer ${
+                              tracingPanel === 'diag45'
+                                ? 'bg-sky-600 text-white border-sky-500'
+                                : subtleBtnCls
+                            }`}
+                          >
+                            Diagonal 3/4
+                          </button>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.15}
+                          max={0.95}
+                          step={0.05}
+                          value={tracingOpacity}
+                          onChange={(e) => setTracingOpacity(Number(e.target.value))}
+                          className="w-full accent-amber-500 cursor-pointer"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* ÍNDIGO 360° SPECIFIC EXTRAS */}
+              {activeStage === 'indigo' && (
+                <div className="space-y-2.5 pt-2 border-t border-slate-500/15">
+                  <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                    Opções Índigo 360°
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {GENSHIN_VARIANT_OPTIONS.map((v) => (
+                      <button
+                        key={v.id}
                         type="button"
                         onClick={() => {
-                          setShowObjectsPanel((v) => !v);
-                          setShowLayersPanel(false);
+                          setIndigoVariant(v.id);
+                          onCharacterVariantChange?.(v.id);
                         }}
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                          showObjectsPanel || activePropId !== 'none'
-                            ? 'bg-amber-600 text-white'
-                            : darkBg
-                              ? 'text-slate-200 hover:bg-white/10'
-                              : 'text-slate-700 hover:bg-slate-900/8'
+                        className={`py-1 rounded-md text-[10px] font-bold border cursor-pointer ${
+                          indigoVariant === v.id
+                            ? 'bg-sky-600 text-white border-sky-500'
+                            : subtleBtnCls
                         }`}
                       >
-                        <Package className="w-3 h-3" />
-                        Objetos 3D
+                        {v.label.split(' ')[0]}
                       </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setLiveIdle3D((v) => !v)}
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                          liveIdle3D
-                            ? 'bg-emerald-600 text-white'
-                            : darkBg
-                              ? 'text-slate-200 hover:bg-white/10'
-                              : 'text-slate-700 hover:bg-slate-900/8'
-                        }`}
-                      >
-                        <Eye className="w-3 h-3" />
-                        Pose Viva
-                      </button>
-
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setIndigoOpenShell((v) => !v)}
+                      className={`py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                        indigoOpenShell ? 'bg-amber-500 text-white border-amber-400' : subtleBtnCls
+                      }`}
+                    >
+                      Casca Aberta
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setIndigoOrbitPreset((p) =>
+                          p === 'turnaround3' ? 'front0' : 'turnaround3'
+                        )
+                      }
+                      className={`py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                        indigoOrbitPreset === 'turnaround3'
+                          ? 'bg-sky-600 text-white border-sky-500'
+                          : subtleBtnCls
+                      }`}
+                    >
+                      3 Vistas GPU
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIndigoShowRefBackdrop((v) => !v)}
+                      className={`py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                        indigoShowRefBackdrop
+                          ? 'bg-sky-600 text-white border-sky-500'
+                          : subtleBtnCls
+                      }`}
+                    >
+                      Ref. no Fundo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIndigoShowLandmarks((v) => !v)}
+                      className={`py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                        indigoShowLandmarks
+                          ? 'bg-sky-600 text-white border-sky-500'
+                          : subtleBtnCls
+                      }`}
+                    >
+                      Landmarks
+                    </button>
+                  </div>
+                  <label className="block space-y-1">
+                    <div className="flex justify-between text-[11px] font-semibold">
+                      <span>Explodir Camadas</span>
+                      <span className="font-mono">{Math.round(indigoExplode * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={indigoExplode}
+                      onChange={(e) => setIndigoExplode(Number(e.target.value))}
+                      className="w-full accent-sky-500 cursor-pointer"
+                    />
+                  </label>
                   <button
                     type="button"
-                    onClick={() => {
-                      setShowLayersPanel((v) => !v);
-                      setShowObjectsPanel(false);
-                    }}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                      showLayersPanel
-                        ? 'bg-sky-600 text-white'
-                        : darkBg
-                          ? 'text-slate-200 hover:bg-white/10'
-                          : 'text-slate-700 hover:bg-slate-900/8'
-                    }`}
+                    onClick={() => indigoActionsRef.current?.exportGLB()}
+                    className={`w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${subtleBtnCls}`}
                   >
-                    <Layers className="w-3 h-3" />
-                    Camadas
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowRefPip((v) => !v)}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                      showRefPip
-                        ? 'bg-indigo-600 text-white'
-                        : darkBg
-                          ? 'text-slate-200 hover:bg-white/10'
-                          : 'text-slate-700 hover:bg-slate-900/8'
-                    }`}
-                  >
-                    Ref PIP
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      applyFocus('full');
-                      setShowRefBackdrop(false);
-                      setParkClothesAside(false);
-                      setParkHairAside(false);
-                      setVisibleLayers({ ...DEFAULT_GENSHIN_2D_LAYERS });
-                      setShowFaceLandmarker(false);
-                      setExplode3D(0);
-                      setMouthOpen3D(0);
-                      setSmile3D(0);
-                      setBlink3D(0);
-                      setFingerCurl3D(0);
-                      setThumbPose3D(0);
-                      setArmRaise3D(0);
-                      setActivePropId('none');
-                      setPropTransformMode('off');
-                      setLiveIdle3D(true);
-                      setOpenShell3D(false);
-                      handleSelectOrbit('fatia8_45');
-                    }}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                      darkBg ? 'text-slate-200 hover:bg-white/10' : 'text-slate-700 hover:bg-slate-900/8'
-                    }`}
-                  >
-                    <RotateCcw className="w-3 h-3" />
-                    Reset Completa
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setDarkBg((v) => !v)}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                      darkBg ? 'text-slate-200 hover:bg-white/10' : 'text-slate-700 hover:bg-slate-900/8'
-                    }`}
-                  >
-                    {darkBg ? <Sun className="w-3 h-3" /> : <Moon className="w-3 h-3" />}
-                    {darkBg ? 'Papel' : 'Escuro'}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => viewportActionsRef.current?.captureFourViewAuditSheet()}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                      darkBg ? 'text-sky-300 hover:bg-sky-500/15' : 'text-sky-700 hover:bg-sky-500/12'
-                    }`}
-                  >
-                    <Camera className="w-3 h-3" />
-                    4 Vistas
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => viewportActionsRef.current?.exportGLB()}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                      darkBg ? 'text-amber-300 hover:bg-amber-500/15' : 'text-amber-700 hover:bg-amber-500/12'
-                    }`}
-                  >
-                    <Download className="w-3 h-3" />
-                    GLB
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleExportPng}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-                      darkBg ? 'text-teal-300 hover:bg-teal-500/15' : 'text-teal-700 hover:bg-teal-500/12'
-                    }`}
-                  >
-                    <Download className="w-3 h-3" />
-                    PNG
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Exportar GLB 3D</span>
                   </button>
                 </div>
               )}
-            </>
-        </div>
+
+              {/* SORA / MAYA QUICK NOTE */}
+              {(activeStage === 'sora' || activeStage === 'maya') && (
+                <div className="pt-2 border-t border-slate-500/15 space-y-2">
+                  <div className={`text-[11px] leading-relaxed ${mutedTextCls}`}>
+                    {activeStage === 'sora'
+                      ? 'Malha contínua 3D sem emendas com olhos côncavos, 5 dedos nas mãos e pés e controle de luz/sombra unificado.'
+                      : 'Malha contínua 360° Fortiche com jaqueta, coturnos, iluminação direcional e rig de pose/expressão ao vivo.'}
+                  </div>
+                </div>
+              )}
+
+              {/* Sequential Footer -> Step 2 */}
+              <div className="pt-2 border-t border-slate-500/15">
+                <button
+                  type="button"
+                  onClick={() => setActiveStep('expressoes_poses')}
+                  className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold cursor-pointer transition-colors"
+                >
+                  <span>Avançar: Expressões & Poses</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ─────────────────────────────────────────────────────────────────
+              STEP 2: EXPRESSÕES & POSES (100% CONSISTENT ACROSS ALL 5 STAGES)
+             ───────────────────────────────────────────────────────────────── */}
+          {activeStep === 'expressoes_poses' && (
+            <div className="space-y-3">
+              {/* Facial Expressions */}
+              <div className="space-y-1.5">
+                <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                  Expressões Faciais (Boca 3D + Olhos)
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {EXPRESSION_PRESETS.map((ex) => (
+                    <button
+                      key={ex.id}
+                      type="button"
+                      onClick={() => applyExpressionPreset(ex.id)}
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                        rig.expression === ex.id
+                          ? 'bg-amber-500 text-white border-amber-400 shadow-xs'
+                          : subtleBtnCls
+                      }`}
+                    >
+                      {ex.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Poses & Movements */}
+              <div className="space-y-1.5 pt-2 border-t border-slate-500/15">
+                <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                  Poses & Movimentos
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {ACTION_PRESETS.map((act) => (
+                    <button
+                      key={act.id}
+                      type="button"
+                      onClick={() => applyActionPreset(act.id)}
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                        rig.action === act.id
+                          ? 'bg-sky-600 text-white border-sky-500 shadow-xs'
+                          : subtleBtnCls
+                      }`}
+                    >
+                      {act.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Pause + Pose Scrub Slider (just like Sora, on ALL characters!) */}
+                <div
+                  className={`mt-2 p-2 rounded-lg border space-y-2 ${
+                    darkBg
+                      ? 'bg-slate-900/70 border-slate-700/80'
+                      : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold">Teste Manual da Pose</span>
+                    <button
+                      type="button"
+                      onClick={() => setRig((p) => ({ ...p, paused: !p.paused }))}
+                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                        rig.paused
+                          ? 'bg-amber-500 text-white'
+                          : 'bg-sky-600 text-white'
+                      }`}
+                    >
+                      {rig.paused ? (
+                        <>
+                          <Play className="w-3 h-3" />
+                          <span>Continuar</span>
+                        </>
+                      ) : (
+                        <>
+                          <Pause className="w-3 h-3" />
+                          <span>Pausar</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <label className="block space-y-0.5">
+                    <div className="flex justify-between text-[11px] font-medium">
+                      <span>Deslizar Pose ({rig.paused ? 'Pausado' : 'Ao Vivo'})</span>
+                      <span className="font-mono">{Math.round(rig.poseScrub * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={rig.poseScrub}
+                      onChange={(e) =>
+                        setRig((p) => ({
+                          ...p,
+                          paused: true,
+                          poseScrub: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-indigo-500 cursor-pointer"
+                    />
+                  </label>
+
+                  <label className="block space-y-0.5">
+                    <div className="flex justify-between text-[11px] font-medium">
+                      <span>Braços (Repouso → Pose V/Y)</span>
+                      <span className="font-mono">{Math.round(rig.armPose * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.01}
+                      value={rig.armPose}
+                      onChange={(e) =>
+                        setRig((p) => ({
+                          ...p,
+                          action: p.action === 'armsUp' ? 'idle' : p.action,
+                          armPose: Number(e.target.value),
+                        }))
+                      }
+                      className="w-full accent-indigo-500 cursor-pointer"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              {/* Fine Rig Sliders (Head Neck Yaw/Pitch + Face + Fingers) */}
+              <div className="space-y-2 pt-2 border-t border-slate-500/15">
+                <div className="flex items-center justify-between">
+                  <span className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                    Pescoço, Rosto & 5 Dedos
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleResetRig}
+                    className="text-[10px] font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
+                  >
+                    Resetar Rig
+                  </button>
+                </div>
+
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[11px] font-medium">
+                    <span>Giro do Pescoço (Yaw)</span>
+                    <span className="font-mono">{Math.round(rig.headYaw * 36)}°</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-1}
+                    max={1}
+                    step={0.02}
+                    value={rig.headYaw}
+                    onChange={(e) => setRig((p) => ({ ...p, headYaw: Number(e.target.value) }))}
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
+                </label>
+
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[11px] font-medium">
+                    <span>Inclinar Cabeça (Pitch)</span>
+                    <span className="font-mono">{Math.round(rig.headPitch * 24)}°</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-1}
+                    max={1}
+                    step={0.02}
+                    value={rig.headPitch}
+                    onChange={(e) => setRig((p) => ({ ...p, headPitch: Number(e.target.value) }))}
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
+                </label>
+
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[11px] font-medium">
+                    <span>Sorriso + Pálpebra Inferior</span>
+                    <span className="font-mono">{Math.round(rig.smile * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-0.4}
+                    max={1}
+                    step={0.02}
+                    value={rig.smile}
+                    onChange={(e) => setRig((p) => ({ ...p, smile: Number(e.target.value) }))}
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
+                </label>
+
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[11px] font-medium">
+                    <span>Abrir Boca 3D</span>
+                    <span className="font-mono">{Math.round(rig.mouthOpen * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    value={rig.mouthOpen}
+                    onChange={(e) => setRig((p) => ({ ...p, mouthOpen: Number(e.target.value) }))}
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
+                </label>
+
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[11px] font-medium">
+                    <span>Piscar Olhos</span>
+                    <span className="font-mono">{Math.round(rig.blink * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    value={rig.blink}
+                    onChange={(e) => setRig((p) => ({ ...p, blink: Number(e.target.value) }))}
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
+                </label>
+
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[11px] font-medium">
+                    <span>Direção do Olhar</span>
+                    <span className="font-mono">{rig.eyeGazeX.toFixed(2)}</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-1}
+                    max={1}
+                    step={0.04}
+                    value={rig.eyeGazeX}
+                    onChange={(e) => setRig((p) => ({ ...p, eyeGazeX: Number(e.target.value) }))}
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
+                </label>
+
+                <label className="block space-y-0.5">
+                  <div className="flex justify-between text-[11px] font-medium">
+                    <span>Dobrar 5 Dedos (Punho 3D)</span>
+                    <span className="font-mono">{Math.round(rig.fingerCurl * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    value={rig.fingerCurl}
+                    onChange={(e) => setRig((p) => ({ ...p, fingerCurl: Number(e.target.value) }))}
+                    className="w-full accent-amber-500 cursor-pointer"
+                  />
+                </label>
+              </div>
+
+              {/* Sequential Footer: <- Step 1 | Step 3 -> */}
+              <div className="pt-2 border-t border-slate-500/15 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setActiveStep('construcao')}
+                  className={`inline-flex items-center justify-center gap-1 py-2 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${subtleBtnCls}`}
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Construção</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveStep('cabelo_outfit')}
+                  className="flex-1 inline-flex items-center justify-center gap-1 py-2 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-bold cursor-pointer"
+                >
+                  <span>Cabelo & Outfit</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ─────────────────────────────────────────────────────────────────
+              STEP 3: CABELO & OUTFIT (including Lightweight Hair Bust Studio)
+             ───────────────────────────────────────────────────────────────── */}
+          {activeStep === 'cabelo_outfit' && (
+            <div className="space-y-3">
+              {/* Hair Studio (Em Construção — Só Busto Leve) */}
+              <div
+                className={`p-2.5 rounded-lg border space-y-2 ${
+                  darkBg
+                    ? 'bg-indigo-950/40 border-indigo-500/30'
+                    : 'bg-indigo-50/80 border-indigo-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300">
+                    Estúdio de Cabelo (Em Construção)
+                  </span>
+                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-indigo-600/15 text-indigo-700 dark:text-indigo-300">
+                    Só Busto
+                  </span>
+                </div>
+                <p className={`text-[11px] leading-snug ${mutedTextCls}`}>
+                  Isola o busto/cabeça para testar cabelos genéricos com baixo consumo de memória.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleToggleHairBustMode}
+                  className={`w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                    hairBustOnly
+                      ? 'bg-indigo-600 text-white'
+                      : darkBg
+                      ? 'bg-slate-800 text-indigo-300 hover:bg-slate-700 border border-indigo-500/30'
+                      : 'bg-white text-indigo-700 hover:bg-indigo-100 border border-indigo-200'
+                  }`}
+                >
+                  <User className="w-3.5 h-3.5" />
+                  <span>{hairBustOnly ? 'Modo Só Busto Ativo (Voltar Inteiro)' : 'Ativar Modo Só Busto'}</span>
+                </button>
+              </div>
+
+              {/* Universal Hair & Outfit Toggles */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setShowHair((v) => !v)}
+                  className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border text-xs font-bold cursor-pointer ${
+                    showHair
+                      ? 'bg-amber-600 text-white border-amber-500'
+                      : subtleBtnCls
+                  }`}
+                >
+                  {showHair ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                  <span>Cabelo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowOutfit((v) => !v)}
+                  className={`inline-flex items-center justify-center gap-1.5 py-2 rounded-lg border text-xs font-bold cursor-pointer ${
+                    showOutfit
+                      ? 'bg-emerald-600 text-white border-emerald-500'
+                      : subtleBtnCls
+                  }`}
+                >
+                  {showOutfit ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                  <span>Roupa</span>
+                </button>
+              </div>
+
+              {/* ENGINE 0 HAIR & GARMENTS */}
+              {activeStage === 'engine0' && (
+                <div className="space-y-3 pt-2 border-t border-slate-500/15">
+                  <div className="space-y-1.5">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Estilo de Cabelo (StudioHair2D)
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {HAIR_STYLE_OPTIONS.map((h) => (
+                        <button
+                          key={h.id}
+                          type="button"
+                          onClick={() => setE0HairLayer((p) => ({ ...p, enabled: true, style: h.id }))}
+                          className={`py-1 rounded-md text-[10px] font-bold border cursor-pointer ${
+                            e0HairLayer.style === h.id
+                              ? 'bg-amber-500 text-white border-amber-400'
+                              : subtleBtnCls
+                          }`}
+                        >
+                          {h.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Cor do Cabelo
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {HAIR_COLOR_OPTIONS.map((c) => {
+                        const mid = HAIR_PALETTES[c.id]?.mid;
+                        const swatch = mid ? `rgb(${mid[0]}, ${mid[1]}, ${mid[2]})` : '#5a3a28';
+                        return (
+                          <button
+                            key={c.id}
+                            type="button"
+                            onClick={() => setE0HairLayer((p) => ({ ...p, color: c.id }))}
+                            className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] font-bold border cursor-pointer ${
+                              e0HairLayer.color === c.id
+                                ? 'bg-sky-600 text-white border-sky-500'
+                                : subtleBtnCls
+                            }`}
+                          >
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/20"
+                              style={{ backgroundColor: swatch }}
+                            />
+                            <span className="truncate">{c.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <label className="block space-y-0.5">
+                    <div className="flex justify-between text-[11px] font-medium">
+                      <span>Volume do Cabelo</span>
+                      <span className="font-mono">{Math.round(e0HairLayer.volume * 100)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.04}
+                      value={e0HairLayer.volume}
+                      onChange={(e) =>
+                        setE0HairLayer((p) => ({ ...p, volume: Number(e.target.value) }))
+                      }
+                      className="w-full accent-amber-500 cursor-pointer"
+                    />
+                  </label>
+
+                  <div className="space-y-1.5 pt-2 border-t border-slate-500/15">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Peças de Roupa Ajustáveis (Tecido Dinâmico)
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setE0ClothingLayer((p) => ({ ...p, enabled: !p.enabled }))
+                        }
+                        className={`py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          e0ClothingLayer.enabled
+                            ? 'bg-emerald-600 text-white border-emerald-500'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        Regata
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setE0ShortsLayer((p) => ({ ...p, enabled: !p.enabled }))
+                        }
+                        className={`py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          e0ShortsLayer.enabled
+                            ? 'bg-emerald-600 text-white border-emerald-500'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        Shorts
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setE0CapeLayer((p) => ({ ...p, enabled: !p.enabled }))
+                        }
+                        className={`py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          e0CapeLayer.enabled
+                            ? 'bg-indigo-600 text-white border-indigo-500'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        Capa Astral
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setE0MageOutfitLayer((p) => ({ ...p, enabled: !p.enabled }))
+                        }
+                        className={`py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          e0MageOutfitLayer.enabled
+                            ? 'bg-indigo-600 text-white border-indigo-500'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        Outfit Maga
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* ÍNDIGO SEPARATION & PROPS */}
+              {activeStage === 'indigo' && (
+                <div className="space-y-2.5 pt-2 border-t border-slate-500/15">
+                  <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                    Inspeção de Peças & Acessórios
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setIndigoParkHairAside((v) => !v)}
+                      className={`py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                        indigoParkHairAside
+                          ? 'bg-amber-500 text-white border-amber-400'
+                          : subtleBtnCls
+                      }`}
+                    >
+                      Separar Cabelo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIndigoParkClothesAside((v) => !v)}
+                      className={`py-1.5 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                        indigoParkClothesAside
+                          ? 'bg-amber-500 text-white border-amber-400'
+                          : subtleBtnCls
+                      }`}
+                    >
+                      Separar Roupa
+                    </button>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Acessórios / Props 3D
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {GENSHIN_PROP_OPTIONS.map((prop) => (
+                        <button
+                          key={prop.id}
+                          type="button"
+                          onClick={() => setIndigoPropId(prop.id)}
+                          className={`py-1 px-2 rounded-md text-[10px] font-bold border cursor-pointer truncate ${
+                            indigoPropId === prop.id
+                              ? 'bg-sky-600 text-white border-sky-500'
+                              : subtleBtnCls
+                          }`}
+                        >
+                          {prop.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Sequential Footer <- Step 2 */}
+              <div className="pt-2 border-t border-slate-500/15">
+                <button
+                  type="button"
+                  onClick={() => setActiveStep('expressoes_poses')}
+                  className={`w-full inline-flex items-center justify-center gap-1 py-2 px-3 rounded-lg border text-xs font-bold cursor-pointer ${subtleBtnCls}`}
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                  <span>Voltar: Expressões & Poses</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </aside>
+      )}
+
+      {/* ═══════════════════════════════════════════════════════════════════
+          UNIFIED COMPACT BOTTOM DOCK (Angles · Focus · Luz & Sombra · Tools)
+         ═══════════════════════════════════════════════════════════════════ */}
+      <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 max-w-[97vw] pointer-events-auto">
+        {dockCollapsed ? (
+          <button
+            type="button"
+            onClick={() => setDockCollapsed(false)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border shadow-md text-xs font-bold cursor-pointer ${surfaceCls}`}
+          >
+            <ChevronUp className="w-3.5 h-3.5" />
+            <span>Controles 360°</span>
+          </button>
+        ) : (
+          <div
+            className={`flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 px-3 py-2 rounded-2xl border shadow-md ${surfaceCls}`}
+          >
+            {/* Collapse Dock */}
+            <button
+              type="button"
+              onClick={() => setDockCollapsed(true)}
+              title="Recolher barra inferior"
+              className={`p-1 rounded-md cursor-pointer ${mutedTextCls} hover:bg-slate-500/15`}
+            >
+              <ChevronDown className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Camera Angles */}
+            <div className="flex items-center gap-0.5">
+              {(
+                [
+                  { id: 'front' as const, label: '0°' },
+                  { id: 'threeQuarter' as const, label: '3/4' },
+                  { id: 'profile' as const, label: '90°' },
+                  { id: 'back' as const, label: '180°' },
+                ] as const
+              ).map((ang) => (
+                <button
+                  key={ang.id}
+                  type="button"
+                  onClick={() => handleSelectAngle(ang.id)}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                    activeAngle === ang.id && !autoRotate
+                      ? 'bg-sky-600 text-white'
+                      : darkBg
+                      ? 'text-slate-300 hover:bg-slate-800'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {ang.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setAutoRotate((v) => !v)}
+                title="Girar 360° automaticamente"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                  autoRotate
+                    ? 'bg-amber-500 text-white'
+                    : darkBg
+                    ? 'text-slate-300 hover:bg-slate-800'
+                    : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <RotateCw className="w-3 h-3" />
+                <span>360°</span>
+              </button>
+            </div>
+
+            <div className={`h-4 w-px ${dividerCls}`} />
+
+            {/* Camera Focus */}
+            <div className="flex items-center gap-0.5">
+              {(
+                [
+                  { id: 'full' as const, label: 'Completo' },
+                  { id: 'face' as const, label: 'Rosto' },
+                  { id: 'hands' as const, label: 'Mãos' },
+                  { id: 'feet' as const, label: 'Pés' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => handleSelectFocus(f.id)}
+                  className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors ${
+                    activeFocus === f.id
+                      ? 'bg-amber-500 text-white'
+                      : darkBg
+                      ? 'text-slate-300 hover:bg-slate-800'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className={`h-4 w-px ${dividerCls}`} />
+
+            {/* Inline Lighting & Shadow Sliders (ALWAYS visible on every character!) */}
+            <div className="flex items-center gap-2.5 px-1">
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold">
+                <span className={mutedTextCls}>Luz ({Math.round(lighting.lightAngleDeg)}°)</span>
+                <input
+                  type="range"
+                  min={-180}
+                  max={180}
+                  step={3}
+                  value={lighting.lightAngleDeg}
+                  onChange={(e) =>
+                    setLighting((p) => ({ ...p, lightAngleDeg: Number(e.target.value) }))
+                  }
+                  className="w-16 accent-amber-500 cursor-pointer"
+                />
+              </label>
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold">
+                <span className={mutedTextCls}>Sombra</span>
+                <input
+                  type="range"
+                  min={0.3}
+                  max={1.6}
+                  step={0.05}
+                  value={lighting.shadowStrength}
+                  onChange={(e) =>
+                    setLighting((p) => ({ ...p, shadowStrength: Number(e.target.value) }))
+                  }
+                  className="w-14 accent-amber-500 cursor-pointer"
+                />
+              </label>
+            </div>
+
+            <div className={`h-4 w-px ${dividerCls}`} />
+
+            {/* Utilities: Zoom, Reset, Wireframe, Inspector, PNG */}
+            <div className="flex items-center gap-1">
+              {activeStage !== 'indigo' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleZoom(0.84)}
+                    title="Aproximar Zoom"
+                    className={`p-1.5 rounded-lg border cursor-pointer ${subtleBtnCls}`}
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleZoom(1.19)}
+                    title="Afastar Zoom"
+                    className={`p-1.5 rounded-lg border cursor-pointer ${subtleBtnCls}`}
+                  >
+                    <ZoomOut className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={handleResetCamera}
+                title="Resetar Câmera"
+                className={`p-1.5 rounded-lg border cursor-pointer ${subtleBtnCls}`}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowWireframe((v) => !v)}
+                title="Mostrar / Ocultar Malha 3D"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                  showWireframe
+                    ? 'bg-indigo-600 text-white border-indigo-500'
+                    : subtleBtnCls
+                }`}
+              >
+                <Grid className="w-3.5 h-3.5" />
+                <span>Malha</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowInspector((v) => !v)}
+                title="Abrir / Ocultar Painel Lateral"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                  showInspector
+                    ? 'bg-amber-500 text-white border-amber-400'
+                    : subtleBtnCls
+                }`}
+              >
+                <Sliders className="w-3.5 h-3.5" />
+                <span>Painel</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportPng}
+                title="Baixar PNG"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${subtleBtnCls}`}
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>PNG</span>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
+
+      {/* Live FPS Counter (Bottom-Right) */}
+      <FpsCounterBadge darkBg={darkBg} />
     </div>
   );
 };

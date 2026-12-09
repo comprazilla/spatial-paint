@@ -3,7 +3,6 @@ import {
   Activity,
   Bone,
   Box,
-  ChevronDown,
   Cpu,
   Download,
   FileCode2,
@@ -42,16 +41,13 @@ import mannequinOverheadBackImg from './assets/images/mannequin_overhead_back_17
 import animeChar2dRefImg from './assets/images/anime_tpose_bald_ref_1796235331769.jpg';
 import shortHairTurnaroundImg from './assets/images/short_hair_turnaround_1796506621851.jpg';
 import genshinPoseRefImg from './assets/images/genshin_vpose_palms_back_1796605230548.jpg';
-import { AnimeCasual2DCanvas } from './components/AnimeCasual2DCanvas';
 import { AnalysisDrawer } from './components/AnalysisDrawer';
-import { AnimeRebuildV2Lab } from './v2/AnimeRebuildV2Lab';
-import { ProceduralHeadMiniStudio } from './components/ProceduralHeadMiniStudio';
-import { PureProceduralLab } from './components/PureProceduralLab';
 import {
   AnimeOriginal2DStudio,
   type AnimeOriginal2DLaunchConfig,
 } from './components/AnimeOriginal2DStudio';
 import { CharacterCatalogModal } from './components/CharacterCatalogModal';
+import { FpsCounterBadge } from './components/FpsCounterBadge';
 import {
   buildUnifiedCharacterCatalog,
   getActiveCatalogItemId,
@@ -63,12 +59,6 @@ import {
 import type { GenshinCharacterVariant } from './engine/genshinCharacterSpec';
 import { FaceControlsPanel, type FaceModelOption } from './components/FaceControlsPanel';
 import { HandControlsPanel } from './components/HandControlsPanel';
-import {
-  loadOrGetAnime2KFaceBundle,
-  getCachedAnime2KFaceBundle,
-  setCachedAnime2KFaceBundle,
-} from './v2/animeFaceBundle';
-import { registerRaw1650BaseJSON } from './v2/remesh1650HeadV2';
 import type { FaceArtProfile } from './engine/renderer2d';
 import {
   HoneycombNav,
@@ -214,6 +204,9 @@ const SKIN_STYLE_BUTTONS: Array<{ id: SkinStyleId; label: string }> = [
   { id: 'fortiche', label: 'Fortiche' },
   { id: 'humana', label: 'Humana' },
   { id: 'anime', label: 'Anime' },
+  { id: 'argila', label: 'Argila (Clay)' },
+  { id: 'zonas', label: 'Zonas' },
+  { id: 'normal', label: 'Normal Map' },
 ];
 
 const HAIR_STYLE_OPTIONS: Array<{ id: HairStyleId; label: string }> = [
@@ -236,13 +229,22 @@ const MORPH_CONTROLS: Array<{
   label: string;
   min: number;
   max: number;
+  group: 'body' | 'face';
 }> = [
-  { key: 'head', label: 'Cabeça', min: 80, max: 125 },
-  { key: 'shoulders', label: 'Ombros', min: 75, max: 125 },
-  { key: 'bust', label: 'Busto', min: 75, max: 150 },
-  { key: 'waist', label: 'Cintura', min: 70, max: 130 },
-  { key: 'hips', label: 'Quadril', min: 80, max: 140 },
-  { key: 'thighs', label: 'Coxas', min: 80, max: 135 },
+  { key: 'head', label: 'Cabeça (Escala)', min: 80, max: 125, group: 'body' },
+  { key: 'shoulders', label: 'Ombros', min: 75, max: 125, group: 'body' },
+  { key: 'bust', label: 'Busto', min: 75, max: 150, group: 'body' },
+  { key: 'armWidth', label: 'Largura dos Braços', min: 70, max: 145, group: 'body' },
+  { key: 'waist', label: 'Cintura', min: 70, max: 130, group: 'body' },
+  { key: 'belly', label: 'Barriga / Abdômen', min: 75, max: 145, group: 'body' },
+  { key: 'hips', label: 'Quadril', min: 80, max: 140, group: 'body' },
+  { key: 'thighs', label: 'Coxas', min: 80, max: 135, group: 'body' },
+  { key: 'calves', label: 'Panturrilha', min: 75, max: 145, group: 'body' },
+  { key: 'chinHeight', label: 'Altura / Afinar Queixo', min: 70, max: 135, group: 'face' },
+  { key: 'jawWidth', label: 'Largura da Mandíbula', min: 70, max: 135, group: 'face' },
+  { key: 'cheekVolume', label: 'Volume da Bochecha', min: 70, max: 135, group: 'face' },
+  { key: 'eyeSize', label: 'Tamanho dos Olhos', min: 75, max: 135, group: 'face' },
+  { key: 'browArch', label: 'Arco da Sobrancelha', min: 70, max: 135, group: 'face' },
 ];
 
 const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string; yaw: number; pitch: number }> = [
@@ -587,8 +589,10 @@ export default function App() {
     | 'overheadClap'
     | 'heartHead'
   >('genshinCasualPose');
-  const [v2LabOpen, setV2LabOpen] = useState(false);
   const [pixelArtModalOpen, setPixelArtModalOpen] = useState(false);
+  const pixelArtModalOpenRef = useRef(pixelArtModalOpen);
+  pixelArtModalOpenRef.current = pixelArtModalOpen;
+  const [hairStudioBustMode, setHairStudioBustMode] = useState(false);
   const [v2AppliedToStudio, setV2AppliedToStudio] = useState(false);
   const [autoSpin, setAutoSpinState] = useState(false);
   const [morphs, setMorphsState] = useState<MorphState>({ ...DEFAULT_MORPHS });
@@ -647,18 +651,13 @@ export default function App() {
   const [isPanning, setIsPanning] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [analysisOpen, setAnalysisOpen] = useState(false);
-  const [headMiniStudioOpen, setHeadMiniStudioOpen] = useState(false);
-  const headMiniStudioOpenRef = useRef(headMiniStudioOpen);
-  headMiniStudioOpenRef.current = headMiniStudioOpen;
-  const [pureProceduralOpen, setPureProceduralOpen] = useState(false);
-  const pureProceduralOpenRef = useRef(pureProceduralOpen);
-  pureProceduralOpenRef.current = pureProceduralOpen;
   const [anime2dStudioOpen, setAnime2dStudioOpen] = useState(true);
+  const anime2dStudioOpenRef = useRef(anime2dStudioOpen);
+  anime2dStudioOpenRef.current = anime2dStudioOpen;
   const [activeProceduralVariant, setActiveProceduralVariant] = useState<GenshinCharacterVariant>('blue_genshin');
   const [anime2dLaunchConfig, setAnime2dLaunchConfig] = useState<AnimeOriginal2DLaunchConfig | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [catalogInitialFilter, setCatalogInitialFilter] = useState<CatalogFilterId>('all');
-  const [miniEnginesOpen, setMiniEnginesOpen] = useState(false);
   const [hudAngles, setHudAngles] = useState({ yaw: 344, pitch: 4 });
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -716,19 +715,7 @@ export default function App() {
     };
   }, []);
 
-  // Preload Anime 2K face bundle in background for instant switching in studio
-  useEffect(() => {
-    loadOrGetAnime2KFaceBundle()
-      .then((bundle) => {
-        v2RebuiltShellRef.current = bundle.shell;
-        v2FacePaintCanvasRef.current = bundle.facePaintCanvas;
-        v2ArtProfileRef.current = bundle.faceArtProfile;
-        loopStateRef.current.needsRender = true;
-      })
-      .catch((err) => {
-        console.warn('Anime 2K face preload deferred:', err);
-      });
-  }, []);
+  // Sequential Engine Memory Guard: no background 2K face bundle preload
 
   // Core frame renderer
   const renderFrame = useCallback(() => {
@@ -1487,7 +1474,6 @@ export default function App() {
           miraiRes.ok ? miraiRes.json() : Promise.resolve(null),
         ]);
         if (cancelled) return;
-        registerRaw1650BaseJSON(data);
 
         // 0) Build Astral Mage Character (Remesh Estrutural em Losangos Diagonais)
         let shellAstralMage: MeshShell | null = null;
@@ -1691,7 +1677,7 @@ export default function App() {
 
     const tick = (now: number) => {
       if (cancelled) return;
-      if (headMiniStudioOpenRef.current || pureProceduralOpenRef.current) {
+      if (anime2dStudioOpenRef.current || pixelArtModalOpenRef.current) {
         loopStateRef.current.lastTime = now;
         timerId = window.setTimeout(() => {
           if (!cancelled) rafId = requestAnimationFrame(tick);
@@ -2564,13 +2550,6 @@ export default function App() {
       loopStateRef.current.needsRender = true;
       return next;
     });
-    if (key === 'style' && value === 'chanel2k') {
-      loadOrGetAnime2KFaceBundle()
-        .then(() => {
-          loopStateRef.current.needsRender = true;
-        })
-        .catch(() => {});
-    }
   };
 
   const toggleHairOnlyView = () => {
@@ -3417,174 +3396,6 @@ export default function App() {
   };
 
   // V2 Isolated 2D -> 360° 3D Mesh Rebuild integration handlers (100% reversible)
-  const applyV2RebuildToStudio = useCallback(
-    (payload: {
-      rebuiltShell: MeshShell;
-      facePaintCanvas?: HTMLCanvasElement | null;
-      showFacePaint3D?: boolean;
-      showFace2DOverlay?: boolean;
-      faceArtProfile?: FaceArtProfile | null;
-      morphs: MorphState;
-      skin: Partial<SkinLayerState>;
-      hair: Partial<HairLayerState>;
-      cloth: Partial<ClothingLayerState>;
-      shorts: Partial<ShortsLayerState>;
-    }) => {
-      let targetShell = payload.rebuiltShell;
-      if (!targetShell || targetShell.verts.length === 0) {
-        const cached = getCachedAnime2KFaceBundle();
-        if (cached?.shell) {
-          targetShell = cached.shell;
-        }
-      }
-      activeShellRef.current = targetShell;
-      v2RebuiltShellRef.current = targetShell;
-
-      if (payload.facePaintCanvas) {
-        v2FacePaintCanvasRef.current = payload.facePaintCanvas;
-        setFacePaintCanvasState(payload.facePaintCanvas);
-        loopStateRef.current.facePaintCanvas = payload.facePaintCanvas;
-      }
-      if (payload.faceArtProfile) {
-        v2ArtProfileRef.current = payload.faceArtProfile;
-        setFaceArtProfileState(payload.faceArtProfile);
-        loopStateRef.current.faceArtProfile = payload.faceArtProfile;
-      }
-
-      const usePaint3D = payload.showFacePaint3D !== undefined ? payload.showFacePaint3D : true;
-      const useOverlay2D = payload.showFace2DOverlay !== undefined ? payload.showFace2DOverlay : false;
-      const faceOpt: FaceModelOption = usePaint3D
-        ? 'anime2k_paint'
-        : useOverlay2D
-        ? 'anime2k_vector'
-        : 'anime2k_sculpt';
-      setShowFacePaint3DState(usePaint3D);
-      setShowFace2DOverlayState(useOverlay2D);
-      setFaceModelOptionState(faceOpt);
-      loopStateRef.current.faceModelOption = faceOpt;
-      loopStateRef.current.showFacePaint3D = usePaint3D;
-      loopStateRef.current.showFace2DOverlay = useOverlay2D;
-
-      if (payload.rebuiltShell) {
-        const fallbackPaint =
-          payload.facePaintCanvas ||
-          v2FacePaintCanvasRef.current ||
-          getCachedAnime2KFaceBundle()?.facePaintCanvas;
-        const fallbackArt =
-          payload.faceArtProfile ||
-          v2ArtProfileRef.current ||
-          getCachedAnime2KFaceBundle()?.faceArtProfile;
-        const prevCached = getCachedAnime2KFaceBundle();
-        if (fallbackPaint && fallbackArt) {
-          setCachedAnime2KFaceBundle({
-            shell: payload.rebuiltShell,
-            facePaintCanvas: fallbackPaint,
-            faceArtProfile: fallbackArt,
-            scannedHair: prevCached?.scannedHair,
-          });
-        }
-      }
-
-      clothShellRef.current = createTankTopShell();
-      shortsShellRef.current = createShortsShell();
-      scalpShellRef.current = createScalpShell();
-
-      const nextMorphs: MorphState = { ...DEFAULT_MORPHS, ...payload.morphs };
-      const nextSkin: SkinLayerState = { ...loopStateRef.current.skinLayer, ...payload.skin };
-      const nextHair: HairLayerState = { ...loopStateRef.current.hairLayer, ...payload.hair };
-      const nextCloth: ClothingLayerState = { ...loopStateRef.current.clothingLayer, ...payload.cloth };
-      const nextShorts: ShortsLayerState = { ...loopStateRef.current.shortsLayer, ...payload.shorts };
-
-      loopStateRef.current.morphs = nextMorphs;
-      loopStateRef.current.skinLayer = nextSkin;
-      loopStateRef.current.hairLayer = nextHair;
-      loopStateRef.current.clothingLayer = nextCloth;
-      loopStateRef.current.shortsLayer = nextShorts;
-      loopStateRef.current.showQuads = false;
-      loopStateRef.current.showRebuildOverlay = false;
-      loopStateRef.current.needsRender = true;
-
-      setMorphsState(nextMorphs);
-      setSkinLayerState(nextSkin);
-      setHairLayerState(nextHair);
-      setClothingLayerState(nextCloth);
-      setShortsLayerState(nextShorts);
-      setShowQuadsState(false);
-      setShowRebuildOverlayState(false);
-      setV2AppliedToStudio(true);
-      setV2LabOpen(false);
-      setShowRefSheet(false);
-
-      // Frame head cleanly in Three.js and open Rosto & Pele inspector
-      setRostoSubTab('rosto');
-      setActiveInspector('rosto');
-      selectIsolationPart('head', 'rosto');
-
-      setAnalysisReport(
-        analyzeShell(
-          payload.rebuiltShell,
-          'Anime-2D-Rebuild-360-V2',
-          nativeMetaRef.current.halfV,
-          nativeMetaRef.current.halfT
-        )
-      );
-      showToast('Novo Rosto Anime 2K (Remesh 1650 + Pintura 3D) aplicado no estúdio!');
-    },
-    [selectIsolationPart, showToast]
-  );
-
-  const restoreFromV2Rebuild = useCallback(() => {
-    const target =
-      meshMode === 'subCC' && nativeSubRef.current
-        ? nativeSubRef.current
-        : meshMode === 'raw1650' && nativeRawRef.current
-        ? nativeRawRef.current
-        : nativeHandRefinedRef.current;
-    if (target) {
-      activeShellRef.current = target;
-      clothShellRef.current = createTankTopShell();
-      shortsShellRef.current = createShortsShell();
-      scalpShellRef.current = createScalpShell();
-      setAnalysisReport(
-        analyzeShell(
-          target,
-          meshMode === 'subCC'
-            ? 'female_base_1650v (Catmull-Clark)'
-            : meshMode === 'raw1650'
-            ? 'female_base_model_estrutural_1650v.json'
-            : 'female_base_1650v (Mão Refinada)',
-          nativeMetaRef.current.halfV,
-          nativeMetaRef.current.halfT
-        )
-      );
-    }
-    setFaceModelOptionState('original');
-    setShowFacePaint3DState(false);
-    setShowFace2DOverlayState(false);
-    setFacePaintCanvasState(null);
-    setFaceArtProfileState(null);
-
-    loopStateRef.current.faceModelOption = 'original';
-    loopStateRef.current.showFacePaint3D = false;
-    loopStateRef.current.showFace2DOverlay = false;
-    loopStateRef.current.facePaintCanvas = null;
-    loopStateRef.current.faceArtProfile = null;
-    loopStateRef.current.morphs = { ...DEFAULT_MORPHS };
-    loopStateRef.current.skinLayer = { ...DEFAULT_SKIN_LAYER };
-    loopStateRef.current.hairLayer = { ...DEFAULT_HAIR_LAYER };
-    loopStateRef.current.clothingLayer = { ...DEFAULT_CLOTHING_LAYER };
-    loopStateRef.current.shortsLayer = { ...DEFAULT_SHORTS_LAYER };
-    loopStateRef.current.needsRender = true;
-
-    setMorphsState({ ...DEFAULT_MORPHS });
-    setSkinLayerState({ ...DEFAULT_SKIN_LAYER });
-    setHairLayerState({ ...DEFAULT_HAIR_LAYER });
-    setClothingLayerState({ ...DEFAULT_CLOTHING_LAYER });
-    setShortsLayerState({ ...DEFAULT_SHORTS_LAYER });
-    setV2AppliedToStudio(false);
-    showToast('Malha e estilo originais restaurados (V2 desativado).');
-  }, [meshMode, showToast]);
-
   const selectFaceModel = useCallback(
     async (option: FaceModelOption) => {
       setFaceModelOptionState(option);
@@ -3634,63 +3445,6 @@ export default function App() {
         showToast(
           `Rosto Low-Poly · Teste Pixel Art HD (256x256 NearestFilter · ${asset.audit.vertices}v).`
         );
-      } else if (
-        option === 'anime2k' ||
-        option === 'anime2k_paint' ||
-        option === 'anime2k_sculpt' ||
-        option === 'anime2k_vector'
-      ) {
-        importedRawRef.current = null;
-        importedShellRef.current = null;
-        setImportedName(null);
-        setImportedTexturedMeta(null);
-        setActiveSavedId(null);
-        let bundle = getCachedAnime2KFaceBundle();
-        if (!bundle || !v2RebuiltShellRef.current) {
-          showToast('Carregando Rosto Anime 2K...');
-          try {
-            bundle = await loadOrGetAnime2KFaceBundle();
-            v2RebuiltShellRef.current = bundle.shell;
-            v2FacePaintCanvasRef.current = bundle.facePaintCanvas;
-            v2ArtProfileRef.current = bundle.faceArtProfile;
-          } catch (err) {
-            console.error('Failed to load Anime 2K face bundle:', err);
-            showToast('Erro ao carregar o rosto Anime 2K');
-            return;
-          }
-        }
-        if (v2RebuiltShellRef.current) {
-          activeShellRef.current = v2RebuiltShellRef.current;
-        }
-        if (v2FacePaintCanvasRef.current) {
-          setFacePaintCanvasState(v2FacePaintCanvasRef.current);
-          loopStateRef.current.facePaintCanvas = v2FacePaintCanvasRef.current;
-        }
-        if (v2ArtProfileRef.current) {
-          setFaceArtProfileState(v2ArtProfileRef.current);
-          loopStateRef.current.faceArtProfile = v2ArtProfileRef.current;
-        }
-
-        const isPaint = option === 'anime2k' || option === 'anime2k_paint';
-        const isVector = option === 'anime2k_vector';
-
-        loopStateRef.current.showFacePaint3D = isPaint;
-        setShowFacePaint3DState(isPaint);
-        loopStateRef.current.showFace2DOverlay = isVector;
-        setShowFace2DOverlayState(isVector);
-        setV2AppliedToStudio(true);
-
-        setRostoSubTab('rosto');
-        setActiveInspector('rosto');
-        selectIsolationPart('head', 'rosto');
-
-        const label =
-          option === 'anime2k_sculpt'
-            ? 'Rosto Anime 2K (Só Escultura 3D) ativado!'
-            : option === 'anime2k_vector'
-            ? 'Rosto Anime 2K (Traço Vetor 2D) ativado!'
-            : 'Rosto Anime 2K (Remesh 1650 + Pintura 3D) ativado!';
-        showToast(label);
       } else {
         importedRawRef.current = null;
         importedShellRef.current = null;
@@ -3728,7 +3482,6 @@ export default function App() {
     (item: CatalogCharacterItem, overrideAction?: CatalogLaunchAction) => {
       const actionToRun = overrideAction ?? item.launchAction;
       setCatalogOpen(false);
-      setMiniEnginesOpen(false);
 
       if (actionToRun.kind === 'studio_mesh') {
         setAnime2dStudioOpen(false);
@@ -3766,11 +3519,18 @@ export default function App() {
         return;
       }
       if (actionToRun.kind === 'mini_engine') {
-        setAnime2dStudioOpen(false);
-        if (actionToRun.engine === '0_3d') setHeadMiniStudioOpen(true);
-        else if (actionToRun.engine === 'pure_procedural') setPureProceduralOpen(true);
-        else if (actionToRun.engine === 'pixel_art') setPixelArtModalOpen(true);
-        else if (actionToRun.engine === 'v2_lab') setV2LabOpen(true);
+        if (actionToRun.engine === 'pixel_art') {
+          setAnime2dStudioOpen(false);
+          setPixelArtModalOpen(true);
+        } else {
+          // Estúdio de Cabelo (Em Construção — Só Busto) dentro da Engine Unificada
+          setAnime2dLaunchConfig({
+            token: Date.now(),
+            stage: 'engine0',
+            step: 'cabelo_outfit',
+          });
+          setAnime2dStudioOpen(true);
+        }
       }
     },
     [loadSavedCharacter, selectFaceModel, setLayoutMode, setMeshMode, showToast]
@@ -4498,7 +4258,9 @@ export default function App() {
         </div>
       </div>
 
-      {/* Organized 3-Zone Top Bar */}
+      {/* Organized 3-Zone Top Bar & Studio Base Chrome (hidden when sub-studios are open) */}
+      {!anime2dStudioOpen && !pixelArtModalOpen && (
+        <>
       <header className="fixed top-3 left-4 right-4 z-30 flex items-center justify-between gap-2 pointer-events-none">
         {/* Left Zone: Wordmark + Personagens Grid Trigger + Mini Engines Menu + Active Character Info */}
         <div className="pointer-events-auto relative flex items-center gap-1.5 rounded-xl bg-white/90 dark:bg-[#091421]/88 backdrop-blur-md border border-slate-900/10 dark:border-sky-200/14 px-2.5 py-1 shadow-sm">
@@ -4510,11 +4272,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              setMiniEnginesOpen(false);
               setCatalogInitialFilter('all');
               setCatalogOpen(true);
             }}
-            title="Abrir Catálogo em Grid de Personagens (origens, engines, notas inacabadas e importados)"
+            title="Abrir Catálogo em Grid de Personagens"
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-sky-600 text-white hover:bg-sky-500 shadow-xs"
           >
             <LayoutGrid className="w-3.5 h-3.5" />
@@ -4523,102 +4284,29 @@ export default function App() {
 
           <button
             type="button"
-            onClick={() => setMiniEnginesOpen((v) => !v)}
-            title="Abrir Mini Engines do projeto (3D Procedural 360°, Engine 0→3D, Pixel Art HD, Procedural Pura, Lab V2)"
-            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              miniEnginesOpen
-                ? 'bg-indigo-600 text-white'
-                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-900/10 dark:hover:bg-white/12'
-            }`}
+            onClick={() => {
+              setPixelArtModalOpen(false);
+              setAnime2dStudioOpen(true);
+            }}
+            title="Abrir Engine 360° Unificada (Construção, Expressões & Poses, Cabelo & Outfit e Engine 0 Builder)"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-indigo-600 text-white hover:bg-indigo-500 shadow-xs"
           >
             <Cpu className="w-3.5 h-3.5" />
-            <span>Mini Engines</span>
-            <ChevronDown className="w-3 h-3 opacity-75" />
+            <span>Engine</span>
           </button>
 
-          {/* Compact Mini Engines Dropdown */}
-          {miniEnginesOpen && (
-            <div className="absolute top-full left-0 mt-2 w-80 rounded-xl bg-white dark:bg-[#0b1523] border border-slate-900/15 dark:border-slate-700/80 shadow-xl p-1.5 z-40">
-              <div className="px-2.5 py-1.5 text-[11px] font-bold text-slate-500 dark:text-slate-400">
-                Motores de Criação e Estudo
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setMiniEnginesOpen(false);
-                  setAnime2dStudioOpen(true);
-                }}
-                className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-sky-500/10 transition-colors cursor-pointer"
-              >
-                <div className="text-xs font-bold text-sky-700 dark:text-sky-300">
-                  3D Procedural 360° (Pintura → Curvas)
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Anime Casual Pose V (Referência inacabada · Cabelo a fazer)
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMiniEnginesOpen(false);
-                  setHeadMiniStudioOpen(true);
-                }}
-                className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-indigo-500/10 transition-colors cursor-pointer"
-              >
-                <div className="text-xs font-bold text-indigo-700 dark:text-indigo-300">
-                  Engine 0→3D (Cabeça & Corpo)
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Construção guiada pelas 3 vistas com cloth & salvamento no projeto
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMiniEnginesOpen(false);
-                  setPixelArtModalOpen(true);
-                }}
-                className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-amber-500/10 transition-colors cursor-pointer"
-              >
-                <div className="text-xs font-bold text-amber-700 dark:text-amber-300">
-                  Pixel Art HD (2.5D / Scout 3D)
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Princesa Texel em grid + cena urbana 3D Tropa de Exploração
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMiniEnginesOpen(false);
-                  setPureProceduralOpen(true);
-                }}
-                className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-emerald-500/10 transition-colors cursor-pointer"
-              >
-                <div className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                  Procedural Pura (Comparativo)
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Estudo sem .GLB e sem SkinnedMesh
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMiniEnginesOpen(false);
-                  setV2LabOpen(true);
-                }}
-                className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-teal-500/10 transition-colors cursor-pointer"
-              >
-                <div className="text-xs font-bold text-teal-700 dark:text-teal-300">
-                  Lab 2D→3D V2 (Rebuild 360°)
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Rosto 2K e cabelos escaneados aplicáveis ao Studio Base
-                </div>
-              </button>
-            </div>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              setAnime2dStudioOpen(false);
+              setPixelArtModalOpen(true);
+            }}
+            title="Abrir Estúdio de Animação (Pixel Art 2.5D / 3D)"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-amber-500 text-white hover:bg-amber-400 shadow-xs"
+          >
+            <Play className="w-3.5 h-3.5" />
+            <span>Animação</span>
+          </button>
 
           <span aria-hidden="true" className="hidden lg:inline text-slate-300 dark:text-slate-600">
             ·
@@ -4836,17 +4524,6 @@ export default function App() {
 
         {/* Right Zone: Reference Toggle + Primary Export CTA */}
         <div className="pointer-events-auto flex items-center gap-1.5 rounded-xl bg-white/90 dark:bg-[#091421]/88 backdrop-blur-md border border-slate-900/10 dark:border-sky-200/14 px-2 py-1 shadow-sm shrink-0">
-          {v2AppliedToStudio && (
-            <button
-              type="button"
-              onClick={restoreFromV2Rebuild}
-              title="Remover rebuild V2 e voltar imediatamente para a malha original"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[10.5px] font-semibold transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <RotateCcw className="w-3 h-3" />
-              Sair V2
-            </button>
-          )}
           <button
             type="button"
             onClick={() => setShowRefSheet((v) => !v)}
@@ -4951,7 +4628,7 @@ export default function App() {
                   onSelectFaceModel={selectFaceModel}
                   onToggleFacePaint3D={toggleFacePaint3D}
                   onToggleFace2DOverlay={toggleFace2DOverlay}
-                  onOpenV2Lab={() => setV2LabOpen(true)}
+                  onOpenV2Lab={() => setActiveInspector('medidas')}
                   onSelectExpression={selectFaceExpression}
                   onChangeField={updateFaceField}
                   onChangeSkin={updateSkinLayer}
@@ -5055,10 +4732,72 @@ export default function App() {
               'Apenas tornozelos, pés e dedos estão isolados no canvas com zoom macro de contato ao solo.'
             )}
 
-          {/* 4. MEDIDAS DO CORPO */}
+          {/* 4. MEDIDAS DO CORPO + REBUILD FACIAL ENGINE 0 */}
           {activeInspector === 'medidas' && (
-            <div className="space-y-2.5">
-              {MORPH_CONTROLS.map((ctrl) => {
+            <div className="space-y-3">
+              <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1.5 text-[10.5px] text-emerald-800 dark:text-emerald-200">
+                <span className="font-bold">Rebuild Total (Engine 0 + Female Base):</span> Modele proporções corporais e feições faciais sem precisar reconstruir a malha do zero.
+              </div>
+
+              <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Acabamento & Inspeção 3D (Engine 0)
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {(
+                  [
+                    { id: 'fortiche', label: 'Pintado' },
+                    { id: 'argila', label: 'Argila' },
+                    { id: 'zonas', label: 'Zonas' },
+                    { id: 'normal', label: 'Normal' },
+                  ] as Array<{ id: SkinStyleId; label: string }>
+                ).map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => updateSkinLayer('style', st.id)}
+                    className={`py-1 rounded-md text-[10px] font-semibold transition-colors cursor-pointer ${
+                      skinLayer.style === st.id
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'bg-slate-900/[0.06] dark:bg-white/[0.08] hover:bg-slate-900/12 dark:hover:bg-white/14'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 pt-1">
+                Feições Faciais (Engine 0 Rig)
+              </div>
+              {MORPH_CONTROLS.filter((c) => c.group === 'face').map((ctrl) => {
+                const pct = Math.round(morphs[ctrl.key] * 100);
+                return (
+                  <div key={ctrl.key}>
+                    <div className="flex justify-between text-[11px] mb-0.5">
+                      <span className="font-medium text-slate-700 dark:text-slate-200">
+                        {ctrl.label}
+                      </span>
+                      <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                        {pct}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={ctrl.min}
+                      max={ctrl.max}
+                      value={pct}
+                      aria-label={ctrl.label}
+                      onChange={(e) => updateMorph(ctrl.key, Number(e.target.value))}
+                      className="studio-range w-full"
+                    />
+                  </div>
+                );
+              })}
+
+              <div className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 pt-1 border-t border-slate-900/10 dark:border-white/10">
+                Anatomia Corporal (Female Base)
+              </div>
+              {MORPH_CONTROLS.filter((c) => c.group === 'body').map((ctrl) => {
                 const pct = Math.round(morphs[ctrl.key] * 100);
                 return (
                   <div key={ctrl.key}>
@@ -5090,7 +4829,7 @@ export default function App() {
                   className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-slate-900/[0.07] dark:bg-white/[0.08] hover:bg-slate-900/14 dark:hover:bg-white/16 text-[11px] font-semibold transition-colors cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  Restaurar Proporções
+                  Restaurar Proporções Originais
                 </button>
               </div>
             </div>
@@ -6179,21 +5918,13 @@ export default function App() {
 
       {/* Floating 2D Character & Arm Pose Reference Card (avoids inspector collision) */}
       {showRefSheet && (() => {
-        type RefItem =
-          | {
-              id: 'rostoUnico2d' | 'moletom2d' | 'moletomFace2d';
-              label: string;
-              title: string;
-              canvasMode: 'faceOnly' | 'turnaround' | 'portrait';
-            }
-          | {
-              id: Exclude<typeof refSheetTab, 'rostoUnico2d' | 'moletom2d' | 'moletomFace2d'>;
-              label: string;
-              title: string;
-              src: string;
-              alt: string;
-            };
-        const refItems: RefItem[] = [
+        const refItems: Array<{
+          id: typeof refSheetTab;
+          label: string;
+          title: string;
+          src: string;
+          alt: string;
+        }> = [
           {
             id: 'genshinCasualPose',
             label: 'Genshin Crop/Shorts',
@@ -6209,29 +5940,11 @@ export default function App() {
             alt: 'Folha de referência ortográfica para Papel Vegetal 3D: personagem simples de cabelo curto em frente, perfil, costas e close do rosto',
           },
           {
-            id: 'rostoUnico2d',
-            label: 'Rosto Planar',
-            title: 'Pintura 2D · Rosto Planar + Pescoço Integrado (Sem Bola)',
-            canvasMode: 'faceOnly',
-          },
-          {
-            id: 'moletom2d',
-            label: 'Moletom 2D',
-            title: 'Pintura 2D · Personagem Anime (Blusa Branca & Calça Moletom)',
-            canvasMode: 'turnaround',
-          },
-          {
-            id: 'moletomFace2d',
-            label: 'Rosto 2D',
-            title: 'Pintura 2D · Retrato Frontal (Olhos Âmbar & Blusa Branca)',
-            canvasMode: 'portrait',
-          },
-          {
             id: 'animeV2',
-            label: 'Anime 2D V2',
-            title: 'Referência 2D Gerada · Personagem Anime (Rebuild 360° V2)',
+            label: 'Anime 2D Ref',
+            title: 'Referência 2D · Personagem Anime Base',
             src: animeChar2dRefImg,
-            alt: 'Personagem de anime 2D gerada para traço 2D e rebuild 360° com malha',
+            alt: 'Personagem de anime 2D gerada para referência anatômica',
           },
           {
             id: 'meshOverhead',
@@ -6291,13 +6004,9 @@ export default function App() {
           },
         ];
         const activeRef = refItems.find((item) => item.id === refSheetTab) ?? refItems[0];
-        const cardWidthClass =
-          activeRef.id === 'moletom2d'
-            ? 'w-[min(640px,calc(100vw-32px))]'
-            : 'w-[min(460px,calc(100vw-32px))]';
         return (
           <aside
-            className={`fixed bottom-16 z-30 ${cardWidthClass} rounded-xl overflow-hidden bg-white/95 dark:bg-[#091421]/95 border border-slate-900/15 dark:border-sky-200/20 shadow-2xl transition-all ${
+            className={`fixed bottom-16 z-30 w-[min(460px,calc(100vw-32px))] rounded-xl overflow-hidden bg-white/95 dark:bg-[#091421]/95 border border-slate-900/15 dark:border-sky-200/20 shadow-2xl transition-all ${
               layoutMode === 'single' && activeInspector ? 'right-[304px]' : 'right-4'
             }`}
           >
@@ -6331,20 +6040,40 @@ export default function App() {
               ))}
             </div>
             <div className="bg-[#0d1f30] p-1.5">
-              {'canvasMode' in activeRef ? (
-                <AnimeCasual2DCanvas mode={activeRef.canvasMode} />
-              ) : (
-                <img
-                  src={activeRef.src}
-                  alt={activeRef.alt}
-                  referrerPolicy="no-referrer"
-                  className="w-full max-h-[340px] h-auto block rounded-lg object-contain mx-auto"
-                />
-              )}
+              <img
+                src={activeRef.src}
+                alt={activeRef.alt}
+                referrerPolicy="no-referrer"
+                className="w-full max-h-[340px] h-auto block rounded-lg object-contain mx-auto"
+              />
             </div>
           </aside>
         );
       })()}
+
+      {/* Banner Flutuante do Estúdio de Cabelo (Em Construção — Só Busto Leve) */}
+      {hairStudioBustMode && isolationPart === 'head' && (
+        <div className="fixed top-16 left-4 z-30 max-w-xs rounded-xl bg-indigo-950/90 text-indigo-100 border border-indigo-400/40 px-3.5 py-2.5 shadow-xl backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-indigo-300">
+              Estúdio de Cabelo (Em Construção · Só Busto)
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setHairStudioBustMode(false);
+                selectIsolationPart('full', null);
+              }}
+              className="text-[10px] font-semibold px-2 py-0.5 rounded bg-indigo-500/30 hover:bg-indigo-500/50 text-white cursor-pointer"
+            >
+              Ver Corpo Todo
+            </button>
+          </div>
+          <p className="text-[10.5px] text-indigo-200/85 mt-1 leading-relaxed">
+            O corpo e as roupas foram ocultados na GPU para economizar memória enquanto o novo motor de cabelo para personagens genéricos está em construção.
+          </p>
+        </div>
+      )}
 
       {/* Minimal Floating Bottom Camera Bar */}
       <footer className="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none max-w-[calc(100vw-24px)]">
@@ -6394,6 +6123,8 @@ export default function App() {
           </span>
         </div>
       </footer>
+        </>
+      )}
 
       {/* Toast Notification */}
       {toastMsg && (
@@ -6405,21 +6136,7 @@ export default function App() {
         </div>
       )}
 
-      {/* Isolated V2 Sandbox: 2D Anime Image -> 2D Hand-Drawn Sketch -> 360° Mesh Rebuild */}
-      <AnimeRebuildV2Lab
-        open={v2LabOpen}
-        sourceShell={
-          nativeLightweightTPoseRef.current ||
-          nativeHandRefinedRef.current ||
-          activeShellRef.current
-        }
-        v2AppliedToStudio={v2AppliedToStudio}
-        onClose={() => setV2LabOpen(false)}
-        onApplyToMainThreeJS={applyV2RebuildToStudio}
-        onRestoreOriginalStudio={restoreFromV2Rebuild}
-      />
-
-      {/* Pixel Art HD (2.5D / 3D) Studio Modal */}
+      {/* Estúdio de Animação Pixel Art (2.5D / 3D) Isolado Sob Demanda */}
       <PixelArtHDStudioModal
         open={pixelArtModalOpen}
         onClose={() => setPixelArtModalOpen(false)}
@@ -6427,37 +6144,7 @@ export default function App() {
         morphs={morphs}
       />
 
-      {/* Visible Real-Time Three.js Procedural Head Modeling Mini-Studio (0→3D) */}
-      <ProceduralHeadMiniStudio
-        open={headMiniStudioOpen}
-        onClose={() => setHeadMiniStudioOpen(false)}
-        onSavedToMainStudio={(savedId, openInMainStudio) => {
-          void fetch('/api/characters')
-            .then((r) => (r.ok ? r.json() : null))
-            .then((data: { characters?: SavedCharacterEntry[] } | null) => {
-              if (!data || !Array.isArray(data.characters)) return;
-              setSavedCharacters(data.characters);
-              if (openInMainStudio) {
-                const found = data.characters.find((c) => c.id === savedId);
-                setHeadMiniStudioOpen(false);
-                if (found) {
-                  void loadSavedCharacter(found);
-                }
-              }
-            })
-            .catch(() => {
-              // ignore refresh error
-            });
-        }}
-      />
-
-      {/* Bare Pure-Procedural 3D Engine Comparison & Analysis Lab */}
-      <PureProceduralLab
-        open={pureProceduralOpen}
-        onClose={() => setPureProceduralOpen(false)}
-      />
-
-      {/* From-Scratch 2D Anime Painting & 3D Procedural 360° Studio */}
+      {/* Pipeline Procedural V3 360° Studio */}
       <AnimeOriginal2DStudio
         open={anime2dStudioOpen}
         onClose={() => setAnime2dStudioOpen(false)}
@@ -6480,6 +6167,9 @@ export default function App() {
         onSelectCharacter={handleSelectCatalogCharacter}
         onDeleteSavedCharacter={(entry) => void deleteSavedCharacter(entry)}
       />
+
+      {/* Live FPS Counter on Studio Base Showroom (Bottom-Right) */}
+      {!anime2dStudioOpen && !pixelArtModalOpen && <FpsCounterBadge darkBg={isDark} />}
     </div>
   );
 }

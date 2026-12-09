@@ -414,9 +414,17 @@ export const DEFAULT_MORPHS: MorphState = {
   head: 1,
   shoulders: 1,
   bust: 1,
+  armWidth: 1,
   waist: 1,
+  belly: 1,
   hips: 1,
   thighs: 1,
+  calves: 1,
+  chinHeight: 1,
+  jawWidth: 1,
+  cheekVolume: 1,
+  eyeSize: 1,
+  browArch: 1,
 };
 
 interface WalkLegKinematics {
@@ -4352,7 +4360,11 @@ export function applyMorphsAndAction(
 
     // Expression parameters
     const smile = clamp(facePose.smile, 0, 1);
-    const effMouthOpen = clamp(facePose.mouthOpen + Math.max(0, smile - 0.35) * 0.24, 0, 1);
+    const baseMouthOpen =
+      facePose.preset === 'falando'
+        ? clamp(0.18 + 0.56 * Math.abs(Math.sin(t * 8.4) * (0.65 + 0.35 * Math.cos(t * 3.7))), 0, 1)
+        : facePose.mouthOpen;
+    const effMouthOpen = clamp(baseMouthOpen + Math.max(0, smile - 0.35) * 0.24, 0, 1);
     const brow = clamp(facePose.brow, -1, 1);
     const effBlink = clamp(Math.max(facePose.blink, runtimeOpts?.autoBlinkAmount ?? 0), 0, 1);
     const headYawRad = (clamp(facePose.headYaw, -35, 35) * Math.PI) / 180;
@@ -4892,13 +4904,25 @@ export function applyMorphsAndAction(
   const mHead = morphs.head * (isChild ? 1.13 : 1);
   const mShoulders = morphs.shoulders * (isChild ? 0.91 : 1);
   const mBust = morphs.bust;
+  const mArmWidth = morphs.armWidth ?? 1;
   const mWaist = morphs.waist;
+  const mBelly = morphs.belly ?? 1;
   const mHips = morphs.hips * (isChild ? 0.93 : 1);
   const mThighs = morphs.thighs;
+  const mCalves = morphs.calves ?? 1;
+  const mChinHeight = morphs.chinHeight ?? 1;
+  const mJawWidth = morphs.jawWidth ?? 1;
+  const mCheekVolume = morphs.cheekVolume ?? 1;
+  const mEyeSize = morphs.eyeSize ?? 1;
+  const mBrowArch = morphs.browArch ?? 1;
 
   // Facial expression parameters (+ gaze counter-stabilization during harmonic walk)
   const smile = clamp(facePose.smile, 0, 1);
-  const effMouthOpen = clamp(facePose.mouthOpen + Math.max(0, smile - 0.35) * 0.24, 0, 1);
+  const baseMouthOpen =
+    facePose.preset === 'falando'
+      ? clamp(0.18 + 0.56 * Math.abs(Math.sin(t * 8.4) * (0.65 + 0.35 * Math.cos(t * 3.7))), 0, 1)
+      : facePose.mouthOpen;
+  const effMouthOpen = clamp(baseMouthOpen + Math.max(0, smile - 0.35) * 0.24, 0, 1);
   const brow = clamp(facePose.brow, -1, 1);
   const effBlink = clamp(facePose.blink + (runtimeOpts?.autoBlinkAmount ?? 0), 0, 1);
   const headYawRad =
@@ -5318,6 +5342,70 @@ export function applyMorphsAndAction(
       const w = gauss(y, -180, 68) * smoothstep(72, 44, ax);
       x *= lerp(1, mThighs, w);
       z *= lerp(1, mThighs, w);
+    }
+    if (mCalves !== 1 && !isArm) {
+      const wCalf = gauss(y, -288, 52) * smoothstep(68, 36, ax);
+      if (wCalf > 0.002) {
+        const calfDelta = mCalves - 1;
+        x *= 1 + calfDelta * wCalf * 0.42;
+        z += calfDelta * wCalf * (rz[i] < -8 ? -8.5 : 3.2);
+      }
+    }
+    if (mBelly !== 1 && torsoMask > 0.01) {
+      const wBelly = gauss(y, -38, 28) * gauss(ax, 0, 28) * smoothstep(-4, 16, rz[i]) * torsoMask;
+      if (wBelly > 0.002) {
+        const bellyDelta = mBelly - 1;
+        z += bellyDelta * wBelly * 18.0;
+        x *= 1 + bellyDelta * wBelly * 0.22;
+      }
+    }
+    if (mArmWidth !== 1 && isArm) {
+      // Scale bicep/tricep/forearm cross-section along rest normal while protecting wrist & fingers
+      const armThicknessMask = armW * (1 - wristWeightArr[i] * 0.92) * (1 - fingerWeightArr[i]);
+      if (armThicknessMask > 0.004) {
+        const armPush = (mArmWidth - 1) * 5.6 * armThicknessMask;
+        const i3 = i * 3;
+        x += rNorms[i3] * armPush;
+        y += rNorms[i3 + 1] * armPush;
+        z += rNorms[i3 + 2] * armPush;
+      }
+    }
+    // Engine 0 Facial Rebuild Sliders (Chin Height, Jaw Width, Cheek Volume, Eye Size, Brow Arch)
+    if (!isArm && ry[i] > 94) {
+      const sy = ry[i];
+      const sz = rz[i];
+      const sxSign = x >= 0 ? 1 : -1;
+      if (mChinHeight !== 1) {
+        const chinW = gauss(sy, 100.5, 4.8) * gauss(ax, 0, 9.5) * smoothstep(8, 23, sz);
+        y += (mChinHeight - 1) * chinW * 7.5;
+        z -= (mChinHeight - 1) * chinW * 2.4;
+      }
+      if (mJawWidth !== 1) {
+        const jawW = gauss(sy, 109.5, 8.5) * smoothstep(5.0, 21.0, ax) * smoothstep(-12, 16, sz);
+        x += sxSign * (mJawWidth - 1) * jawW * 8.2;
+      }
+      if (mCheekVolume !== 1) {
+        const cheekW = gauss(sy, 123.0, 7.2) * gauss(ax, 17.5, 6.8) * smoothstep(2, 20, sz);
+        x += sxSign * (mCheekVolume - 1) * cheekW * 6.5;
+        z += (mCheekVolume - 1) * cheekW * 5.2;
+      }
+      if (mEyeSize !== 1) {
+        const upW = upperLidArr[i];
+        const loW = lowerLidArr[i];
+        if (upW > 0.005) {
+          y += (mEyeSize - 1) * upW * 4.2 * (1 - effBlink);
+          z += (mEyeSize - 1) * upW * 0.9;
+        }
+        if (loW > 0.005) {
+          y -= (mEyeSize - 1) * loW * 3.1 * (1 - effBlink);
+        }
+      }
+      if (mBrowArch !== 1) {
+        const browW =
+          gauss(sy, 141.5, 4.2) * smoothstep(4.0, 12.0, ax) * smoothstep(24.0, 16.0, ax) * smoothstep(12, 24, sz);
+        y += (mBrowArch - 1) * browW * 6.5;
+        z += (mBrowArch - 1) * browW * 1.6;
+      }
     }
 
     // 2. Thorax & Ribcage Breathing Micro-Rebuild (front + lateral ribcage + clavicle lift)

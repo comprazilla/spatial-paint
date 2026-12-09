@@ -409,6 +409,7 @@ export type HandPresetId = 'relaxada' | 'aberta' | 'punho' | 'apontar' | 'pinca'
 export type FaceExpressionId =
   | 'neutra'
   | 'sorriso'
+  | 'falando'
   | 'alegre'
   | 'foco'
   | 'surpresa'
@@ -426,9 +427,17 @@ export interface MorphState {
   head: number;
   shoulders: number;
   bust: number;
+  armWidth: number;
   waist: number;
+  belly: number;
   hips: number;
   thighs: number;
+  calves: number;
+  chinHeight: number;
+  jawWidth: number;
+  cheekVolume: number;
+  eyeSize: number;
+  browArch: number;
 }
 
 export interface HandPoseState {
@@ -444,7 +453,14 @@ export interface HandPoseState {
   animate: boolean;
 }
 
-export type SkinStyleId = 'fortiche' | 'humana' | 'anime' | 'pbr';
+export type SkinStyleId =
+  | 'fortiche'
+  | 'humana'
+  | 'anime'
+  | 'pbr'
+  | 'argila'
+  | 'zonas'
+  | 'normal';
 export type SkinToneId = 'clara' | 'dourada' | 'oliva' | 'bronze' | 'ebano';
 export type EyeColorId = 'safira' | 'esmeralda' | 'ambar' | 'violeta' | 'castanho';
 

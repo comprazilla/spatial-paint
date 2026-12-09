@@ -29,6 +29,14 @@ export interface Pt2 {
   y: number;
 }
 
+export type BasketballV3ActionId =
+  | 'idle'
+  | 'walk'
+  | 'jump'
+  | 'sit'
+  | 'clapFront'
+  | 'armsUp';
+
 export interface BasketballV3ArticulationPose {
   armPose: number;     // -0.45..0.85
   fingerCurl: number;  // -0.25..1.0
@@ -38,6 +46,8 @@ export interface BasketballV3ArticulationPose {
   eyeGazeX: number;    // -1.0..1.0
   headYaw?: number;    // -0.65..0.65 rad (rotação horizontal funcional do pescoço!)
   headPitch?: number;  // -0.35..0.35 rad (inclinação vertical funcional do pescoço!)
+  action?: BasketballV3ActionId;
+  actionTime?: number;
 }
 
 export interface BasketballV3PaintedMesh {
@@ -509,63 +519,140 @@ function getV3BodyBoundaryEdges(): BoundaryEdge[] {
   return _v3BodyBoundaryEdges;
 }
 
-function subdivideWideCurvedTriangleV3(
-  a: Pt2,
-  b: Pt2,
-  c: Pt2,
-  maxEdgePx: number,
-  level: number,
-  out: Array<[Pt2, Pt2, Pt2]>
-): void {
-  const dab = Math.hypot(b.x - a.x, b.y - a.y);
-  const dbc = Math.hypot(c.x - b.x, c.y - b.y);
-  const dca = Math.hypot(a.x - c.x, a.y - c.y);
-
-  let maxD = dab;
-  let longest = 0;
-  let mx = (a.x + b.x) * 0.5;
-  let my = (a.y + b.y) * 0.5;
-  if (dbc > maxD) {
-    maxD = dbc;
-    longest = 1;
-    mx = (b.x + c.x) * 0.5;
-    my = (b.y + c.y) * 0.5;
-  }
-  if (dca > maxD) {
-    maxD = dca;
-    longest = 2;
-    mx = (c.x + a.x) * 0.5;
-    my = (c.y + a.y) * 0.5;
-  }
-
+/**
+ * Subdivisão Manifold com Arestas Compartilhadas (`edgeKey(u, v)`):
+ * Garante que quando uma aresta compartilhada por dois triângulos excede o limite adaptativo,
+ * AMBOS os triângulos são divididos exatamente pelo mesmo vértice médio — eliminando 100%
+ * as T-junctions e os buracos brancos no braço, canela e roupas quando projetados em 3D!
+ */
+function evalLocalEdgeLimitV3(mx: number, my: number, maxEdgePx: number): number {
   const madx = Math.abs(mx);
-  let localLimit = maxEdgePx;
-
-  // Refinamento adaptativo nas mãos/dedos, ombros e bordas laterais para arredondamento 360° limpo
   if (my < 670 && madx > 260) {
-    localLimit = Math.min(maxEdgePx, 5.5);
-  } else if (my >= 670 && my <= 1015 && madx > 90) {
-    localLimit = Math.min(maxEdgePx, 9.5);
-  } else if (my >= 600 && my <= 1020 && madx <= 115) {
-    localLimit = Math.min(maxEdgePx, 10.5);
+    return Math.min(maxEdgePx, 5.2);
+  }
+  if (my >= 670 && my <= 1015 && madx > 90) {
+    return Math.min(maxEdgePx, 8.8);
+  }
+  if (my >= 600 && my <= 1020 && madx <= 115) {
+    return Math.min(maxEdgePx, 9.8);
+  }
+  return maxEdgePx;
+}
+
+function subdivideManifold2DTriangulation(
+  basePts: Pt2[],
+  initialFaces: number[][],
+  maxEdgePx: number
+): Array<[Pt2, Pt2, Pt2]> {
+  const pts: Pt2[] = basePts.map((p) => ({ x: p.x, y: p.y }));
+  let faces: Array<[number, number, number]> = [];
+  for (let i = 0; i < initialFaces.length; i++) {
+    const f = initialFaces[i];
+    if (f.length >= 3 && pts[f[0]] && pts[f[1]] && pts[f[2]]) {
+      faces.push([f[0], f[1], f[2]]);
+    }
+  }
+  if (maxEdgePx <= 0 || faces.length === 0) {
+    return faces.map(([a, b, c]) => [pts[a], pts[b], pts[c]]);
   }
 
-  if (level >= 7 || maxD <= localLimit) {
-    out.push([a, b, c]);
-    return;
+  const eKey = (u: number, v: number) => (u < v ? `${u}_${v}` : `${v}_${u}`);
+
+  for (let pass = 0; pass < 5; pass++) {
+    const splitMid = new Map<string, number>();
+
+    const checkEdge = (u: number, v: number) => {
+      if (u === v) return;
+      const key = eKey(u, v);
+      if (splitMid.has(key)) return;
+      const pu = pts[u];
+      const pv = pts[v];
+      const d = Math.hypot(pv.x - pu.x, pv.y - pu.y);
+      const mx = (pu.x + pv.x) * 0.5;
+      const my = (pu.y + pv.y) * 0.5;
+      const limit = evalLocalEdgeLimitV3(mx, my, maxEdgePx);
+      if (d > limit) {
+        const mIdx = pts.length;
+        pts.push({ x: mx, y: my });
+        splitMid.set(key, mIdx);
+      }
+    };
+
+    for (let i = 0; i < faces.length; i++) {
+      const [a, b, c] = faces[i];
+      checkEdge(a, b);
+      checkEdge(b, c);
+      checkEdge(c, a);
+    }
+
+    if (splitMid.size === 0) break;
+
+    const nextFaces: Array<[number, number, number]> = [];
+    for (let i = 0; i < faces.length; i++) {
+      const [a, b, c] = faces[i];
+      const mAB = splitMid.get(eKey(a, b));
+      const mBC = splitMid.get(eKey(b, c));
+      const mCA = splitMid.get(eKey(c, a));
+      const cnt =
+        (mAB !== undefined ? 1 : 0) +
+        (mBC !== undefined ? 1 : 0) +
+        (mCA !== undefined ? 1 : 0);
+
+      if (cnt === 0) {
+        nextFaces.push([a, b, c]);
+      } else if (cnt === 3) {
+        nextFaces.push(
+          [a, mAB!, mCA!],
+          [mAB!, b, mBC!],
+          [mCA!, mBC!, c],
+          [mAB!, mBC!, mCA!]
+        );
+      } else if (cnt === 2) {
+        let v0 = a,
+          v1 = b,
+          v2 = c,
+          m01 = mAB,
+          m20 = mCA;
+        if (mAB === undefined) {
+          v0 = c;
+          v1 = a;
+          v2 = b;
+          m01 = mCA;
+          m20 = mBC;
+        } else if (mCA === undefined) {
+          v0 = b;
+          v1 = c;
+          v2 = a;
+          m01 = mBC;
+          m20 = mAB;
+        }
+        nextFaces.push([v0, m01!, m20!]);
+        const d1 = Math.hypot(pts[m01!].x - pts[v2].x, pts[m01!].y - pts[v2].y);
+        const d2 = Math.hypot(pts[m20!].x - pts[v1].x, pts[m20!].y - pts[v1].y);
+        if (d1 <= d2) {
+          nextFaces.push([m01!, v1, v2], [m01!, v2, m20!]);
+        } else {
+          nextFaces.push([m01!, v1, m20!], [v1, v2, m20!]);
+        }
+      } else {
+        if (mAB !== undefined) {
+          nextFaces.push([a, mAB, c], [mAB, b, c]);
+        } else if (mBC !== undefined) {
+          nextFaces.push([b, mBC, a], [mBC, c, a]);
+        } else {
+          nextFaces.push([c, mCA!, b], [mCA!, a, b]);
+        }
+      }
+    }
+    faces = nextFaces;
   }
 
-  const m: Pt2 = { x: mx, y: my };
-  if (longest === 0) {
-    subdivideWideCurvedTriangleV3(a, m, c, maxEdgePx, level + 1, out);
-    subdivideWideCurvedTriangleV3(m, b, c, maxEdgePx, level + 1, out);
-  } else if (longest === 1) {
-    subdivideWideCurvedTriangleV3(a, b, m, maxEdgePx, level + 1, out);
-    subdivideWideCurvedTriangleV3(a, m, c, maxEdgePx, level + 1, out);
-  } else {
-    subdivideWideCurvedTriangleV3(a, b, m, maxEdgePx, level + 1, out);
-    subdivideWideCurvedTriangleV3(m, b, c, maxEdgePx, level + 1, out);
+  const out: Array<[Pt2, Pt2, Pt2]> = [];
+  for (let i = 0; i < faces.length; i++) {
+    const [a, b, c] = faces[i];
+    out.push([pts[a], pts[b], pts[c]]);
   }
+  return out;
 }
 
 export function triangulateV3PaintedCurvedLoops(
@@ -638,17 +725,9 @@ export function triangulateV3PaintedCurvedLoops(
     }
 
     const faceIndices = THREE.ShapeUtils.triangulateShape(contourVec, holesVec);
-    for (let f = 0; f < faceIndices.length; f++) {
-      const [ia, ib, ic] = faceIndices[f];
-      const pa = allPts[ia];
-      const pb = allPts[ib];
-      const pc = allPts[ic];
-      if (!pa || !pb || !pc) continue;
-      if (maxEdgePx > 0) {
-        subdivideWideCurvedTriangleV3(pa, pb, pc, maxEdgePx, 0, triangles);
-      } else {
-        triangles.push([pa, pb, pc]);
-      }
+    const manifoldTris = subdivideManifold2DTriangulation(allPts, faceIndices, maxEdgePx);
+    for (let t = 0; t < manifoldTris.length; t++) {
+      triangles.push(manifoldTris[t]);
     }
   }
 
@@ -853,9 +932,14 @@ export function evaluateV3UnifiedPosteriorDepthZ(
 // 4. CONSTRUÇÃO DE VÉRTICES ARTICULADOS (OMBROS, DEDOS, PESCOÇO E ROSTO)
 // ============================================================================
 
-function attachV3BodyRigWeights(v: ArticulatedV3Vertex3D, x: number, y: number): void {
+function attachV3BodyRigWeights(
+  v: ArticulatedV3Vertex3D,
+  x: number,
+  y: number,
+  layer?: BasketballV3LayerId
+): void {
   const adx = Math.abs(x);
-  if (isPointOnV3Arm(adx, y)) {
+  if (layer !== 'jersey' && layer !== 'shorts' && isPointOnV3Arm(adx, y)) {
     const side: -1 | 1 = x >= 0 ? 1 : -1;
     v.armSide = side;
     const shDist = Math.hypot(adx - 115, y - 970);
@@ -872,11 +956,11 @@ function attachV3BodyRigWeights(v: ArticulatedV3Vertex3D, x: number, y: number):
         const signedOutward = vx * side;
         const angleDeg = (Math.atan2(vy, signedOutward) * 180) / Math.PI;
         let fIdx: 0 | 1 | 2 | 3 | 4 = 2;
-        if ( signedOutward < 16 ) fIdx = 0; // Polegar
-        else if (angleDeg > 66) fIdx = 1;   // Indicador
-        else if (angleDeg > 58) fIdx = 2;   // Médio
-        else if (angleDeg > 51) fIdx = 3;   // Anelar
-        else fIdx = 4;                      // Mínimo
+        if (signedOutward < 16) fIdx = 0; // Polegar
+        else if (angleDeg > 66) fIdx = 1; // Indicador
+        else if (angleDeg > 58) fIdx = 2; // Médio
+        else if (angleDeg > 51) fIdx = 3; // Anelar
+        else fIdx = 4;                    // Mínimo
 
         const knuckleDist = 36.0;
         const phalanxT = clamp((distFromWrist - knuckleDist) / 68.0, 0, 1);
@@ -895,6 +979,19 @@ function attachV3BodyRigWeights(v: ArticulatedV3Vertex3D, x: number, y: number):
         }
       }
     }
+  } else if (y < 670) {
+    // Rigging das pernas, joelhos, bermuda, meias e tênis (`Y < 670`)
+    const legSide: -1 | 1 = x >= 0 ? 1 : -1;
+    v.legSide = legSide;
+    v.legWeight = smoothstep(668, 595, y);
+    v.shinWeight = smoothstep(425, 375, y);
+  }
+
+  // Peso de balanço e caimento dinâmico do tecido da Regata e da Bermuda (nosso estilo de roupa com movimento!)
+  if (layer === 'jersey') {
+    v.clothDrapeWeight = smoothstep(920, 720, y);
+  } else if (layer === 'shorts') {
+    v.clothDrapeWeight = smoothstep(680, 452, y);
   }
 }
 
@@ -906,15 +1003,15 @@ function buildV3PaintedBodyVertex3D(
   sideSign: 1 | -1,
   extraBiasZ = 0
 ): ArticulatedV3Vertex3D {
-  const minEdgeFloor = role !== 'base' ? 2.2 : 0;
+  const minEdgeFloor = role !== 'base' ? 1.8 : 0;
   const roleOffset =
     role === 'base'
       ? 0
       : role === 'shade'
-        ? 0.25
+        ? 0.12
         : role === 'innerLine'
-          ? 0.45
-          : 0.55;
+          ? 0.35
+          : 0.45;
 
   const baseZ =
     sideSign === 1
@@ -924,13 +1021,16 @@ function buildV3PaintedBodyVertex3D(
   const v: ArticulatedV3Vertex3D = {
     rest: [x, y, baseZ + sideSign * (roleOffset + extraBiasZ)],
   };
-  attachV3BodyRigWeights(v, x, y);
+  attachV3BodyRigWeights(v, x, y, layer);
   return v;
 }
 
 /**
  * Projeta um ponto (x, y) de peça de vestuário (regata, bermuda, munhequeira, meia)
- * conformalmente ao redor do corpo com deslocamento radial para fechar 360° sem frestas.
+ * com perfil de tecido real:
+ *  - A Regata (`jersey`) solta-se do corpo na barra inferior (`Y = 780 -> 722`) com caimento leve;
+ *  - A Bermuda (`shorts`) entra sob a barra da regata no cós elástico (`Y = 726..704`) e abre com folga
+ *    de tecido ao redor das coxas (`Y = 650 -> 452`), eliminando 100% o aspecto de bloco colado!
  */
 function buildV3ConformalGarmentVertex3D(
   x: number,
@@ -957,15 +1057,30 @@ function buildV3ConformalGarmentVertex3D(
     bodyZ = lerp(bodyZ, refZ, bridgeT * 0.88);
   }
 
+  let fabricDrapeOffset = 0;
+  if (layer === 'jersey') {
+    // A regata tem folga positiva limpa sobre peito/costas e abre na barra sobre o cós da bermuda
+    const hemFlare = smoothstep(820, 722, y);
+    const foldWave = (0.5 + 0.5 * Math.sin(x * 0.14)) * 0.85 * hemFlare;
+    fabricDrapeOffset = 1.65 + hemFlare * 2.1 + foldWave;
+  } else if (layer === 'shorts') {
+    // A bermuda envolve pelve e coxas com folga real positiva (zero z-fighting / pele vazando na frente)
+    const waistTuck = smoothstep(698, 728, y);
+    const legFlare = smoothstep(695, 452, y);
+    const frontBridgeBoost = sideSign === 1 ? smoothstep(90, 0, Math.abs(x)) * 2.2 : 0.8;
+    const pleatWave = (0.5 + 0.5 * Math.cos(x * 0.12)) * 1.15 * legFlare;
+    fabricDrapeOffset = 3.8 - waistTuck * 1.1 + legFlare * 2.85 + frontBridgeBoost + pleatWave;
+  }
+
   const roleOffset =
     role === 'base'
       ? 0
       : role === 'shade'
-        ? 0.32
+        ? 0.24
         : role === 'innerLine'
-          ? 0.55
-          : 0.72;
-  const clearance = baseClearance + roleOffset + extraBiasZ;
+          ? 0.48
+          : 0.64;
+  const clearance = baseClearance + fabricDrapeOffset + roleOffset + extraBiasZ;
 
   let centerX = 0;
   if (layer === 'wristband') {
@@ -989,7 +1104,7 @@ function buildV3ConformalGarmentVertex3D(
   const v: ArticulatedV3Vertex3D = {
     rest: [x + nx * clearance, y, bodyZ + nz * clearance],
   };
-  attachV3BodyRigWeights(v, x, y);
+  attachV3BodyRigWeights(v, x, y, layer);
   return v;
 }
 
@@ -1695,7 +1810,7 @@ function appendV3ClosedLateralWrapStrip(
       const y = lerp(vf.rest[1], vb.rest[1], u);
       const z = lerp(vf.rest[2], vb.rest[2], u) * (1 - 0.15 * sinU) + seamZ * 0.15 * sinU;
       const v: ArticulatedV3Vertex3D = { rest: [x, y, z] };
-      attachV3BodyRigWeights(v, x, y);
+      attachV3BodyRigWeights(v, x, y, layer);
       return v;
     };
 
@@ -1835,10 +1950,33 @@ function appendAllV3Garment360LateralWraps(outTriangles: CurvedFlowV3Triangle3D[
     ],
     2.6
   );
+
+  // 6. Anel de espessura/bainha interna na barra da Regata (`Y = 715`) e nas barras das coxas da Bermuda (`Y = 452`)
+  //    para separar visualmente a camiseta da bermuda como duas peças reais de tecido!
+  const hemColLin = hexToLinearRgbV3('#111827');
+  const jerseyHemSamples: Array<{ x: number; y: number }> = [];
+  for (let k = -8; k <= 8; k++) {
+    const u = k / 8;
+    jerseyHemSamples.push({ x: u * 93.5, y: 715.0 - (1 - u * u) * 3.5 });
+  }
+  for (const sign of [1, -1] as const) {
+    for (let i = 0; i < jerseyHemSamples.length - 1; i++) {
+      const s0 = jerseyHemSamples[i];
+      const s1 = jerseyHemSamples[i + 1];
+      const outer0 = buildV3ConformalGarmentVertex3D(s0.x, s0.y, 'jersey', 'base', sign, 3.8);
+      const outer1 = buildV3ConformalGarmentVertex3D(s1.x, s1.y, 'jersey', 'base', sign, 3.8);
+      const inner0 = buildV3ConformalGarmentVertex3D(s0.x, s0.y + 1.5, 'shorts', 'base', sign, 3.1);
+      const inner1 = buildV3ConformalGarmentVertex3D(s1.x, s1.y + 1.5, 'shorts', 'base', sign, 3.1);
+      outTriangles.push(
+        { a: outer0, b: sign === 1 ? outer1 : inner0, c: sign === 1 ? inner1 : outer1, layer: 'jersey', role: 'shade', colorLin: hemColLin },
+        { a: outer0, b: sign === 1 ? inner1 : inner1, c: sign === 1 ? inner0 : outer1, layer: 'jersey', role: 'shade', colorLin: hemColLin }
+      );
+    }
+  }
 }
 
 // ============================================================================
-// 8. TÊNIS DE BASQUETE CANO ALTO 3D PINTADO (Y = 176..55, SOLADO BRANCO + CADARÇOS)
+// 8. TÊNIS DE BASQUETE CANO ALTO 3D PINTADO (Y = 176..55, CADARÇOS NA NORMAL DO PEITO DO PÉ)
 // ============================================================================
 
 function appendV3PaintedHighTopSneakers3D(outTriangles: CurvedFlowV3Triangle3D[]): void {
@@ -1867,6 +2005,13 @@ function appendV3PaintedHighTopSneakers3D(outTriangles: CurvedFlowV3Triangle3D[]
     { y: 56.0, cx: 113.2, rx: 44.0, zBack: -39.5, zFront: 95.5 },
   ];
 
+  const attachSneakerRig = (v: ArticulatedV3Vertex3D, sgn: -1 | 1): ArticulatedV3Vertex3D => {
+    v.legSide = sgn;
+    v.legWeight = 1.0;
+    v.shinWeight = 1.0;
+    return v;
+  };
+
   const SECS = 24;
   for (const sgn of [-1, 1] as const) {
     const rings: ArticulatedV3Vertex3D[][] = [];
@@ -1879,14 +2024,12 @@ function appendV3PaintedHighTopSneakers3D(outTriangles: CurvedFlowV3Triangle3D[]
         const th = (k / SECS) * Math.PI * 2;
         const sinT = Math.sin(th);
         const cosT = Math.cos(th);
-        // Perfil superelíptico do calçado (solado firme e biqueira arredondada)
         const powX = Math.sign(sinT) * Math.pow(Math.abs(sinT), 0.86);
         const powZ = Math.sign(cosT) * Math.pow(Math.abs(cosT), 0.88);
         const x = sgn * (st.cx + powX * st.rx);
         const z = zMid + powZ * rz;
-        // Língua frontal mais alta no cano (`r === 0`, frente `cosT > 0.35`)
-        const tongueBoost = r === 0 && cosT > 0.35 ? (cosT - 0.35) * 14.0 : 0;
-        ring.push({ rest: [x, st.y + tongueBoost, z] });
+        const tongueBoost = r === 0 && cosT > 0.35 ? (cosT - 0.35) * 10.0 : 0;
+        ring.push(attachSneakerRig({ rest: [x, st.y + tongueBoost, z] }, sgn));
       }
       rings.push(ring);
     }
@@ -1933,7 +2076,7 @@ function appendV3PaintedHighTopSneakers3D(outTriangles: CurvedFlowV3Triangle3D[]
 
     // Fechamento plano da sola no chão (`Y = 56.0`)
     const botRing = rings[rings.length - 1];
-    const botCenter: ArticulatedV3Vertex3D = { rest: [sgn * 113.2, 56.0, 28.0] };
+    const botCenter = attachSneakerRig({ rest: [sgn * 113.2, 56.0, 28.0] }, sgn);
     for (let k = 0; k < SECS; k++) {
       const nk = (k + 1) % SECS;
       outTriangles.push({
@@ -1946,28 +2089,59 @@ function appendV3PaintedHighTopSneakers3D(outTriangles: CurvedFlowV3Triangle3D[]
       });
     }
 
-    // 4 tiras pintadas de cadarço cruzando o peito do tênis (`Y = 152 -> 106`)
+    // 4 tiras curvas de cadarço deitadas ao longo da normal da rampa do peito do pé (ZERO espinhos em 90°!)
+    const evalInstepSurface = (yVal: number, uLat: number): [number, number, number] => {
+      // Interpola exatamente entre as estações r=1 (y=154), r=2 (y=126) e r=3 (y=98)
+      let stA = STATIONS[1];
+      let stB = STATIONS[2];
+      let localT = clamp((154.0 - yVal) / (154.0 - 126.0), 0, 1);
+      if (yVal < 126.0) {
+        stA = STATIONS[2];
+        stB = STATIONS[3];
+        localT = clamp((126.0 - yVal) / (126.0 - 98.0), 0, 1);
+      }
+      const cx = lerp(stA.cx, stB.cx, localT);
+      const rx = lerp(stA.rx, stB.rx, localT);
+      const zFront = lerp(stA.zFront, stB.zFront, localT);
+      const zBack = lerp(stA.zBack, stB.zBack, localT);
+      const zMid = 0.5 * (zFront + zBack);
+      const rz = 0.5 * (zFront - zBack);
+
+      const th = uLat * 0.44;
+      const sinT = Math.sin(th);
+      const cosT = Math.cos(th);
+      const powX = Math.sign(sinT) * Math.pow(Math.abs(sinT), 0.86);
+      const powZ = Math.sign(cosT) * Math.pow(Math.abs(cosT), 0.88);
+      const x = sgn * (cx + powX * rx);
+      // Offset normal suave (+0.65 mm na normal da rampa) para colar 100% na língua sem levantar espinho!
+      const z = zMid + powZ * rz + 0.65;
+      return [x, yVal + 0.45, z];
+    };
+
     for (let l = 0; l < 4; l++) {
       const t = l / 3;
-      const ly = lerp(150.0, 108.0, t);
-      const lz = lerp(29.5, 76.0, t) + 1.4;
-      const lcx = sgn * lerp(101.0, 108.5, t);
-      const hw = 14.5;
-      const hh = 2.2;
-      const p0: ArticulatedV3Vertex3D = { rest: [lcx - hw, ly + hh, lz] };
-      const p1: ArticulatedV3Vertex3D = { rest: [lcx + hw, ly + hh, lz] };
-      const p2: ArticulatedV3Vertex3D = { rest: [lcx + hw, ly - hh, lz + 1.0] };
-      const p3: ArticulatedV3Vertex3D = { rest: [lcx - hw, ly - hh, lz + 1.0] };
-      outTriangles.push(
-        { a: p0, b: p3, c: p2, layer: 'sneakers', role: 'innerLine', colorLin: COL_LACE },
-        { a: p0, b: p2, c: p1, layer: 'sneakers', role: 'innerLine', colorLin: COL_LACE }
-      );
+      const yCenter = lerp(148.0, 108.0, t);
+      const yTop = yCenter + 1.8;
+      const yBot = yCenter - 1.8;
+      const LACE_SEGS = 6;
+      for (let s = 0; s < LACE_SEGS; s++) {
+        const u0 = lerp(-1, 1, s / LACE_SEGS);
+        const u1 = lerp(-1, 1, (s + 1) / LACE_SEGS);
+        const p00 = attachSneakerRig({ rest: evalInstepSurface(yTop, u0) }, sgn);
+        const p10 = attachSneakerRig({ rest: evalInstepSurface(yTop, u1) }, sgn);
+        const p11 = attachSneakerRig({ rest: evalInstepSurface(yBot, u1) }, sgn);
+        const p01 = attachSneakerRig({ rest: evalInstepSurface(yBot, u0) }, sgn);
+        outTriangles.push(
+          { a: p00, b: p01, c: p11, layer: 'sneakers', role: 'innerLine', colorLin: COL_LACE },
+          { a: p00, b: p11, c: p10, layer: 'sneakers', role: 'innerLine', colorLin: COL_LACE }
+        );
+      }
     }
   }
 }
 
 // ============================================================================
-// 9. FAIXA BRANCA DE CABEÇA (HEADBAND) + CABELO AFRO CACHEADO PINTADO 360°
+// 9. FAIXA BRANCA DE CABEÇA (HEADBAND) + CABELO AFRO CACHEADO ENRAIZADO 360°
 // ============================================================================
 
 function appendV3PaintedHeadbandAndAfroHair3D(outTriangles: CurvedFlowV3Triangle3D[]): void {
@@ -1975,7 +2149,7 @@ function appendV3PaintedHeadbandAndAfroHair3D(outTriangles: CurvedFlowV3Triangle
   const HB_SHADE = hexToLinearRgbV3('#d4d8e2');
   const HB_LINE = hexToLinearRgbV3('#25211e');
 
-  // 1. Faixa Branca na Testa (`Y = 1170`, arco central +6.2 na testa, folga Z limpia sem vazar pele)
+  // 1. Faixa Branca na Testa (`Y = 1170`, arco central +5.8 na testa, folga Z limpa sem vazar pele)
   const HB_SECS = 36;
   const hbTopLineRing: ArticulatedV3Vertex3D[] = [];
   const hbTopRing: ArticulatedV3Vertex3D[] = [];
@@ -2016,49 +2190,46 @@ function appendV3PaintedHeadbandAndAfroHair3D(outTriangles: CurvedFlowV3Triangle
     );
   }
 
-  // 2. Cabelo Afro Cacheado Pintado (camadas de cachos triangulados com `triangulateV3PaintedCurvedLoops` +
-  //    fechamento 360° da coroa e nuca sem usar esferas nem Marching Cubes!)
+  // 2. Cabelo Afro Cacheado Pintado (enraizado dentro da faixa branca em Y=1168 para ZERO fresta no perfil 90°,
+  //    e com cachos orgânicos esculpidos na coroa 360° sem listras artificiais!)
   const HAIR_BASE = '#251a13';
   const HAIR_DARK = '#17100b';
   const HAIR_HI = '#36261d';
 
   const sampleScallopedAfroUpperArc = (u: number): Pt2 => {
-    // u vai de 0 (têmpora esquerda X=-55) passando por 0.5 (topo da coroa X=0, Y=1234) até 1 (têmpora direita X=+55)
-    const th = lerp(-Math.PI * 0.51, Math.PI * 0.51, u);
+    const th = lerp(-Math.PI * 0.52, Math.PI * 0.52, u);
     const symU = Math.abs(u - 0.5) * 2;
     const curlScallop =
       Math.abs(Math.sin(u * Math.PI * 14)) * 3.8 +
       Math.abs(Math.cos(symU * Math.PI * 7)) * 1.6;
-    const sideTaper = 1.0 - 0.08 * Math.pow(symU, 2.2);
-    const rx = (54.5 + curlScallop) * sideTaper;
-    const ry = 44.5 + curlScallop * 0.92;
+    const sideTaper = 1.0 - 0.06 * Math.pow(symU, 2.2);
+    const rx = (55.5 + curlScallop) * sideTaper;
+    const ry = 46.5 + curlScallop * 0.92;
     const x = Math.sin(th) * rx;
-    const y = 1185.5 + Math.cos(th) * ry;
-    return { x, y: Math.max(1176.5, y) };
+    const y = 1184.0 + Math.cos(th) * ry;
+    return { x, y: Math.max(1169.5, y) };
   };
 
-  // Silhueta frontal e traseira pintada com as ondas reais dos cachos afro (`X = -56..+56, Y = 1176..1235`)
   const buildScallopedAfroContourLoop = (): Pt2[] => {
     const pts: Pt2[] = [];
     const N = 48;
     for (let i = 0; i <= N; i++) {
       pts.push(sampleScallopedAfroUpperArc(i / N));
     }
-    // Borda inferior dos cachos sobrepondo o topo da faixa branca (voltando de X=+51 até X=-51)
+    // Raiz inferior enraizada dentro da faixa branca (`Y = 1168..1174`) para encaixe 100% estanque
     for (let i = N - 1; i >= 1; i--) {
       const u = i / N;
-      const x = lerp(-51.5, 51.5, u);
+      const x = lerp(-52.5, 52.5, u);
       const sym = (u - 0.5) * 2;
-      const arch = Math.cos(sym * Math.PI * 0.5) * 5.2;
-      const lockWave = Math.abs(Math.sin(u * Math.PI * 11)) * 2.4;
-      pts.push({ x, y: 1177.8 + arch - lockWave });
+      const arch = Math.cos(sym * Math.PI * 0.5) * 4.5;
+      const lockWave = Math.abs(Math.sin(u * Math.PI * 11)) * 2.2;
+      pts.push({ x, y: 1170.5 + arch - lockWave });
     }
     return pts;
   };
 
   const afroMainLoop = buildScallopedAfroContourLoop();
 
-  // Mechas e fendas de cachos pintadas internamente (arcos curvos orgânicos em vez de bolinhas!)
   const curlShadeLoops: Pt2[][] = [];
   const curlHiLoops: Pt2[][] = [];
   const CURL_STROKES: Array<[number, number, number, number, number, boolean]> = [
@@ -2090,16 +2261,18 @@ function appendV3PaintedHeadbandAndAfroHair3D(outTriangles: CurvedFlowV3Triangle
     roleBias: number
   ): ArticulatedV3Vertex3D => {
     const adx = Math.abs(x);
-    const uX = clamp(adx / 58.0, 0, 1);
-    const uY = clamp((y - 1175.0) / 60.0, 0, 1);
-    const rNorm = Math.min(1, Math.hypot(uX * 0.92, (y - 1192.0) / 46.0));
-    const dome = Math.sqrt(Math.max(0.06, 1 - rNorm * rNorm * 0.85));
+    const uX = clamp(adx / 58.5, 0, 1);
+    const uY = clamp((y - 1168.0) / 66.0, 0, 1);
+    const rNorm = Math.min(1, Math.hypot(uX * 0.90, (y - 1190.0) / 48.0));
+    const dome = Math.sqrt(Math.max(0.08, 1 - rNorm * rNorm * 0.82));
+    // Abaixo do topo da faixa (Y < 1178), a raiz entra ligeiramente sob a faixa; acima de Y=1178, o cacho expande por cima da faixa!
+    const rootTuck = smoothstep(1182.0, 1168.0, y) * -3.5;
     const curlBump =
       Math.cos(x * 0.24) * Math.sin(y * 0.25) * 2.4 +
       Math.cos(x * 0.38 + y * 0.21) * 1.5;
-    const zCenter = -3.0;
-    const maxZ = sideSign === 1 ? 65.5 : 68.5;
-    const z = zCenter + sideSign * (maxZ * dome + curlBump * (0.45 + 0.55 * (1 - uY)) + roleBias);
+    const zCenter = -2.2;
+    const maxZ = sideSign === 1 ? 68.5 : 71.0;
+    const z = zCenter + sideSign * (maxZ * dome + rootTuck + curlBump * (0.45 + 0.55 * (1 - uY)) + roleBias);
     return {
       rest: [x, y, z],
       headRotWeight: 1.0,
@@ -2133,14 +2306,15 @@ function appendV3PaintedHeadbandAndAfroHair3D(outTriangles: CurvedFlowV3Triangle
 
   for (const sign of [1, -1] as const) {
     emitAfroPass([afroMainLoop], HAIR_BASE, 'base', sign, 0);
-    emitAfroPass(curlShadeLoops, HAIR_DARK, 'shade', sign, 0.9);
-    emitAfroPass(curlHiLoops, HAIR_HI, 'shade', sign, 1.1);
+    emitAfroPass(curlShadeLoops, HAIR_DARK, 'shade', sign, 0.45);
+    emitAfroPass(curlHiLoops, HAIR_HI, 'shade', sign, 0.55);
   }
 
-  // Fechamento 360° da coroa e têmporas do Cabelo Afro (conectando frente +Z e costas -Z com cúpula contínua de cachos)
+  // Fechamento 360° da coroa e têmporas do Cabelo Afro (enraizado até dentro da faixa branca + cachos orgânicos sem xadrez listrado!)
   const AFRO_ARC_N = 48;
   const colBaseLin = hexToLinearRgbV3(HAIR_BASE);
   const colDarkLin = hexToLinearRgbV3(HAIR_DARK);
+  const colHiLin = hexToLinearRgbV3(HAIR_HI);
   for (let i = 0; i < AFRO_ARC_N; i++) {
     const u0 = i / AFRO_ARC_N;
     const u1 = (i + 1) / AFRO_ARC_N;
@@ -2151,17 +2325,23 @@ function appendV3PaintedHeadbandAndAfroHair3D(outTriangles: CurvedFlowV3Triangle
     const b0 = projectAfroVertex3D(p0.x, p0.y, -1, 0);
     const b1 = projectAfroVertex3D(p1.x, p1.y, -1, 0);
 
-    const COLS = 6;
+    const COLS = 8;
     const bridgePt = (va: ArticulatedV3Vertex3D, vb: ArticulatedV3Vertex3D, c: number, uArc: number): ArticulatedV3Vertex3D => {
       if (c === 0) return va;
       if (c === COLS) return vb;
       const t = c / COLS;
       const sinT = Math.sin(t * Math.PI);
       const crownLift = Math.sin(uArc * Math.PI);
-      const curlRipple = Math.sin(t * Math.PI * 4) * Math.cos((uArc - 0.5) * Math.PI * 12) * 1.9;
-      const x = lerp(va.rest[0], vb.rest[0], t) * (1 + 0.03 * sinT);
-      const y = lerp(va.rest[1], vb.rest[1], t) + (4.8 * sinT + curlRipple) * crownLift;
       const z = lerp(va.rest[2], vb.rest[2], t);
+      const xBase = lerp(va.rest[0], vb.rest[0], t);
+      const yBase = lerp(va.rest[1], vb.rest[1], t);
+      // Cachos orgânicos 3D em rosetas sobre a coroa e têmporas
+      const clusterWave =
+        Math.sin(xBase * 0.21 + z * 0.19) * Math.cos(z * 0.23 - xBase * 0.17) * 2.8 +
+        Math.sin(t * Math.PI * 5) * Math.cos((uArc - 0.5) * Math.PI * 11) * 1.8;
+      const sideSignX = xBase >= 0 ? 1 : -1;
+      const x = xBase + sideSignX * (3.6 * sinT * (1 - 0.4 * crownLift) + clusterWave * 0.45);
+      const y = yBase + (5.4 * sinT + clusterWave) * (0.35 + 0.65 * crownLift);
       return { rest: [x, y, z], headRotWeight: 1.0 };
     };
 
@@ -2170,10 +2350,40 @@ function appendV3PaintedHeadbandAndAfroHair3D(outTriangles: CurvedFlowV3Triangle
       const q01 = bridgePt(f0, b0, c + 1, u0);
       const q10 = bridgePt(f1, b1, c, u1);
       const q11 = bridgePt(f1, b1, c + 1, u1);
-      const col = (i + c) % 4 === 0 ? colDarkLin : colBaseLin;
+      const cx = (q00.rest[0] + q11.rest[0]) * 0.5;
+      const cy = (q00.rest[1] + q11.rest[1]) * 0.5;
+      const cz = (q00.rest[2] + q11.rest[2]) * 0.5;
+      const curlField = Math.sin(cx * 0.19 + cz * 0.17) * Math.cos(cz * 0.21 - cy * 0.15);
+      const col = curlField < -0.28 ? colDarkLin : curlField > 0.42 ? colHiLin : colBaseLin;
       outTriangles.push(
         { a: q00, b: q11, c: q10, layer: 'hairAfro', role: 'base', colorLin: col },
         { a: q00, b: q01, c: q11, layer: 'hairAfro', role: 'base', colorLin: col }
+      );
+    }
+  }
+
+  // Saia de fechamento lateral/temporal do cabelo afro descendo até dentro da faixa branca (`Y = 1166`)
+  // nas têmporas esquerda (`u=0`) e direita (`u=1`) para eliminar qualquer fresta lateral em 90°!
+  for (const uSide of [0, 1] as const) {
+    const pTop = sampleScallopedAfroUpperArc(uSide);
+    const fTop = projectAfroVertex3D(pTop.x, pTop.y, 1, 0);
+    const bTop = projectAfroVertex3D(pTop.x, pTop.y, -1, 0);
+    const sgnX = uSide === 0 ? -1 : 1;
+    const COLS = 8;
+    for (let c = 0; c < COLS; c++) {
+      const t0 = c / COLS;
+      const t1 = (c + 1) / COLS;
+      const z0 = lerp(fTop.rest[2], bTop.rest[2], t0);
+      const z1 = lerp(fTop.rest[2], bTop.rest[2], t1);
+      const x0 = sgnX * (51.5 + Math.sin(t0 * Math.PI) * 3.8);
+      const x1 = sgnX * (51.5 + Math.sin(t1 * Math.PI) * 3.8);
+      const top0: ArticulatedV3Vertex3D = { rest: [x0, pTop.y + 1.5, z0], headRotWeight: 1.0 };
+      const top1: ArticulatedV3Vertex3D = { rest: [x1, pTop.y + 1.5, z1], headRotWeight: 1.0 };
+      const root0: ArticulatedV3Vertex3D = { rest: [sgnX * 50.2, 1166.0, z0 * 0.94], headRotWeight: 1.0 };
+      const root1: ArticulatedV3Vertex3D = { rest: [sgnX * 50.2, 1166.0, z1 * 0.94], headRotWeight: 1.0 };
+      outTriangles.push(
+        { a: top0, b: sgnX === 1 ? root0 : top1, c: sgnX === 1 ? root1 : root0, layer: 'hairAfro', role: 'base', colorLin: colBaseLin },
+        { a: top0, b: sgnX === 1 ? root1 : root1, c: sgnX === 1 ? top1 : root0, layer: 'hairAfro', role: 'base', colorLin: colDarkLin }
       );
     }
   }
@@ -2284,9 +2494,11 @@ export function buildBasketballV3Painted3D(): BasketballV3PaintedMesh {
 /**
  * Deformação articulada em tempo real (Zero-GC) para o Jogador V3:
  *  - Rotação funcional humana do pescoço/cabeça (`headYaw`, `headPitch` em torno do pivô cervical Y=1036);
- *  - Boca 3D e Sorriso (`mouthOpen`, `smile`);
+ *  - Boca 3D, Sorriso e Micro-Expressão Duchenne nas Pálpebras Inferiores (`mouthOpen`, `smile`, `lowerLidWeight`);
  *  - Piscar (`blink`) e acompanhamento óptico do olhar anime/comic ("Follow-Me" `eyeGazeX`);
- *  - Fechamento individual dos 5 dedos separados (`fingerCurl`) e elevação dos braços (`armPose`).
+ *  - Fechamento individual dos 5 dedos separados (`fingerCurl`) e poses completas de braço e corpo:
+ *    `idle` (repouso), `walk` (andar com movimento de roupa), `jump` (pular com flutuação da regata),
+ *    `sit` (sentar), `clapFront` (braços à frente com mãos unidas) e `armsUp` (braços até a posição Y).
  */
 export function evaluateV3DeformedVertex3D(
   v: ArticulatedV3Vertex3D,
@@ -2296,8 +2508,13 @@ export function evaluateV3DeformedVertex3D(
   let y = v.rest[1];
   let z = v.rest[2];
 
-  // 1. Boca 3D e Sorriso
-  if (pose.mouthOpen > 0.001 || Math.abs(pose.smile) > 0.001) {
+  const act = pose.action ?? 'idle';
+  const t = pose.actionTime ?? 0;
+
+  // 1. Boca 3D, Sorriso e Micro-Expressão nos Olhos ao Sorrir (Duchenne Squint)
+  const smileAmt = clamp(pose.smile, -0.5, 1.0);
+  const posSmile = Math.max(0, smileAmt);
+  if (pose.mouthOpen > 0.001 || Math.abs(smileAmt) > 0.001) {
     if (v.upperLipWeight) {
       y += pose.mouthOpen * 1.4 * v.upperLipWeight;
       z += pose.mouthOpen * 0.5 * v.upperLipWeight;
@@ -2311,15 +2528,20 @@ export function evaluateV3DeformedVertex3D(
       }
     }
     if (v.mouthCornerSide) {
-      x += v.mouthCornerSide * pose.smile * 2.4;
-      y += pose.smile * 1.8;
+      x += v.mouthCornerSide * smileAmt * 2.5;
+      y += smileAmt * 1.9;
     }
     if (v.mouthCavityDepth) {
       z -= (1 - pose.mouthOpen) * 1.4;
     }
+    // Micro-expressão automática na pálpebra inferior ao sorrir!
+    if (posSmile > 0.01 && v.lowerLidWeight) {
+      y += posSmile * 2.1 * v.lowerLidWeight;
+      z += posSmile * 0.45 * v.lowerLidWeight;
+    }
   }
 
-  // 2. Piscar 3D das Pálpebras
+  // 2. Piscar 3D das Pálpebras Superiores
   if (pose.blink > 0.001 && v.eyelidWeight) {
     y -= pose.blink * 8.2 * v.eyelidWeight;
     z += Math.sin(pose.blink * Math.PI) * 0.7 * v.eyelidWeight;
@@ -2402,18 +2624,446 @@ export function evaluateV3DeformedVertex3D(
     }
   }
 
-  // 6. Elevação dos Braços (`armPose`)
-  if (Math.abs(pose.armPose) > 0.001 && v.armSide && v.armWeight) {
+  // 6. Articulação dos Braços: Repouso (`idle`), Posição Y (`armsUp`), Mãos Unidas à Frente (`clapFront`), Andar (`walk`) e Pular (`jump`)
+  if (v.armSide && v.armWeight) {
     const shX = v.armSide * 118.0;
     const shY = 968.0;
-    const angle = pose.armPose * 0.55 * v.armWeight * v.armSide;
-    const cosA = Math.cos(angle);
-    const sinA = Math.sin(angle);
-    const dx = x - shX;
-    const dy = y - shY;
-    x = shX + dx * cosA - dy * sinA;
-    y = shY + dx * sinA + dy * cosA;
+    const shZ = -4.0;
+
+    // armPose (0..1) desliza suavemente os braços da posição de repouso até a Posição Y (~115°)
+    let abducAngle = pose.armPose * 1.92 * v.armWeight * v.armSide;
+    let pitchForward = pose.armPose * 0.16 * v.armWeight;
+    let inwardBring = 0;
+
+    if (act === 'armsUp') {
+      // Braços erguidos até a Posição Y (~135° para cima)
+      const pulse = 0.92 + 0.08 * Math.sin(t * 2.4);
+      abducAngle = v.armSide * 1.92 * pulse * v.armWeight;
+      pitchForward = 0.18 * v.armWeight;
+    } else if (act === 'clapFront') {
+      // Braços estendidos para frente com as mãos unidas à frente do peito!
+      const bringT = smoothstep(950, 620, v.rest[1]);
+      const blend = 0.85 + 0.15 * Math.sin(t * 3.0);
+      pitchForward = 1.22 * blend * v.armWeight;
+      abducAngle = -v.armSide * 0.42 * blend * v.armWeight;
+      inwardBring = -v.armSide * 165.0 * bringT * blend * v.armWeight;
+    } else if (act === 'walk') {
+      const walkSwing = Math.sin(t * 4.2) * 0.38;
+      pitchForward += (v.armSide === 1 ? -walkSwing : walkSwing) * v.armWeight;
+    } else if (act === 'jump') {
+      const jumpWave = Math.sin(t * 3.6);
+      const lift = Math.max(0, jumpWave);
+      abducAngle = v.armSide * (0.25 + 1.35 * lift) * v.armWeight;
+      pitchForward = 0.25 * lift * v.armWeight;
+    } else if (act === 'sit') {
+      pitchForward = 0.34 * v.armWeight;
+      abducAngle = -v.armSide * 0.14 * v.armWeight;
+    }
+
+    if (Math.abs(abducAngle) > 0.001) {
+      const cosA = Math.cos(abducAngle);
+      const sinA = Math.sin(abducAngle);
+      const dx = x - shX;
+      const dy = y - shY;
+      x = shX + dx * cosA - dy * sinA;
+      y = shY + dx * sinA + dy * cosA;
+    }
+    if (Math.abs(pitchForward) > 0.001) {
+      const cosP = Math.cos(pitchForward);
+      const sinP = Math.sin(pitchForward);
+      const dy = y - shY;
+      const dz = z - shZ;
+      y = shY + dy * cosP - dz * sinP;
+      z = shZ + dy * sinP + dz * cosP;
+    }
+    if (Math.abs(inwardBring) > 0.001) {
+      x += inwardBring;
+      z += Math.abs(inwardBring) * 0.28;
+    }
   }
 
+  // 7. Articulação das Pernas, Quadris, Joelhos e Movimento Dinâmico do Tecido (`walk`, `jump`, `sit`)
+  let pelvisOffsetY = 0;
+  if (act === 'walk') {
+    const phase = t * 4.2;
+    pelvisOffsetY = Math.abs(Math.cos(phase)) * 12.0 - 6.0;
+    if (v.legSide && v.legWeight) {
+      const legPhase = v.legSide === 1 ? phase : phase + Math.PI;
+      const hipAng = Math.sin(legPhase) * 0.42 * v.legWeight;
+      const kneeAng = -Math.max(0, -Math.cos(legPhase)) * 0.65 * (v.shinWeight ?? 0);
+
+      // Rotação do joelho (Y=410)
+      if (Math.abs(kneeAng) > 0.001) {
+        const ky = 410.0;
+        const kz = 4.0;
+        const dy = y - ky;
+        const dz = z - kz;
+        const cK = Math.cos(kneeAng);
+        const sK = Math.sin(kneeAng);
+        y = ky + dy * cK - dz * sK;
+        z = kz + dy * sK + dz * cK;
+      }
+      // Rotação do quadril (Y=635)
+      if (Math.abs(hipAng) > 0.001) {
+        const hy = 635.0;
+        const hz = -2.0;
+        const dy = y - hy;
+        const dz = z - hz;
+        const cH = Math.cos(hipAng);
+        const sH = Math.sin(hipAng);
+        y = hy + dy * cH - dz * sH;
+        z = hz + dy * sH + dz * cH;
+      }
+    }
+    // Movimento dinâmico do tecido da Regata e da Bermuda ao caminhar!
+    if (v.clothDrapeWeight) {
+      const sway = Math.sin(phase + x * 0.03) * 3.8 * v.clothDrapeWeight;
+      z += sway;
+      x += Math.cos(phase) * 2.2 * v.clothDrapeWeight;
+    }
+  } else if (act === 'jump') {
+    const s = Math.sin(t * 3.6);
+    const flight = Math.max(0, s);
+    const crouch = Math.max(0, -s);
+    pelvisOffsetY = flight * 115.0 - crouch * 42.0;
+
+    if (v.legSide && v.legWeight) {
+      const kneeBend = (-crouch * 0.68 - flight * 0.28) * (v.shinWeight ?? 0);
+      const hipBend = (crouch * 0.45 + flight * 0.18) * v.legWeight;
+      if (Math.abs(kneeBend) > 0.001) {
+        const ky = 410.0;
+        const kz = 4.0;
+        const dy = y - ky;
+        const dz = z - kz;
+        y = ky + dy * Math.cos(kneeBend) - dz * Math.sin(kneeBend);
+        z = kz + dy * Math.sin(kneeBend) + dz * Math.cos(kneeBend);
+      }
+      if (Math.abs(hipBend) > 0.001) {
+        const hy = 635.0;
+        const hz = -2.0;
+        const dy = y - hy;
+        const dz = z - hz;
+        y = hy + dy * Math.cos(hipBend) - dz * Math.sin(hipBend);
+        z = hz + dy * Math.sin(hipBend) + dz * Math.cos(hipBend);
+      }
+    }
+    // Flutuação física da barra da regata e da bermuda durante o salto!
+    if (v.clothDrapeWeight) {
+      y += flight * 11.5 * v.clothDrapeWeight;
+      z += (flight * 5.2 + Math.sin(t * 9.0 + x * 0.05) * 2.4) * v.clothDrapeWeight;
+    }
+  } else if (act === 'sit') {
+    pelvisOffsetY = -145.0;
+    if (v.legSide && v.legWeight) {
+      const kneeBend = -1.35 * (v.shinWeight ?? 0);
+      const hipBend = 1.38 * v.legWeight;
+      if (Math.abs(kneeBend) > 0.001) {
+        const ky = 410.0;
+        const kz = 4.0;
+        const dy = y - ky;
+        const dz = z - kz;
+        y = ky + dy * Math.cos(kneeBend) - dz * Math.sin(kneeBend);
+        z = kz + dy * Math.sin(kneeBend) + dz * Math.cos(kneeBend);
+      }
+      if (Math.abs(hipBend) > 0.001) {
+        const hy = 635.0;
+        const hz = -2.0;
+        const dy = y - hy;
+        const dz = z - hz;
+        y = hy + dy * Math.cos(hipBend) - dz * Math.sin(hipBend);
+        z = hz + dy * Math.sin(hipBend) + dz * Math.cos(hipBend);
+      }
+    }
+    if (v.clothDrapeWeight && v.rest[1] > 700) {
+      // A barra frontal da regata acomoda-se sobre o colo ao sentar
+      z += (v.rest[2] > 0 ? 6.5 : -1.5) * v.clothDrapeWeight;
+      y += 5.5 * v.clothDrapeWeight;
+    }
+  }
+
+  y += pelvisOffsetY;
   return [x, y, z];
 }
+
+/**
+ * Versão zero-alocação de `evaluateV3DeformedVertex3D` que grava direto no `Float32Array` de destino
+ * (evita ~450.000 alocações de arrays `[x,y,z]` por frame durante animações no canvas 3D).
+ */
+export function evaluateV3DeformedVertex3DInto(
+  v: ArticulatedV3Vertex3D,
+  pose: BasketballV3ArticulationPose,
+  out: Float32Array,
+  offset: number,
+  recessSkin: boolean
+): void {
+  let x = v.rest[0];
+  let y = v.rest[1];
+  let z = v.rest[2];
+
+  const act = pose.action ?? 'idle';
+  const t = pose.actionTime ?? 0;
+
+  // 1. Boca 3D, Sorriso e Micro-Expressão nos Olhos
+  const smileAmt = clamp(pose.smile, -0.5, 1.0);
+  const posSmile = smileAmt > 0 ? smileAmt : 0;
+  if (pose.mouthOpen > 0.001 || smileAmt > 0.001 || smileAmt < -0.001) {
+    if (v.upperLipWeight) {
+      y += pose.mouthOpen * 1.4 * v.upperLipWeight;
+      z += pose.mouthOpen * 0.5 * v.upperLipWeight;
+    }
+    if (v.jawWeight) {
+      y -= pose.mouthOpen * 6.5 * v.jawWeight;
+      z -= pose.mouthOpen * 1.6 * v.jawWeight;
+      if (v.lowerLipWeight) {
+        y -= pose.mouthOpen * 1.5 * v.lowerLipWeight;
+      }
+    }
+    if (v.mouthCornerSide) {
+      x += v.mouthCornerSide * smileAmt * 2.5;
+      y += smileAmt * 1.9;
+    }
+    if (v.mouthCavityDepth) {
+      z -= (1 - pose.mouthOpen) * 1.4;
+    }
+    if (posSmile > 0.01 && v.lowerLidWeight) {
+      y += posSmile * 2.1 * v.lowerLidWeight;
+      z += posSmile * 0.45 * v.lowerLidWeight;
+    }
+  }
+
+  // 2. Piscar 3D
+  if (pose.blink > 0.001 && v.eyelidWeight) {
+    y -= pose.blink * 8.2 * v.eyelidWeight;
+    z += Math.sin(pose.blink * Math.PI) * 0.7 * v.eyelidWeight;
+  }
+
+  // 3. Olhar "Follow-Me"
+  if (v.eyeGazeWeight && (pose.eyeGazeX > 0.001 || pose.eyeGazeX < -0.001)) {
+    const lx = clamp(pose.eyeGazeX, -1, 1);
+    x += lx * 2.8 * v.eyeGazeWeight;
+    z -= lx * lx * 0.65 * v.eyeGazeWeight;
+  }
+
+  // 4. Pescoço/Cabeça
+  const headW = v.headRotWeight ?? 0;
+  const rawYaw = pose.headYaw ?? 0;
+  const rawPitch = pose.headPitch ?? 0;
+  if (headW > 0.001 && (rawYaw > 0.001 || rawYaw < -0.001 || rawPitch > 0.001 || rawPitch < -0.001)) {
+    const yaw = rawYaw * headW;
+    const pitch = rawPitch * headW;
+    let dy = y - 1036.0;
+    let dz = z + 2.0;
+    if (pitch > 0.001 || pitch < -0.001) {
+      const cosP = Math.cos(pitch);
+      const sinP = Math.sin(pitch);
+      const ny = dy * cosP - dz * sinP;
+      const nz = dy * sinP + dz * cosP;
+      dy = ny;
+      dz = nz;
+    }
+    let dx = x;
+    if (yaw > 0.001 || yaw < -0.001) {
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const nx = dx * cosY + dz * sinY;
+      const nz = -dx * sinY + dz * cosY;
+      dx = nx;
+      dz = nz;
+    }
+    x = dx;
+    y = 1036.0 + dy;
+    z = -2.0 + dz;
+  }
+
+  // 5. Dobrar 5 Dedos
+  if (
+    (pose.fingerCurl > 0.001 || pose.fingerCurl < -0.001) &&
+    v.phalanxWeight &&
+    v.knucklePivot &&
+    v.curlAxis
+  ) {
+    const fScale = v.fingerIdx === 0 ? 0.72 : 0.92 + (v.fingerIdx ?? 1) * 0.05;
+    const angle = pose.fingerCurl * fScale * 1.15 * v.phalanxWeight;
+    if (angle > 0.001 || angle < -0.001) {
+      const px = v.knucklePivot[0];
+      const py = v.knucklePivot[1];
+      const pz = v.knucklePivot[2];
+      const rx = x - px;
+      const ry = y - py;
+      const rz = z - pz;
+      const ax = v.curlAxis[0];
+      const ay = v.curlAxis[1];
+      const az = v.curlAxis[2];
+      const al = Math.sqrt(ax * ax + ay * ay + az * az) || 1;
+      const ux = ax / al;
+      const uy = ay / al;
+      const uz = az / al;
+      const cosA = Math.cos(angle);
+      const sinA = Math.sin(angle);
+      const dot = ux * rx + uy * ry + uz * rz;
+      const omc = 1 - cosA;
+      x = px + rx * cosA + (uy * rz - uz * ry) * sinA + ux * dot * omc;
+      y = py + ry * cosA + (uz * rx - ux * rz) * sinA + uy * dot * omc;
+      z = pz + rz * cosA + (ux * ry - uy * rx) * sinA + uz * dot * omc;
+    }
+  }
+
+  // 6. Braços
+  if (v.armSide && v.armWeight) {
+    const shX = v.armSide * 118.0;
+    let abducAngle = pose.armPose * 1.92 * v.armWeight * v.armSide;
+    let pitchForward = pose.armPose * 0.16 * v.armWeight;
+    let inwardBring = 0;
+
+    if (act === 'armsUp') {
+      const pulse = 0.92 + 0.08 * Math.sin(t * 2.4);
+      abducAngle = v.armSide * 1.92 * pulse * v.armWeight;
+      pitchForward = 0.18 * v.armWeight;
+    } else if (act === 'clapFront') {
+      const bringT = smoothstep(950, 620, v.rest[1]);
+      const blend = 0.85 + 0.15 * Math.sin(t * 3.0);
+      pitchForward = 1.22 * blend * v.armWeight;
+      abducAngle = -v.armSide * 0.42 * blend * v.armWeight;
+      inwardBring = -v.armSide * 165.0 * bringT * blend * v.armWeight;
+    } else if (act === 'walk') {
+      const walkSwing = Math.sin(t * 4.2) * 0.38;
+      pitchForward += (v.armSide === 1 ? -walkSwing : walkSwing) * v.armWeight;
+    } else if (act === 'jump') {
+      const s = Math.sin(t * 3.6);
+      const lift = s > 0 ? s : 0;
+      abducAngle = v.armSide * (0.25 + 1.35 * lift) * v.armWeight;
+      pitchForward = 0.25 * lift * v.armWeight;
+    } else if (act === 'sit') {
+      pitchForward = 0.34 * v.armWeight;
+      abducAngle = -v.armSide * 0.14 * v.armWeight;
+    }
+
+    if (abducAngle > 0.001 || abducAngle < -0.001) {
+      const cosA = Math.cos(abducAngle);
+      const sinA = Math.sin(abducAngle);
+      const dx = x - shX;
+      const dy = y - 968.0;
+      x = shX + dx * cosA - dy * sinA;
+      y = 968.0 + dx * sinA + dy * cosA;
+    }
+    if (pitchForward > 0.001 || pitchForward < -0.001) {
+      const cosP = Math.cos(pitchForward);
+      const sinP = Math.sin(pitchForward);
+      const dy = y - 968.0;
+      const dz = z + 4.0;
+      y = 968.0 + dy * cosP - dz * sinP;
+      z = -4.0 + dy * sinP + dz * cosP;
+    }
+    if (inwardBring > 0.001 || inwardBring < -0.001) {
+      x += inwardBring;
+      z += (inwardBring < 0 ? -inwardBring : inwardBring) * 0.28;
+    }
+  }
+
+  // 7. Pernas, Quadris, Joelhos e Tecido
+  let pelvisOffsetY = 0;
+  if (act === 'walk') {
+    const phase = t * 4.2;
+    const absCos = Math.abs(Math.cos(phase));
+    pelvisOffsetY = absCos * 12.0 - 6.0;
+    if (v.legSide && v.legWeight) {
+      const legPhase = v.legSide === 1 ? phase : phase + Math.PI;
+      const hipAng = Math.sin(legPhase) * 0.42 * v.legWeight;
+      const negCos = -Math.cos(legPhase);
+      const kneeAng = -(negCos > 0 ? negCos : 0) * 0.65 * (v.shinWeight ?? 0);
+      if (kneeAng > 0.001 || kneeAng < -0.001) {
+        const dy = y - 410.0;
+        const dz = z - 4.0;
+        const cK = Math.cos(kneeAng);
+        const sK = Math.sin(kneeAng);
+        y = 410.0 + dy * cK - dz * sK;
+        z = 4.0 + dy * sK + dz * cK;
+      }
+      if (hipAng > 0.001 || hipAng < -0.001) {
+        const dy = y - 635.0;
+        const dz = z + 2.0;
+        const cH = Math.cos(hipAng);
+        const sH = Math.sin(hipAng);
+        y = 635.0 + dy * cH - dz * sH;
+        z = -2.0 + dy * sH + dz * cH;
+      }
+    }
+    if (v.clothDrapeWeight) {
+      z += Math.sin(phase + x * 0.03) * 3.8 * v.clothDrapeWeight;
+      x += Math.cos(phase) * 2.2 * v.clothDrapeWeight;
+    }
+  } else if (act === 'jump') {
+    const s = Math.sin(t * 3.6);
+    const flight = s > 0 ? s : 0;
+    const crouch = s < 0 ? -s : 0;
+    pelvisOffsetY = flight * 115.0 - crouch * 42.0;
+    if (v.legSide && v.legWeight) {
+      const kneeBend = (-crouch * 0.68 - flight * 0.28) * (v.shinWeight ?? 0);
+      const hipBend = (crouch * 0.45 + flight * 0.18) * v.legWeight;
+      if (kneeBend > 0.001 || kneeBend < -0.001) {
+        const dy = y - 410.0;
+        const dz = z - 4.0;
+        const cK = Math.cos(kneeBend);
+        const sK = Math.sin(kneeBend);
+        y = 410.0 + dy * cK - dz * sK;
+        z = 4.0 + dy * sK + dz * cK;
+      }
+      if (hipBend > 0.001 || hipBend < -0.001) {
+        const dy = y - 635.0;
+        const dz = z + 2.0;
+        const cH = Math.cos(hipBend);
+        const sH = Math.sin(hipBend);
+        y = 635.0 + dy * cH - dz * sH;
+        z = -2.0 + dy * sH + dz * cH;
+      }
+    }
+    if (v.clothDrapeWeight) {
+      y += flight * 11.5 * v.clothDrapeWeight;
+      z += (flight * 5.2 + Math.sin(t * 9.0 + x * 0.05) * 2.4) * v.clothDrapeWeight;
+    }
+  } else if (act === 'sit') {
+    pelvisOffsetY = -145.0;
+    if (v.legSide && v.legWeight) {
+      const kneeBend = -1.35 * (v.shinWeight ?? 0);
+      const hipBend = 1.38 * v.legWeight;
+      if (kneeBend > 0.001 || kneeBend < -0.001) {
+        const dy = y - 410.0;
+        const dz = z - 4.0;
+        const cK = Math.cos(kneeBend);
+        const sK = Math.sin(kneeBend);
+        y = 410.0 + dy * cK - dz * sK;
+        z = 4.0 + dy * sK + dz * cK;
+      }
+      if (hipBend > 0.001 || hipBend < -0.001) {
+        const dy = y - 635.0;
+        const dz = z + 2.0;
+        const cH = Math.cos(hipBend);
+        const sH = Math.sin(hipBend);
+        y = 635.0 + dy * cH - dz * sH;
+        z = -2.0 + dy * sH + dz * cH;
+      }
+    }
+    if (v.clothDrapeWeight && v.rest[1] > 700) {
+      z += (v.rest[2] > 0 ? 6.5 : -1.5) * v.clothDrapeWeight;
+      y += 5.5 * v.clothDrapeWeight;
+    }
+  }
+
+  y += pelvisOffsetY;
+
+  // Recua levemente a profundidade Z da pele encoberta pelo uniforme sem alocar arrays
+  if (recessSkin) {
+    const ry = v.rest[1];
+    const rx = v.rest[0] < 0 ? -v.rest[0] : v.rest[0];
+    if (ry >= 468 && ry <= 718 && rx < 118) {
+      z *= 0.86;
+    } else if (ry >= 736 && ry <= 948 && rx < 92) {
+      z *= 0.90;
+    }
+  }
+
+  out[offset] = x;
+  out[offset + 1] = y;
+  out[offset + 2] = z;
+}
+

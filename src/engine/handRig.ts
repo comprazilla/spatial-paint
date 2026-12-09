@@ -148,6 +148,12 @@ export const FACE_PRESETS: Record<
     brow: 0.18,
     blink: 0.05,
   },
+  falando: {
+    smile: 0.18,
+    mouthOpen: 0.56,
+    brow: 0.14,
+    blink: 0.02,
+  },
   alegre: {
     smile: 1.0,
     mouthOpen: 0.36,

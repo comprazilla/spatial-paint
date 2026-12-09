@@ -3728,6 +3728,7 @@ export class StudioRenderer2D {
 
     const skin = opts.skinLayer ?? DEFAULT_SKIN_LAYER;
     const skinStyle = skin.style;
+    if (skinStyle === 'argila' || skinStyle === 'zonas' || skinStyle === 'normal') return;
     const artProfile = opts.faceArtProfile ?? null;
     const basePal = PALETTES[opts.paletteKey] || PALETTES.paper;
     const pal = applyFaceArtProfileToPalette(resolveLayeredPalette(basePal, skin), artProfile);

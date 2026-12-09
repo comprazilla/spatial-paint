@@ -64,6 +64,9 @@ export interface GenshinHollowFront3DViewportProps {
   activePropId?: StudioPropId;
   propTransformMode?: PropTransformMode;
   liveIdle?: boolean;
+  styleMode?: 'pintado' | 'argila' | 'zonas' | 'normal';
+  lightAngleDeg?: number;
+  shadowStrength?: number;
   onPropTransformModeChange?: (mode: PropTransformMode) => void;
   onStatsReady?: (stats: { vertices: number; triangles: number; landmarks: number }) => void;
   canvasRefOut?: React.MutableRefObject<HTMLCanvasElement | null>;
@@ -122,6 +125,8 @@ const GPU_PAINTED_SHELL_FRAGMENT_SHADER = /* glsl */ `
   uniform float uPaintStrength;
   uniform float uOpenShell;
   uniform float uDarkBg;
+  uniform float uStyleMode;
+  uniform float uShadowStrength;
   uniform vec3 uKeyDir;
   uniform vec3 uRimDir;
 
@@ -150,7 +155,6 @@ const GPU_PAINTED_SHELL_FRAGMENT_SHADER = /* glsl */ `
     vec3 N = normalize(vWorldNormal);
     vec3 V = normalize(cameraPosition - vWorldPos);
 
-    // Interior da Casca 3D Aberta: sombreado escultórico de molde anatômico com curvas de nível sutis
     if (!gl_FrontFacing && uOpenShell > 0.5) {
       vec3 innerN = -N;
       float innerDiff = clamp(dot(innerN, normalize(uKeyDir)) * 0.5 + 0.5, 0.0, 1.0);
@@ -166,36 +170,53 @@ const GPU_PAINTED_SHELL_FRAGMENT_SHADER = /* glsl */ `
       N = -N;
     }
 
+    float ndl = dot(N, normalize(uKeyDir));
+    float wrapLight = clamp((ndl + 0.45) / 1.45, 0.0, 1.0);
+    float ndv = clamp(dot(N, V), 0.0, 1.0);
+    float sh = clamp(uShadowStrength, 0.3, 1.6);
+
+    if (uStyleMode > 2.5) {
+      gl_FragColor = vec4(N * 0.5 + 0.5, 1.0);
+      #include <colorspace_fragment>
+      return;
+    }
+    if (uStyleMode > 1.5) {
+      vec3 zc = vWorldPos.y > 40.0 ? vec3(0.94, 0.58, 0.42) : (vWorldPos.y > -85.0 ? vec3(0.24, 0.72, 0.94) : vec3(0.20, 0.80, 0.60));
+      float zs = mix(1.06, 0.46, clamp((1.0 - smoothstep(0.08, 0.90, wrapLight)) * sh, 0.0, 1.0));
+      gl_FragColor = vec4(zc * zs + vec3(pow(1.0 - ndv, 3.0) * 0.14), 1.0);
+      #include <colorspace_fragment>
+      return;
+    }
+    if (uStyleMode > 0.5) {
+      vec3 clay = vec3(0.76, 0.71, 0.66);
+      float cs = mix(1.12, 0.36, clamp((1.0 - smoothstep(0.08, 0.90, wrapLight)) * sh, 0.0, 1.0));
+      gl_FragColor = vec4(clay * cs + vec3(0.95, 0.92, 0.88) * pow(1.0 - ndv, 3.0) * 0.18, 1.0);
+      #include <colorspace_fragment>
+      return;
+    }
+
     float luma = dot(vColor, vec3(0.299, 0.587, 0.114));
-    // Protege linhas escuras (olhos, cílios, contornos) contra lavagem excessiva
     float isDarkInk = 1.0 - smoothstep(0.015, 0.085, luma);
 
-    // Textura procedural anisotrópica de cerdas de pincel guache no espaço 3D contínuo
     vec2 strokeCoord = vec2(vWorldPos.x * 0.055 + vWorldPos.z * 0.04, vWorldPos.y * 0.014);
     float bristle = brushNoise(strokeCoord * 2.2) * 0.65 + brushNoise(strokeCoord * 5.8 + 13.7) * 0.35;
     float gouacheGrain = (bristle - 0.5) * 0.065 * uPaintStrength * (1.0 - isDarkInk);
 
-    // Modelagem escultural Fortiche: terminator quente + rim light realçando as curvas humanas 3D
-    float ndl = dot(N, normalize(uKeyDir));
-    float wrapLight = clamp((ndl + 0.45) / 1.45, 0.0, 1.0);
-    float curveShade = mix(0.89, 1.06, smoothstep(0.08, 0.92, wrapLight));
+    float shadowAmt = clamp((1.0 - smoothstep(0.08, 0.92, wrapLight)) * sh, 0.0, 1.0);
+    float curveShade = mix(1.08, 0.70, shadowAmt);
 
-    // Faixa quente no terminator (subsurface sutil nas curvas do busto, cintura, quadril e rosto)
-    float terminator = exp(-pow((ndl - 0.06) / 0.32, 2.0)) * (1.0 - isDarkInk);
-    vec3 warmTint = vec3(1.04, 0.96, 0.93);
+    float terminator = exp(-pow((ndl - 0.06) / 0.32, 2.0)) * (1.0 - isDarkInk) * sh;
+    vec3 warmTint = vec3(1.05, 0.95, 0.91);
 
-    // Rim light em ângulo rasante para destacar a silhueta 3D nos 360°
-    float ndv = clamp(dot(N, V), 0.0, 1.0);
     float fresnel = pow(1.0 - ndv, 2.8);
     float rimMask = fresnel * clamp(dot(N, normalize(uRimDir)) * 0.5 + 0.55, 0.0, 1.0) * (1.0 - isDarkInk);
     vec3 rimCol = uDarkBg > 0.5 ? vec3(0.74, 0.88, 1.0) : vec3(1.0, 0.96, 0.92);
 
-    // Contorno suave editorial na borda da curva
     float edgeInk = pow(1.0 - ndv, 4.4) * 0.14 * uPaintStrength;
 
     vec3 col = vColor;
     col *= mix(1.0, curveShade, uPaintStrength * (1.0 - isDarkInk * 0.85));
-    col = mix(col, col * warmTint, terminator * 0.18 * uPaintStrength);
+    col = mix(col, col * warmTint, clamp(terminator * 0.20, 0.0, 0.42) * uPaintStrength);
     col += vec3(gouacheGrain);
     col = mix(col, col + rimCol * 0.14, rimMask * uPaintStrength);
     col *= (1.0 - edgeInk);
@@ -219,6 +240,8 @@ function createGpuPaintedShellMaterial(
       uPaintStrength: { value: paintStrength },
       uOpenShell: { value: openShell ? 1.0 : 0.0 },
       uDarkBg: { value: darkBg ? 1.0 : 0.0 },
+      uStyleMode: { value: 0.0 },
+      uShadowStrength: { value: 1.05 },
       uKeyDir: { value: new THREE.Vector3(0.45, 0.55, 0.7).normalize() },
       uRimDir: { value: new THREE.Vector3(-0.62, 0.35, -0.7).normalize() },
     },
@@ -279,6 +302,9 @@ export const GenshinHollowFront3DViewport: React.FC<GenshinHollowFront3DViewport
   activePropId = 'none',
   propTransformMode = 'off',
   liveIdle = true,
+  styleMode = 'pintado',
+  lightAngleDeg = -35,
+  shadowStrength = 1.05,
   onPropTransformModeChange,
   onStatsReady,
   canvasRefOut,
@@ -1561,8 +1587,18 @@ export const GenshinHollowFront3DViewport: React.FC<GenshinHollowFront3DViewport
       sceneRef.current.background = new THREE.Color(darkBg ? 0x0b1220 : 0xf4f0e8);
     }
     if (characterMatRef.current) {
+      const rad = (lightAngleDeg * Math.PI) / 180;
+      const kx = Math.sin(rad) * 0.85;
+      const ky = 0.52;
+      const kz = Math.cos(rad) * 0.72;
+      const modeVal =
+        styleMode === 'normal' ? 3.0 : styleMode === 'zonas' ? 2.0 : styleMode === 'argila' ? 1.0 : 0.0;
       characterMatRef.current.uniforms.uDarkBg.value = darkBg ? 1.0 : 0.0;
       characterMatRef.current.uniforms.uOpenShell.value = openShell3D ? 1.0 : 0.0;
+      characterMatRef.current.uniforms.uStyleMode.value = modeVal;
+      characterMatRef.current.uniforms.uShadowStrength.value = shadowStrength;
+      characterMatRef.current.uniforms.uKeyDir.value.set(kx, ky, kz).normalize();
+      characterMatRef.current.uniforms.uRimDir.value.set(-kx, 0.35, -kz).normalize();
       characterMatRef.current.uniforms.uPaintStrength.value =
         paintMode === 'celFlat' || paintMode === 'lineart' ? 0.12 : 1.0;
     }
@@ -1572,7 +1608,7 @@ export const GenshinHollowFront3DViewport: React.FC<GenshinHollowFront3DViewport
       mat.color.setHex(darkBg ? 0x94a3b8 : 0x0f172a);
       mat.opacity = 0.42;
     }
-  }, [darkBg, showWireframe, openShell3D, paintMode]);
+  }, [darkBg, showWireframe, openShell3D, paintMode, styleMode, lightAngleDeg, shadowStrength]);
 
   // Dispara transição suave de câmera para o preset escolhido
   useEffect(() => {

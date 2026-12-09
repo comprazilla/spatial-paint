@@ -49,6 +49,9 @@ const SKIN_STYLE_BUTTONS: Array<{ id: SkinStyleId; label: string }> = [
   { id: 'fortiche', label: 'Fortiche' },
   { id: 'humana', label: 'Humana' },
   { id: 'anime', label: 'Anime' },
+  { id: 'argila', label: 'Argila' },
+  { id: 'zonas', label: 'Zonas' },
+  { id: 'normal', label: 'Normal' },
 ];
 
 const SKIN_TONE_IDS: SkinToneId[] = ['clara', 'dourada', 'oliva', 'bronze', 'ebano'];
@@ -58,8 +61,9 @@ const EXPRESSION_BUTTONS: Array<{
   id: Exclude<FaceExpressionId, 'personalizada'>;
   label: string;
 }> = [
-  { id: 'neutra', label: 'Neutra' },
-  { id: 'sorriso', label: 'Sorriso' },
+  { id: 'neutra', label: 'Sério / Neutra' },
+  { id: 'sorriso', label: 'Sorrir' },
+  { id: 'falando', label: 'Falando' },
   { id: 'alegre', label: 'Alegre' },
   { id: 'foco', label: 'Foco' },
   { id: 'surpresa', label: 'Surpresa' },

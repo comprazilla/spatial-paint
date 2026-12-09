@@ -30,7 +30,12 @@ import { Chanel2KHairPbr3D } from './chanel2kHairPbr3d';
 import { getGlobalScannedHairOverlayV2 } from './hair2d';
 import { createMiniMagaWingsCanvas } from './miniMagaPainter';
 import { setMagaAstralBaseImage, updateMagaAstralExpressionCanvas } from './magaAstralExpressionPainter';
-import { computeHeadFaceUV } from '../v2/facePortraitBakeV2';
+
+function computeHeadFaceUV(rx: number, ry: number, _rz: number): [number, number] {
+  const u = (clamp(rx / 26.0, -1, 1) + 1) * 0.5;
+  const v = clamp((ry - 96.0) / 72.0, 0, 1);
+  return [u, v];
+}
 
 // Reusable module-scope math objects (zero GC in render loop)
 const _tmpColor = new THREE.Color();
@@ -946,7 +951,7 @@ export class StudioRenderer3D {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.25));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setClearColor(0x000000, 0);
@@ -975,7 +980,7 @@ export class StudioRenderer3D {
     this.keyLight.position.set(-280, 320, 420);
     this.keyLight.target.position.set(0, -80, 0);
     this.keyLight.castShadow = !this.isSoftwareGl;
-    this.keyLight.shadow.mapSize.set(1024, 1024);
+    this.keyLight.shadow.mapSize.set(512, 512);
     this.keyLight.shadow.camera.near = 80;
     this.keyLight.shadow.camera.far = 1800;
     this.keyLight.shadow.camera.left = -380;
@@ -1128,7 +1133,29 @@ export class StudioRenderer3D {
            vec3 cShd = skinToSrgb(uSkinShd);
            vec3 cDeep = skinToSrgb(uSkinDeep);
 
-           if (uStyleMode > 2.5) {
+           if (uStyleMode > 5.5) {
+             // NORMAL MAP INSPECTION (Engine 0 Surface Normals RGB)
+             vec3 nSrgb = clamp(vn * 0.5 + 0.5, vec3(0.0), vec3(1.0));
+             gl_FragColor.rgb = skinToLin(nSrgb);
+           } else if (uStyleMode > 4.5) {
+             // ANATOMICAL ZONES INSPECTION (Engine 0 Color-Coded Regions + Sculptural Diffuse)
+             vec3 zCol = skinToSrgb(vColor.rgb);
+             float zDiff = mix(0.42, 1.04, clamp((wNdotL + 0.45) / 1.45, 0.0, 1.0));
+             float zRim = pow(1.0 - clamp(dot(vn, vv), 0.0, 1.0), 2.8) * 0.16;
+             gl_FragColor.rgb = skinToLin(clamp(zCol * zDiff + vec3(zRim), vec3(0.0), vec3(1.0)));
+           } else if (uStyleMode > 3.5) {
+             // SCULPTOR CLAY INSPECTION (Engine 0 Matte Warm Terracotta / Argila Escultórica)
+             vec3 clayLit = vec3(0.84, 0.72, 0.63);
+             vec3 clayMid = vec3(0.68, 0.54, 0.45);
+             vec3 clayShd = vec3(0.43, 0.32, 0.27);
+             float wrapClay = clamp((wNdotL + 0.45) / 1.45, 0.0, 1.0);
+             vec3 clayCol = wrapClay >= 0.5
+               ? mix(clayMid, clayLit, (wrapClay - 0.5) * 2.0)
+               : mix(clayShd, clayMid, wrapClay * 2.0);
+             float fresnelClay = pow(1.0 - clamp(dot(vn, vv), 0.0, 1.0), 3.0);
+             clayCol += vec3(0.92, 0.84, 0.76) * fresnelClay * 0.18;
+             gl_FragColor.rgb = skinToLin(clamp(clayCol, vec3(0.0), vec3(1.0)));
+           } else if (uStyleMode > 2.5) {
              // TRUE REALISTIC PBR SKIN (Physical IBL + Soft Pre-Integrated SSS + Dermal Micro-Pore Sheen)
              vec3 pbrBaseSrgb = mix(cMid, cLit, 0.64);
              vec3 srgbAccentPbr = skinToSrgb(vColor.rgb);
@@ -3379,7 +3406,36 @@ export class StudioRenderer3D {
         }
       }
 
-      if (showRebuildOverlay && heat && heat[i] > 0.08) {
+      if (skinStyle === 'zonas') {
+        const ry = restY[i];
+        const isArm = shell.rig.armSide[i] !== 0;
+        const fId = shell.rig.fingerId[i];
+        const wristW = shell.rig.wristWeight[i];
+        const ankleW = shell.rig.ankleWeight[i];
+        if (!isArm && ry > 92) {
+          // Head & Face (Teal/Cyan)
+          setRgbSrgb(accentColor, [56, 189, 248]);
+        } else if (isArm && (fId >= 0 || wristW > 0.35)) {
+          // Hands & Fingers (Amber/Gold)
+          setRgbSrgb(accentColor, [251, 191, 36]);
+        } else if (isArm) {
+          // Arms & Shoulders (Violet)
+          setRgbSrgb(accentColor, [167, 139, 250]);
+        } else if (ry > -75) {
+          // Torso & Chest (Emerald)
+          setRgbSrgb(accentColor, [52, 211, 153]);
+        } else if (ankleW > 0.35 || ry < -368) {
+          // Feet & Toes (Rose/Coral)
+          setRgbSrgb(accentColor, [251, 113, 133]);
+        } else if (ry < -228) {
+          // Calves & Shins (Indigo/Blue)
+          setRgbSrgb(accentColor, [96, 165, 250]);
+        } else {
+          // Pelvis & Thighs (Orange)
+          setRgbSrgb(accentColor, [251, 146, 60]);
+        }
+        skinMix = 0.0;
+      } else if (showRebuildOverlay && heat && heat[i] > 0.08) {
         const hAmt = clamp((heat[i] - 0.07) * 1.15, 0, 0.85);
         setRgbSrgb(accentColor, heatRgb);
         skinMix = 1.0 - hAmt * 0.72;
@@ -3799,14 +3855,21 @@ export class StudioRenderer3D {
       ? 0.20
       : 0.30;
     const isPbrSkin = skin.style === 'pbr';
-    this.bodyUniforms.uStyleMode.value = isPbrSkin
-      ? 3.0
-      : skin.style === 'anime'
-      ? 2.0
-      : skin.style === 'humana'
-      ? 1.0
-      : 0.0;
-    this.bodyMat.roughness = isPbrSkin ? 0.44 : 0.72;
+    this.bodyUniforms.uStyleMode.value =
+      skin.style === 'normal'
+        ? 6.0
+        : skin.style === 'zonas'
+        ? 5.0
+        : skin.style === 'argila'
+        ? 4.0
+        : isPbrSkin
+        ? 3.0
+        : skin.style === 'anime'
+        ? 2.0
+        : skin.style === 'humana'
+        ? 1.0
+        : 0.0;
+    this.bodyMat.roughness = isPbrSkin ? 0.44 : skin.style === 'argila' ? 0.86 : 0.72;
     this.bodyMat.envMapIntensity = isPbrSkin ? 0.64 : 0.25;
     this.bodyMat.clearcoat = isPbrSkin ? 0.08 : 0.0;
     this.bodyMat.sheen = isPbrSkin ? 0.24 : 0.0;

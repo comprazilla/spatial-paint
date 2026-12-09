@@ -39,6 +39,7 @@ export interface HeadV3RigMeta {
   mouthCornerSide?: -1 | 0 | 1;
   mouthCavityDepth?: number;
   eyelidWeight?: number;
+  lowerLidWeight?: number;
   eyeGazeWeight?: number;
   /** Peso de rotação da cabeça/pescoço (0 na base da clavícula Y=1005 -> 1.0 no crânio Y>=1052) */
   headRotWeight?: number;
@@ -76,6 +77,7 @@ export interface ArticulatedV3Vertex3D {
   mouthCornerSide?: -1 | 0 | 1;
   mouthCavityDepth?: number;
   eyelidWeight?: number;
+  lowerLidWeight?: number;
   eyeGazeWeight?: number;
   headRotWeight?: number;
   armSide?: -1 | 0 | 1;
@@ -85,6 +87,10 @@ export interface ArticulatedV3Vertex3D {
   phalanxWeight?: number;
   knucklePivot?: [number, number, number];
   curlAxis?: [number, number, number];
+  legSide?: -1 | 0 | 1;
+  legWeight?: number;
+  shinWeight?: number;
+  clothDrapeWeight?: number;
 }
 
 export interface CurvedFlowV3Triangle3D {
@@ -231,6 +237,7 @@ function lerpRigMeta(a: HeadV3RigMeta, b: HeadV3RigMeta, t = 0.5): HeadV3RigMeta
     mouthCornerSide: a.mouthCornerSide || b.mouthCornerSide || 0,
     mouthCavityDepth: lerp(a.mouthCavityDepth ?? 0, b.mouthCavityDepth ?? 0, t),
     eyelidWeight: lerp(a.eyelidWeight ?? 0, b.eyelidWeight ?? 0, t),
+    lowerLidWeight: lerp(a.lowerLidWeight ?? 0, b.lowerLidWeight ?? 0, t),
     headRotWeight: lerp(a.headRotWeight ?? 1, b.headRotWeight ?? 1, t),
   };
 }
@@ -413,6 +420,7 @@ export function remeshHeadV3ShellAdaptive(shellTris: RawHeadV3Tri[], iterations 
         mouthCornerSide: ev.w.mouthCornerSide || w.mouthCornerSide || 0,
         mouthCavityDepth: Math.max(ev.w.mouthCavityDepth ?? 0, w.mouthCavityDepth ?? 0),
         eyelidWeight: Math.max(ev.w.eyelidWeight ?? 0, w.eyelidWeight ?? 0),
+        lowerLidWeight: Math.max(ev.w.lowerLidWeight ?? 0, w.lowerLidWeight ?? 0),
         headRotWeight: Math.max(ev.w.headRotWeight ?? 0, w.headRotWeight ?? 0),
       };
       if (isSocket) ev.isSocket = true;
@@ -981,9 +989,9 @@ export function buildBasketballV3True3DHeadAndNeck(): {
     const eyeUpOut = pt(sgn * 29.5, 1141.2, eyeCenterZ + 9.2, { eyelidWeight: 0.85, sideSign: sgn });
     const eyeOut = pt(sgn * 33.8, 1137.2, eyeCenterZ + 4.8, { eyelidWeight: 0.2, sideSign: sgn });
     const eyeWing = pt(sgn * 35.6, 1138.6, eyeCenterZ + 3.4, { eyelidWeight: 0.3, sideSign: sgn });
-    const eyeLoOut = pt(sgn * 29.0, 1133.8, eyeCenterZ + 8.4, { sideSign: sgn });
-    const eyeLoMid = pt(sgn * 22.8, 1133.0, eyeCenterZ + 11.4, { sideSign: sgn });
-    const eyeLoIn = pt(sgn * 17.2, 1133.8, eyeCenterZ + 10.2, { sideSign: sgn });
+    const eyeLoOut = pt(sgn * 29.0, 1133.8, eyeCenterZ + 8.4, { lowerLidWeight: 0.78, sideSign: sgn });
+    const eyeLoMid = pt(sgn * 22.8, 1133.0, eyeCenterZ + 11.4, { lowerLidWeight: 1.0, sideSign: sgn });
+    const eyeLoIn = pt(sgn * 17.2, 1133.8, eyeCenterZ + 10.2, { lowerLidWeight: 0.72, sideSign: sgn });
 
     // Prega palpebral superior em 2 níveis
     const creaseIn = pt(lerp(eyeIn.p[0], browInBot.p[0], 0.44), lerp(eyeUpIn.p[1], browInBot.p[1], 0.45), eyeCenterZ + 9.2, { eyelidWeight: 0.36, sideSign: sgn });
@@ -994,9 +1002,9 @@ export function buildBasketballV3True3DHeadAndNeck(): {
     const lidFoldOut = pt(lerp(creaseOut.p[0], eyeUpOut.p[0], 0.52), lerp(creaseOut.p[1], eyeUpOut.p[1], 0.52), eyeCenterZ + 8.8, { eyelidWeight: 0.7, sideSign: sgn });
 
     // Região infraorbital
-    const underEyeIn = pt(eyeLoIn.p[0], eyeLoIn.p[1] - 4.6, eyeCenterZ + 11.4, { sideSign: sgn });
-    const underEyeMid = pt(eyeLoMid.p[0], eyeLoMid.p[1] - 5.2, eyeCenterZ + 11.6, { sideSign: sgn });
-    const underEyeOut = pt(eyeLoOut.p[0] + sgn * 1.2, eyeLoOut.p[1] - 4.4, eyeCenterZ + 7.6, { sideSign: sgn });
+    const underEyeIn = pt(eyeLoIn.p[0], eyeLoIn.p[1] - 4.6, eyeCenterZ + 11.4, { lowerLidWeight: 0.32, sideSign: sgn });
+    const underEyeMid = pt(eyeLoMid.p[0], eyeLoMid.p[1] - 5.2, eyeCenterZ + 11.6, { lowerLidWeight: 0.42, sideSign: sgn });
+    const underEyeOut = pt(eyeLoOut.p[0] + sgn * 1.2, eyeLoOut.p[1] - 4.4, eyeCenterZ + 7.6, { lowerLidWeight: 0.32, sideSign: sgn });
 
     // Pirâmide nasal masculina 3D esculpida + sombra pintada lateral/inferior como na referência!
     const noseSideMid = pt(sgn * 6.2, 1123.0, lerp(zGlabella, zNoseTip, 0.42) - 3.5, { sideSign: sgn });
@@ -1535,6 +1543,7 @@ export function buildBasketballV3True3DHeadAndNeck(): {
     mouthCornerSide: w.mouthCornerSide,
     mouthCavityDepth: w.mouthCavityDepth,
     eyelidWeight: w.eyelidWeight,
+    lowerLidWeight: w.lowerLidWeight,
     eyeGazeWeight: w.eyeGazeWeight,
     headRotWeight: w.headRotWeight,
   });

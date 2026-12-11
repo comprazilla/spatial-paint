@@ -236,6 +236,22 @@ function discoverAuditFiles() {
     }
   }
 
+  // 3. Varre TODOS os builders de personagem em src/playground/ (trava total — nenhum builder pode escapar da auditoria!)
+  const playDir = path.resolve(ROOT, 'src/playground');
+  if (fs.existsSync(playDir)) {
+    for (const entry of fs.readdirSync(playDir, { withFileTypes: true })) {
+      if (entry.isDirectory()) continue;
+      if (!entry.name.endsWith('.ts') && !entry.name.endsWith('.tsx')) continue;
+      // Audita estritamente os builders de personagem e geradores procedurais
+      if (!entry.name.includes('Builder') && !entry.name.includes('referenceProcedural')) continue;
+      if (entry.name === 'baseMeshAdapter.ts' || entry.name === 'wardrobeAdapter.ts') continue;
+      files.push({
+        rel: `src/playground/${entry.name}`,
+        isNewCharacterFile: true,
+      });
+    }
+  }
+
   return files;
 }
 

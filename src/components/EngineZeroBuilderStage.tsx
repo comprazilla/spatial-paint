@@ -17,6 +17,8 @@ import {
 import {
   buildTexturedShellFromJSON,
   parseGLBArrayBufferRich,
+  parseGLTFTextRich,
+  parseOBJTextRich,
 } from '../engine/glbExtractor';
 import { StudioHair2D } from '../engine/hair2d';
 import {
@@ -79,8 +81,18 @@ export type EngineZeroBasePreset =
   | 'child650'
   | 'astralMage';
 
+export interface ImportedAssetInfo {
+  name: string;
+  fileExt: string;
+  vertexCount: number;
+  faceCount: number;
+  hasTextures: boolean;
+  isExternalObject: boolean;
+}
+
 export interface EngineZeroBuilderHandle extends UnifiedStageHandle {
   importMeshFile: (file: File) => Promise<string>;
+  resetToBasePreset: () => Promise<void>;
 }
 
 export interface EngineZeroBuilderStageProps {
@@ -104,6 +116,7 @@ export interface EngineZeroBuilderStageProps {
   autoRotate: boolean;
   onTriangleCountChange?: (count: number) => void;
   onStatusMessage?: (msg: string) => void;
+  onImportedAssetChange?: (info: ImportedAssetInfo | null) => void;
   stageRef?: React.Ref<EngineZeroBuilderHandle>;
 }
 
@@ -172,6 +185,7 @@ export const EngineZeroBuilderStage: React.FC<EngineZeroBuilderStageProps> = ({
   autoRotate,
   onTriangleCountChange,
   onStatusMessage,
+  onImportedAssetChange,
   stageRef,
 }) => {
   const stageContainerRef = useRef<HTMLDivElement | null>(null);
@@ -189,8 +203,11 @@ export const EngineZeroBuilderStage: React.FC<EngineZeroBuilderStageProps> = ({
   const capeRef = useRef<AstralCapeShell | null>(null);
   const mageOutfitRef = useRef<MageOutfitShell | null>(null);
   const scalpRef = useRef<ScalpShell | null>(null);
+  const isExternalImportRef = useRef<boolean>(false);
+  const importedHomeCamRef = useRef<{ tx: number; ty: number; tz: number; zoom: number } | null>(null);
 
-  const [loadingLabel, setLoadingLabel] = useState<string | null>('Carregando Base Anatômica Engine 0...');
+  const [loadingLabel, setLoadingLabel] = useState<string | null>('Carregando Importados...');
+  const [dragOver, setDragOver] = useState(false);
 
   const camRef = useRef({
     yaw: 332,
@@ -275,6 +292,7 @@ export const EngineZeroBuilderStage: React.FC<EngineZeroBuilderStageProps> = ({
 
   // Quando o modo Só Busto (Estúdio de Cabelo) é ativado, foca automaticamente o busto/cabeça
   useEffect(() => {
+    if (isExternalImportRef.current) return;
     if (hairBustOnly) {
       camRef.current.targetTx = 0;
       camRef.current.targetTy = 138;
@@ -290,72 +308,192 @@ export const EngineZeroBuilderStage: React.FC<EngineZeroBuilderStageProps> = ({
     }
   }, [hairBustOnly, isolationPart]);
 
-  const attachGarmentsForShell = (shell: MeshShell) => {
+  const computeImportedHomeFrame = (shell: MeshShell) => {
+    let minX = 1e9;
+    let maxX = -1e9;
+    let minY = 1e9;
+    let maxY = -1e9;
+    let minZ = 1e9;
+    let maxZ = -1e9;
+    for (let i = 0; i < shell.verts.length; i++) {
+      const x = shell.restX[i];
+      const y = shell.restY[i];
+      const z = shell.restZ[i];
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    const cx = (minX + maxX) * 0.5;
+    const cy = (minY + maxY) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    const spanY = Math.max(40, maxY - minY);
+    const spanHoriz = Math.max(40, maxX - minX, maxZ - minZ);
+    const fitZoom = Math.max(0.55, Math.min(2.2, Math.min(592 / spanY, 540 / spanHoriz) * 1.05));
+    return { tx: cx, ty: cy, tz: cz, zoom: fitZoom };
+  };
+
+  const attachGarmentsForShell = (shell: MeshShell, isExternalObject: boolean) => {
     shellRef.current = shell;
-    try {
-      clothRef.current = createTankTopShell();
-      shortsRef.current = createShortsShell();
-      capeRef.current = createAstralCapeShell();
-      mageOutfitRef.current = createMageOutfitShell();
-      scalpRef.current = createScalpShell();
-    } catch {
+    isExternalImportRef.current = isExternalObject;
+    if (isExternalObject) {
       clothRef.current = null;
       shortsRef.current = null;
       capeRef.current = null;
       mageOutfitRef.current = null;
       scalpRef.current = null;
+      const frame = computeImportedHomeFrame(shell);
+      importedHomeCamRef.current = frame;
+      camRef.current.targetTx = frame.tx;
+      camRef.current.targetTy = frame.ty;
+      camRef.current.targetTz = frame.tz;
+      camRef.current.targetZoom = frame.zoom;
+      camRef.current.panX = 0;
+      camRef.current.panY = 0;
+    } else {
+      importedHomeCamRef.current = null;
+      try {
+        clothRef.current = createTankTopShell();
+        shortsRef.current = createShortsShell();
+        capeRef.current = createAstralCapeShell();
+        mageOutfitRef.current = createMageOutfitShell();
+        scalpRef.current = createScalpShell();
+      } catch {
+        clothRef.current = null;
+        shortsRef.current = null;
+        capeRef.current = null;
+        mageOutfitRef.current = null;
+        scalpRef.current = null;
+      }
+      const f = FOCUS_CAM.full;
+      camRef.current.targetTx = f.tx;
+      camRef.current.targetTy = f.ty;
+      camRef.current.targetTz = f.tz;
+      camRef.current.targetZoom = f.zoom;
     }
     onTriangleCountChange?.(shell.faces.length);
     camRef.current.dirty = true;
   };
 
+  const loadBasePresetShell = async (preset: EngineZeroBasePreset, isCancelled?: () => boolean) => {
+    setLoadingLabel('Carregando base de referência...');
+    try {
+      const url =
+        preset === 'base1100'
+          ? FEMALE_BASE_1100_URL
+          : preset === 'base650' || preset === 'child650'
+            ? FEMALE_BASE_650_URL
+            : FEMALE_BASE_1650_URL;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`Falha ao carregar ${url}`);
+      const json = (await res.json()) as PackedMeshJSON;
+      if (isCancelled?.()) return;
+
+      let shell: MeshShell;
+      if (preset === 'base1650') {
+        const raw = buildMeshFromPackedJSON(json);
+        shell = bakeSmoothShell(refineHandRegion(raw), { handRefined: true });
+      } else if (preset === 'child650') {
+        shell = buildChild650Shell(json);
+      } else if (preset === 'astralMage') {
+        shell = buildAstralMageShell(json);
+      } else {
+        shell = bakeSmoothShell(buildMeshFromPackedJSON(json));
+      }
+
+      if (isCancelled?.()) return;
+      attachGarmentsForShell(shell, false);
+      onImportedAssetChange?.(null);
+      setLoadingLabel(null);
+      onStatusMessage?.(`Base carregada: ${shell.verts.length.toLocaleString('pt-BR')}v`);
+    } catch (err) {
+      if (!isCancelled?.()) {
+        setLoadingLabel(
+          err instanceof Error ? `Erro: ${err.message}` : 'Erro ao carregar malha em Importados'
+        );
+      }
+    }
+  };
+
   // Carrega a base selecionada (1650v / 1100v / 650v / Infantil / Maga Astral)
   useEffect(() => {
     let cancelled = false;
-    const loadBase = async () => {
-      setLoadingLabel('Carregando malha base Engine 0...');
-      try {
-        const url =
-          basePreset === 'base1100'
-            ? FEMALE_BASE_1100_URL
-            : basePreset === 'base650' || basePreset === 'child650'
-              ? FEMALE_BASE_650_URL
-              : FEMALE_BASE_1650_URL;
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`Falha ao carregar ${url}`);
-        const json = (await res.json()) as PackedMeshJSON;
-        if (cancelled) return;
-
-        let shell: MeshShell;
-        if (basePreset === 'base1650') {
-          const raw = buildMeshFromPackedJSON(json);
-          shell = bakeSmoothShell(refineHandRegion(raw), { handRefined: true });
-        } else if (basePreset === 'child650') {
-          shell = buildChild650Shell(json);
-        } else if (basePreset === 'astralMage') {
-          shell = buildAstralMageShell(json);
-        } else {
-          shell = bakeSmoothShell(buildMeshFromPackedJSON(json));
-        }
-
-        if (cancelled) return;
-        attachGarmentsForShell(shell);
-        setLoadingLabel(null);
-        onStatusMessage?.(`Base carregada: ${shell.verts.length.toLocaleString('pt-BR')}v`);
-      } catch (err) {
-        if (!cancelled) {
-          setLoadingLabel(
-            err instanceof Error ? `Erro: ${err.message}` : 'Erro ao carregar malha Engine 0'
-          );
-        }
-      }
-    };
-    void loadBase();
+    void loadBasePresetShell(basePreset, () => cancelled);
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [basePreset]);
+
+  const importExternalFile = async (file: File): Promise<string> => {
+    setLoadingLabel(`Importando ${file.name}...`);
+    try {
+      const lower = file.name.toLowerCase();
+      const fileExt = lower.includes('.') ? lower.slice(lower.lastIndexOf('.')) : '';
+      let nextShell: MeshShell;
+      let isExternalObject = true;
+
+      if (lower.endsWith('.glb')) {
+        const buf = await file.arrayBuffer();
+        nextShell = parseGLBArrayBufferRich(buf, file.name, {
+          alwaysPreserveRest: true,
+          fitArbitraryBounds: true,
+        });
+      } else if (lower.endsWith('.gltf')) {
+        const text = await file.text();
+        nextShell = parseGLTFTextRich(text, file.name, {
+          alwaysPreserveRest: true,
+          fitArbitraryBounds: true,
+        });
+      } else if (lower.endsWith('.obj')) {
+        const text = await file.text();
+        nextShell = parseOBJTextRich(text, file.name, {
+          alwaysPreserveRest: true,
+          fitArbitraryBounds: true,
+        });
+      } else if (lower.endsWith('.json')) {
+        const text = await file.text();
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        if (
+          parsed.texturedAsset ||
+          parsed.materials ||
+          parsed.format === 'Arcane-Base-V2-TexturedMesh'
+        ) {
+          nextShell = buildTexturedShellFromJSON(parsed as never);
+          isExternalObject = true;
+        } else {
+          nextShell = bakeSmoothShell(buildMeshFromPackedJSON(parsed as unknown as PackedMeshJSON));
+          isExternalObject = false;
+        }
+      } else {
+        throw new Error('Formato não suportado. Use .GLB, .GLTF, .OBJ ou .JSON.');
+      }
+
+      attachGarmentsForShell(nextShell, isExternalObject);
+      const hasTextures = Boolean(
+        nextShell.texturedAsset && nextShell.texturedAsset.textures.length > 0
+      );
+      onImportedAssetChange?.({
+        name: file.name,
+        fileExt: fileExt.toUpperCase(),
+        vertexCount: nextShell.verts.length,
+        faceCount: nextShell.faces.length,
+        hasTextures,
+        isExternalObject,
+      });
+      setLoadingLabel(null);
+      const msg = `Importado: ${file.name} (${nextShell.verts.length.toLocaleString('pt-BR')}v)`;
+      onStatusMessage?.(msg);
+      return msg;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Falha ao importar arquivo';
+      setLoadingLabel(null);
+      onStatusMessage?.(`Erro: ${msg}`);
+      throw err;
+    }
+  };
 
   useImperativeHandle(
     stageRef,
@@ -367,25 +505,33 @@ export const EngineZeroBuilderStage: React.FC<EngineZeroBuilderStageProps> = ({
         camRef.current.dirty = true;
       },
       selectFocus: (focus) => {
-        const f = FOCUS_CAM[focus];
-        camRef.current.targetTx = f.tx;
-        camRef.current.targetTy = f.ty;
-        camRef.current.targetTz = f.tz;
-        camRef.current.targetZoom = f.zoom;
+        if (focus === 'full' && importedHomeCamRef.current) {
+          const h = importedHomeCamRef.current;
+          camRef.current.targetTx = h.tx;
+          camRef.current.targetTy = h.ty;
+          camRef.current.targetTz = h.tz;
+          camRef.current.targetZoom = h.zoom;
+        } else {
+          const f = FOCUS_CAM[focus];
+          camRef.current.targetTx = f.tx;
+          camRef.current.targetTy = f.ty;
+          camRef.current.targetTz = f.tz;
+          camRef.current.targetZoom = f.zoom;
+        }
         camRef.current.panX = 0;
         camRef.current.panY = 0;
         camRef.current.dirty = true;
       },
       zoomBy: (factor) => {
-        camRef.current.targetZoom = Math.max(0.4, Math.min(8.5, camRef.current.targetZoom / factor));
+        camRef.current.targetZoom = Math.max(0.35, Math.min(8.5, camRef.current.targetZoom / factor));
         camRef.current.dirty = true;
       },
       resetCamera: () => {
-        const f = FOCUS_CAM.full;
-        camRef.current.targetTx = f.tx;
-        camRef.current.targetTy = f.ty;
-        camRef.current.targetTz = f.tz;
-        camRef.current.targetZoom = f.zoom;
+        const home = importedHomeCamRef.current ?? FOCUS_CAM.full;
+        camRef.current.targetTx = home.tx;
+        camRef.current.targetTy = home.ty;
+        camRef.current.targetTz = home.tz;
+        camRef.current.targetZoom = home.zoom;
         camRef.current.targetYaw = 332;
         camRef.current.targetPitch = 4;
         camRef.current.panX = 0;
@@ -397,37 +543,12 @@ export const EngineZeroBuilderStage: React.FC<EngineZeroBuilderStageProps> = ({
         if (!glCanvas) return;
         const a = document.createElement('a');
         a.href = glCanvas.toDataURL('image/png');
-        a.download = `engine0_builder_${basePreset}_${styleMode}.png`;
+        a.download = `importados_${basePreset}_${styleMode}.png`;
         a.click();
       },
-      importMeshFile: async (file: File) => {
-        setLoadingLabel(`Importando ${file.name}...`);
-        try {
-          const lower = file.name.toLowerCase();
-          let nextShell: MeshShell;
-          if (lower.endsWith('.glb') || lower.endsWith('.gltf')) {
-            const buf = await file.arrayBuffer();
-            nextShell = parseGLBArrayBufferRich(buf, file.name);
-          } else {
-            const text = await file.text();
-            const parsed = JSON.parse(text) as Record<string, unknown>;
-            if (parsed.texturedAsset || parsed.materials) {
-              nextShell = buildTexturedShellFromJSON(parsed as never);
-            } else {
-              nextShell = bakeSmoothShell(buildMeshFromPackedJSON(parsed as unknown as PackedMeshJSON));
-            }
-          }
-          attachGarmentsForShell(nextShell);
-          setLoadingLabel(null);
-          const msg = `Malha importada: ${file.name} (${nextShell.verts.length.toLocaleString('pt-BR')}v)`;
-          onStatusMessage?.(msg);
-          return msg;
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Falha ao importar malha';
-          setLoadingLabel(null);
-          onStatusMessage?.(`Erro: ${msg}`);
-          throw err;
-        }
+      importMeshFile: importExternalFile,
+      resetToBasePreset: async () => {
+        await loadBasePresetShell(basePreset);
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -575,9 +696,14 @@ export const EngineZeroBuilderStage: React.FC<EngineZeroBuilderStageProps> = ({
       c.tz += (c.targetTz - c.tz) * ease;
       if (!moving && !isPlayingAnim && !c.autoRotate) c.dirty = false;
 
-      const isoPart: IsolationPart = st.hairBustOnly ? 'head' : st.isolationPart;
+      const isExternal = isExternalImportRef.current;
+      const isoPart: IsolationPart = isExternal
+        ? 'full'
+        : st.hairBustOnly
+          ? 'head'
+          : st.isolationPart;
       const isFull = isoPart === 'full';
-      const hasHead = isoPart === 'full' || isoPart === 'head';
+      const hasHead = !isExternal && (isoPart === 'full' || isoPart === 'head');
 
       const talkMouth =
         !st.rig.paused && st.rig.expression === 'falando'
@@ -607,23 +733,28 @@ export const EngineZeroBuilderStage: React.FC<EngineZeroBuilderStageProps> = ({
         style: mapStyleModeToSkinStyle(st.styleMode, st.skinLayer.style),
       };
 
-      applyMorphsAndAction(
-        shell,
-        st.morphs,
-        engineAction,
-        animTime,
-        handPose,
-        facePose,
-        {
-          breathEnabled: !st.rig.paused,
-          breathTime: animTime,
-          autoBlinkAmount: 0,
-          skinLayer: effectiveSkin,
-        }
-      );
+      if (!isExternal) {
+        applyMorphsAndAction(
+          shell,
+          st.morphs,
+          engineAction,
+          animTime,
+          handPose,
+          facePose,
+          {
+            breathEnabled: !st.rig.paused,
+            breathTime: animTime,
+            autoBlinkAmount: 0,
+            skinLayer: effectiveSkin,
+          }
+        );
+      }
 
-      const cloth = clothRef.current;
-      const effClothState = { ...st.clothingLayer, enabled: st.showOutfit && st.clothingLayer.enabled };
+      const cloth = isExternal ? null : clothRef.current;
+      const effClothState = {
+        ...st.clothingLayer,
+        enabled: !isExternal && st.showOutfit && st.clothingLayer.enabled,
+      };
       if (isFull && cloth && effClothState.enabled) {
         updateTankTopPose(
           cloth,
@@ -637,20 +768,29 @@ export const EngineZeroBuilderStage: React.FC<EngineZeroBuilderStageProps> = ({
         );
       }
 
-      const shorts = shortsRef.current;
-      const effShortsState = { ...st.shortsLayer, enabled: st.showOutfit && st.shortsLayer.enabled };
+      const shorts = isExternal ? null : shortsRef.current;
+      const effShortsState = {
+        ...st.shortsLayer,
+        enabled: !isExternal && st.showOutfit && st.shortsLayer.enabled,
+      };
       if (isFull && shorts && effShortsState.enabled) {
         updateShortsPose(shorts, shell, engineAction, animTime, effShortsState);
       }
 
-      const cape = capeRef.current;
-      const effCapeState = { ...st.capeLayer, enabled: st.showOutfit && st.capeLayer.enabled };
+      const cape = isExternal ? null : capeRef.current;
+      const effCapeState = {
+        ...st.capeLayer,
+        enabled: !isExternal && st.showOutfit && st.capeLayer.enabled,
+      };
       if (isFull && cape && effCapeState.enabled) {
         updateAstralCapePose(cape, shell, effCapeState, animTime, engineAction);
       }
 
-      const mageOutfit = mageOutfitRef.current;
-      const effMageState = { ...st.mageOutfitLayer, enabled: st.showOutfit && st.mageOutfitLayer.enabled };
+      const mageOutfit = isExternal ? null : mageOutfitRef.current;
+      const effMageState = {
+        ...st.mageOutfitLayer,
+        enabled: !isExternal && st.showOutfit && st.mageOutfitLayer.enabled,
+      };
       if (isFull && mageOutfit && effMageState.enabled) {
         updateMageOutfitPose(
           mageOutfit,
@@ -667,9 +807,9 @@ export const EngineZeroBuilderStage: React.FC<EngineZeroBuilderStageProps> = ({
 
       const effHairState: HairLayerState = {
         ...st.hairLayer,
-        enabled: st.showHair && st.hairLayer.enabled,
+        enabled: !isExternal && st.showHair && st.hairLayer.enabled,
       };
-      const scalp = scalpRef.current;
+      const scalp = isExternal ? null : scalpRef.current;
       if (hasHead && scalp && effHairState.enabled) {
         updateScalpPose(scalp, shell, effHairState);
       }
@@ -717,7 +857,7 @@ export const EngineZeroBuilderStage: React.FC<EngineZeroBuilderStageProps> = ({
         oy: c.panY,
       } as const;
 
-      const useHair2D = hasHead && effHairState.enabled && effHairState.style !== 'chanel2k';
+      const useHair2D = !isExternal && hasHead && effHairState.enabled && effHairState.style !== 'chanel2k';
       if (useHair2D && hairBackCtx) {
         h2d.renderBack(hairBackCtx, hairParams);
       }
@@ -740,7 +880,7 @@ export const EngineZeroBuilderStage: React.FC<EngineZeroBuilderStageProps> = ({
         scalp: hasHead && effHairState.enabled ? scalp : null,
         hairOnlyView: false,
         hair: null,
-        hair2d: h2d,
+        hair2d: isExternal ? null : h2d,
         hairState: effHairState,
         action: engineAction,
         animTime,
@@ -770,7 +910,7 @@ export const EngineZeroBuilderStage: React.FC<EngineZeroBuilderStageProps> = ({
         c.tz
       );
 
-      if (hasHead && overlayCtx) {
+      if (!isExternal && hasHead && overlayCtx) {
         if (!shell.preserveRestGeometry && st.styleMode === 'pintado') {
           r2d.renderFaceOverlayOnly(
             overlayCtx,
@@ -814,6 +954,21 @@ export const EngineZeroBuilderStage: React.FC<EngineZeroBuilderStageProps> = ({
   return (
     <div
       ref={stageContainerRef}
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!dragOver) setDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragOver(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        const file = e.dataTransfer.files?.[0];
+        if (file) {
+          void importExternalFile(file).catch(() => {});
+        }
+      }}
       className="relative w-full h-full cursor-grab active:cursor-grabbing touch-none overflow-hidden"
     >
       <canvas
@@ -828,6 +983,13 @@ export const EngineZeroBuilderStage: React.FC<EngineZeroBuilderStageProps> = ({
         ref={overlayCanvasRef}
         className="pointer-events-none absolute inset-0 w-full h-full z-20"
       />
+      {dragOver && (
+        <div className="pointer-events-none absolute inset-4 z-30 rounded-2xl border-2 border-dashed border-emerald-500 bg-emerald-500/15 backdrop-blur-[1px] flex items-center justify-center">
+          <div className="px-5 py-3 rounded-xl bg-slate-900/90 text-white text-sm font-bold shadow-lg">
+            Solte o arquivo (.GLB, .GLTF, .OBJ ou .JSON) em Importados
+          </div>
+        </div>
+      )}
       {loadingLabel && (
         <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center">
           <div className="px-4 py-2 rounded-xl bg-slate-900/90 text-white text-xs font-semibold shadow-lg">

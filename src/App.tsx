@@ -30,6 +30,8 @@ import {
   X,
 } from 'lucide-react';
 import { PixelArtHDStudioModal } from './pixelart/PixelArtHDStudioModal';
+import { PlaygroundStudio } from './playground/PlaygroundStudio';
+import { ProceduralV2Stage } from './components/ProceduralV2Stage';
 import charRefImg from './assets/images/character_hair_ref_1796142065326.jpg';
 import armRefTposeImg from './assets/images/arm_ref_tpose_1796219535623.jpg';
 import armRefClapFrontImg from './assets/images/arm_ref_clap_front_1796219535122.jpg';
@@ -257,20 +259,9 @@ const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string; yaw: number; pi
 ];
 
 const ACTIONS: Array<{ id: ActionType; label: string }> = [
-  { id: 'idle', label: 'Parada' },
+  { id: 'idle', label: 'Abaixar Braços (Parada)' },
   { id: 'walk', label: 'Andar' },
-  { id: 'sit', label: 'Sentar' },
-  { id: 'jump', label: 'Pular 1' },
-  { id: 'jump2', label: 'Pular 2' },
-  { id: 'lie', label: 'Deitar 1' },
-  { id: 'lie2', label: 'Deitar 2' },
-  { id: 'armT', label: 'Pose T' },
-  { id: 'clapFront', label: 'Palma Frente' },
-  { id: 'armsUp', label: 'Palma Alto' },
-  { id: 'heartHead', label: 'Coração' },
-  { id: 'armSeq', label: 'Coreografia' },
-  { id: 'staffSpin', label: 'Cajado' },
-  { id: 'jumpingJack', label: 'Polichinelo' },
+  { id: 'armsUp', label: 'Subir Braços' },
 ];
 
 const PART_LABEL: Record<IsolationPart, string> = {
@@ -592,6 +583,12 @@ export default function App() {
   const [pixelArtModalOpen, setPixelArtModalOpen] = useState(false);
   const pixelArtModalOpenRef = useRef(pixelArtModalOpen);
   pixelArtModalOpenRef.current = pixelArtModalOpen;
+  const [playgroundOpen, setPlaygroundOpen] = useState(false);
+  const playgroundOpenRef = useRef(playgroundOpen);
+  playgroundOpenRef.current = playgroundOpen;
+  const [proceduralV2Open, setProceduralV2Open] = useState(true);
+  const proceduralV2OpenRef = useRef(proceduralV2Open);
+  proceduralV2OpenRef.current = proceduralV2Open;
   const [hairStudioBustMode, setHairStudioBustMode] = useState(false);
   const [v2AppliedToStudio, setV2AppliedToStudio] = useState(false);
   const [autoSpin, setAutoSpinState] = useState(false);
@@ -1677,7 +1674,12 @@ export default function App() {
 
     const tick = (now: number) => {
       if (cancelled) return;
-      if (anime2dStudioOpenRef.current || pixelArtModalOpenRef.current) {
+      if (
+        anime2dStudioOpenRef.current ||
+        pixelArtModalOpenRef.current ||
+        playgroundOpenRef.current ||
+        proceduralV2OpenRef.current
+      ) {
         loopStateRef.current.lastTime = now;
         timerId = window.setTimeout(() => {
           if (!cancelled) rafId = requestAnimationFrame(tick);
@@ -3507,8 +3509,12 @@ export default function App() {
         if (actionToRun.characterVariant) {
           setActiveProceduralVariant(actionToRun.characterVariant);
         }
+        setPixelArtModalOpen(false);
+        setPlaygroundOpen(false);
+        setProceduralV2Open(false);
         setAnime2dLaunchConfig({
           token: Date.now(),
+          stage: actionToRun.stage,
           characterVariant: actionToRun.characterVariant,
           focus: actionToRun.presetFocus,
           parkHairAside: actionToRun.parkHairAside,
@@ -3518,12 +3524,26 @@ export default function App() {
         setAnime2dStudioOpen(true);
         return;
       }
+      if (actionToRun.kind === 'procedural_v2') {
+        setAnime2dStudioOpen(false);
+        setPixelArtModalOpen(false);
+        setPlaygroundOpen(false);
+        setProceduralV2Open(true);
+        return;
+      }
+      if (actionToRun.kind === 'generator_playground') {
+        setAnime2dStudioOpen(false);
+        setPixelArtModalOpen(false);
+        setProceduralV2Open(false);
+        setPlaygroundOpen(true);
+        return;
+      }
       if (actionToRun.kind === 'mini_engine') {
         if (actionToRun.engine === 'pixel_art') {
           setAnime2dStudioOpen(false);
           setPixelArtModalOpen(true);
         } else {
-          // Estúdio de Cabelo (Em Construção — Só Busto) dentro da Engine Unificada
+          // Importados dentro da Engine Unificada
           setAnime2dLaunchConfig({
             token: Date.now(),
             stage: 'engine0',
@@ -4275,24 +4295,99 @@ export default function App() {
               setCatalogInitialFilter('all');
               setCatalogOpen(true);
             }}
-            title="Abrir Catálogo em Grid de Personagens"
+            title="Abrir Gaveta & Catálogo de Personagens (Legacy ≤ Procedural V2)"
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-sky-600 text-white hover:bg-sky-500 shadow-xs"
           >
             <LayoutGrid className="w-3.5 h-3.5" />
-            <span>Personagens ({catalogItems.length})</span>
+            <span>Gaveta ({catalogItems.length})</span>
           </button>
 
           <button
             type="button"
             onClick={() => {
               setPixelArtModalOpen(false);
+              setPlaygroundOpen(false);
+              setProceduralV2Open(false);
+              setAnime2dLaunchConfig({
+                token: Date.now(),
+                stage: 'soraPintura3dV11',
+              });
               setAnime2dStudioOpen(true);
             }}
-            title="Abrir Engine 360° Unificada (Construção, Expressões & Poses, Cabelo & Outfit e Engine 0 Builder)"
+            title="Abrir Engine de Pintura 3D (3 Últimos: Sora v1.1, Sora v1.0, Eliana 3D + Gaveta Legacy)"
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-indigo-600 text-white hover:bg-indigo-500 shadow-xs"
           >
             <Cpu className="w-3.5 h-3.5" />
-            <span>Engine</span>
+            <span>Pintura 3D</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPixelArtModalOpen(false);
+              setPlaygroundOpen(false);
+              setProceduralV2Open(false);
+              setAnime2dLaunchConfig({
+                token: Date.now(),
+                stage: 'sora',
+              });
+              setAnime2dStudioOpen(true);
+            }}
+            title="Abrir Engine SDF 3D Isolada (Sora v1 Anime · 1ª Criação SDF)"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-sky-700 text-white hover:bg-sky-600 shadow-xs"
+          >
+            <Cpu className="w-3.5 h-3.5" />
+            <span>Engine SDF</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPixelArtModalOpen(false);
+              setPlaygroundOpen(false);
+              setProceduralV2Open(false);
+              setAnime2dLaunchConfig({
+                token: Date.now(),
+                stage: 'engine0',
+                step: 'construcao',
+              });
+              setAnime2dStudioOpen(true);
+            }}
+            title="Abrir Engine de Importados (.GLB / .GLTF / .OBJ / .JSON)"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-teal-700 text-white hover:bg-teal-600 shadow-xs"
+          >
+            <Cpu className="w-3.5 h-3.5" />
+            <span>Importados</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAnime2dStudioOpen(false);
+              setPixelArtModalOpen(false);
+              setPlaygroundOpen(false);
+              setProceduralV2Open(true);
+            }}
+            title="Abrir Procedural V2 · Legacy (DoG + Depth + Lápis 3D + Esqueleto 80 Ossos)"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-amber-700 text-white hover:bg-amber-600 shadow-xs"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Procedural V2 · Legacy</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAnime2dStudioOpen(false);
+              setPixelArtModalOpen(false);
+              setProceduralV2Open(false);
+              setPlaygroundOpen(true);
+            }}
+            title="Abrir Gerador de Personagem (Engine Separada — 80 Ossos, Mini-DLSS & Mini-Raytracing)"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-emerald-600 text-white hover:bg-emerald-500 shadow-xs"
+          >
+            <Wand2 className="w-3.5 h-3.5" />
+            <span>Gerador de Personagem</span>
           </button>
 
           <button
@@ -4689,18 +4784,14 @@ export default function App() {
               )}
               <div className="pt-2 border-t border-slate-900/10 dark:border-white/10 space-y-1.5">
                 <span className="block text-[10.5px] font-semibold text-slate-600 dark:text-slate-300">
-                  Coreografias de Ombro & Braços
+                  Rig Universal de Braços & Marcha
                 </span>
-                <div className="grid grid-cols-2 gap-1">
+                <div className="grid grid-cols-3 gap-1">
                   {(
                     [
-                      { id: 'armT', label: 'Pose T' },
-                      { id: 'clapFront', label: 'Palma Frente' },
-                      { id: 'armsUp', label: 'Palma Alto' },
-                      { id: 'heartHead', label: 'Coração' },
-                      { id: 'armSeq', label: 'Coreografia' },
-                      { id: 'staffSpin', label: 'Cajado' },
-                      { id: 'jumpingJack', label: 'Polichinelo' },
+                      { id: 'idle', label: 'Abaixar Braços' },
+                      { id: 'armsUp', label: 'Subir Braços' },
+                      { id: 'walk', label: 'Andar' },
                     ] as Array<{ id: ActionType; label: string }>
                   ).map((item) => (
                     <button
@@ -5927,10 +6018,10 @@ export default function App() {
         }> = [
           {
             id: 'genshinCasualPose',
-            label: 'Genshin Crop/Shorts',
-            title: 'Referência 2D Gerada · Estilo Genshin Impact (Crop Azul, Shorts Curto, Palmas p/ Trás)',
+            label: 'Índigo Crop/Shorts',
+            title: 'Referência 2D Gerada · Índigo (PipelinePintura3D — Crop Azul, Shorts Curto, Palmas p/ Trás)',
             src: genshinPoseRefImg,
-            alt: 'Personagem estilo Genshin Impact de cabelo curto, crop top azul, shorts curto e descalça com braços erguidos e palmas voltadas para trás',
+            alt: 'Índigo (PipelinePintura3D) de cabelo curto, crop top azul, shorts curto e descalça com braços erguidos e palmas voltadas para trás',
           },
           {
             id: 'cabeloCurto2d',
@@ -6150,8 +6241,14 @@ export default function App() {
         onClose={() => setAnime2dStudioOpen(false)}
         launchConfig={anime2dLaunchConfig}
         onCharacterVariantChange={setActiveProceduralVariant}
-        onOpenProceduralCatalog={() => {
-          setCatalogInitialFilter('procedural_360');
+        onOpenProceduralCatalog={(domain) => {
+          setCatalogInitialFilter(
+            domain === 'SDF'
+              ? 'sdf_3d'
+              : domain === 'Importados'
+              ? 'imported'
+              : 'procedural_360'
+          );
           setCatalogOpen(true);
         }}
       />
@@ -6168,8 +6265,28 @@ export default function App() {
         onDeleteSavedCharacter={(entry) => void deleteSavedCharacter(entry)}
       />
 
+      {/* Procedural V2 Isolada (Herda V1 + Testes Reais DoG, Depth, Lápis 3D e 80 Ossos Prontos) */}
+      {proceduralV2Open && (
+        <ProceduralV2Stage
+          onClose={() => setProceduralV2Open(false)}
+          onOpenGenerator={() => {
+            setProceduralV2Open(false);
+            setPlaygroundOpen(true);
+          }}
+        />
+      )}
+
+      {/* Playground 3D Separado (Gerador de Personagem — Base 1650v + 80 Ossos) */}
+      {playgroundOpen && (
+        <div className="fixed inset-0 z-50">
+          <PlaygroundStudio onBackToStudio={() => setPlaygroundOpen(false)} />
+        </div>
+      )}
+
       {/* Live FPS Counter on Studio Base Showroom (Bottom-Right) */}
-      {!anime2dStudioOpen && !pixelArtModalOpen && <FpsCounterBadge darkBg={isDark} />}
+      {!anime2dStudioOpen && !pixelArtModalOpen && !playgroundOpen && !proceduralV2Open && (
+        <FpsCounterBadge darkBg={isDark} />
+      )}
     </div>
   );
 }

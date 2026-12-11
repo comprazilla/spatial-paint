@@ -276,85 +276,6 @@ function accessorNumComponents(type: string): number {
   }
 }
 
-function readAccessorAsFloat32(
-  gltf: GltfDoc,
-  dv: DataView,
-  binStart: number,
-  accIdx: number
-): Float32Array {
-  const acc = gltf.accessors?.[accIdx];
-  if (!acc || acc.bufferView === undefined) return new Float32Array(0);
-  const bv = gltf.bufferViews?.[acc.bufferView];
-  if (!bv) return new Float32Array(0);
-
-  const numComps = accessorNumComponents(acc.type);
-  const elemSize = componentByteSize(acc.componentType);
-  const stride = bv.byteStride && bv.byteStride > 0 ? bv.byteStride : numComps * elemSize;
-  const baseOff = binStart + (bv.byteOffset || 0) + (acc.byteOffset || 0);
-  const out = new Float32Array(acc.count * numComps);
-  const norm = Boolean(acc.normalized);
-
-  for (let i = 0; i < acc.count; i++) {
-    const rowOff = baseOff + i * stride;
-    for (let c = 0; c < numComps; c++) {
-      const off = rowOff + c * elemSize;
-      let val = 0;
-      switch (acc.componentType) {
-        case 5126:
-          val = dv.getFloat32(off, true);
-          break;
-        case 5120:
-          val = dv.getInt8(off);
-          if (norm) val = Math.max(-1, val / 127);
-          break;
-        case 5121:
-          val = dv.getUint8(off);
-          if (norm) val /= 255;
-          break;
-        case 5122:
-          val = dv.getInt16(off, true);
-          if (norm) val = Math.max(-1, val / 32767);
-          break;
-        case 5123:
-          val = dv.getUint16(off, true);
-          if (norm) val /= 65535;
-          break;
-        case 5125:
-          val = dv.getUint32(off, true);
-          break;
-      }
-      out[i * numComps + c] = val;
-    }
-  }
-  return out;
-}
-
-function readIndicesAsUint32(
-  gltf: GltfDoc,
-  dv: DataView,
-  binStart: number,
-  accIdx: number
-): Uint32Array {
-  const acc = gltf.accessors?.[accIdx];
-  if (!acc || acc.bufferView === undefined) return new Uint32Array(0);
-  const bv = gltf.bufferViews?.[acc.bufferView];
-  if (!bv) return new Uint32Array(0);
-
-  const elemSize = componentByteSize(acc.componentType);
-  const stride = bv.byteStride && bv.byteStride > 0 ? bv.byteStride : elemSize;
-  const baseOff = binStart + (bv.byteOffset || 0) + (acc.byteOffset || 0);
-  const out = new Uint32Array(acc.count);
-
-  for (let i = 0; i < acc.count; i++) {
-    const off = baseOff + i * stride;
-    if (acc.componentType === 5123) out[i] = dv.getUint16(off, true);
-    else if (acc.componentType === 5125) out[i] = dv.getUint32(off, true);
-    else if (acc.componentType === 5121) out[i] = dv.getUint8(off);
-    else out[i] = Math.round(dv.getFloat32(off, true));
-  }
-  return out;
-}
-
 /**
  * Computes smooth position-welded vertex normals across UV-split seams without merging
  * the UV-split vertices themselves, keeping both smooth shading and crisp texture seams.
@@ -419,41 +340,174 @@ function computePositionWeldedSmoothNormals(verts: Vertex3D[], faces: FacePoly[]
   return out;
 }
 
-/**
- * Parses a binary .GLB (glTF 2.0) buffer into a normalized Base-V2 MeshShell
- * preserving ALL UVs, vertex colors, embedded PNG/JPEG/WebP textures, PBR/Unlit
- * materials, alpha modes (face, eyes, glasses, wings), and node transforms.
- */
-export function parseGLBArrayBufferRich(buffer: ArrayBuffer, sourceFile = 'model.glb'): MeshShell {
-  const dv = new DataView(buffer);
-  if (buffer.byteLength < 12 || dv.getUint32(0, true) !== 0x46546c67) {
-    throw new Error('Arquivo não é um .GLB válido.');
+export interface ImportNormalizationOptions {
+  /** Always keep exact rest geometry without Studio V2 body morph deformation. */
+  alwaysPreserveRest?: boolean;
+  /** Fit arbitrary objects (cars, props, furniture, flat/wide meshes) cleanly inside studio bounds instead of normalizing strictly by Y height. */
+  fitArbitraryBounds?: boolean;
+}
+
+function normalizeImportedRawMesh(
+  rawVerts: Vertex3D[],
+  options?: ImportNormalizationOptions
+): void {
+  if (!rawVerts.length) return;
+
+  let minX = 1e9;
+  let maxX = -1e9;
+  let minY = 1e9;
+  let maxY = -1e9;
+  let minZ = 1e9;
+  let maxZ = -1e9;
+
+  for (let i = 0; i < rawVerts.length; i++) {
+    const v = rawVerts[i];
+    if (v.x < minX) minX = v.x;
+    if (v.x > maxX) maxX = v.x;
+    if (v.y < minY) minY = v.y;
+    if (v.y > maxY) maxY = v.y;
+    if (v.z < minZ) minZ = v.z;
+    if (v.z > maxZ) maxZ = v.z;
   }
 
-  let offset = 12;
-  let jsonText = '';
-  let binStart = 0;
-  let binLen = 0;
-
-  while (offset + 8 <= buffer.byteLength) {
-    const chunkLen = dv.getUint32(offset, true);
-    const chunkType = dv.getUint32(offset + 4, true);
-    offset += 8;
-    if (chunkType === 0x4e4f534a) {
-      jsonText = new TextDecoder('utf-8').decode(new Uint8Array(buffer, offset, chunkLen));
-    } else if (chunkType === 0x004e4942) {
-      binStart = offset;
-      binLen = chunkLen;
+  // Auto-detect Z-up vs Y-up only when clearly Z-up
+  if (maxZ - minZ > (maxY - minY) * 1.45 && !options?.fitArbitraryBounds) {
+    for (let i = 0; i < rawVerts.length; i++) {
+      const v = rawVerts[i];
+      const oy = v.y;
+      const oz = v.z;
+      v.y = oz;
+      v.z = -oy;
     }
-    offset += chunkLen;
   }
 
-  if (!jsonText) {
-    throw new Error('Bloco JSON do .GLB não encontrado.');
+  minX = 1e9;
+  maxX = -1e9;
+  minY = 1e9;
+  maxY = -1e9;
+  minZ = 1e9;
+  maxZ = -1e9;
+
+  for (let i = 0; i < rawVerts.length; i++) {
+    const v = rawVerts[i];
+    if (v.x < minX) minX = v.x;
+    if (v.x > maxX) maxX = v.x;
+    if (v.y < minY) minY = v.y;
+    if (v.y > maxY) maxY = v.y;
+    if (v.z < minZ) minZ = v.z;
+    if (v.z > maxZ) maxZ = v.z;
   }
 
-  const gltf: GltfDoc = JSON.parse(jsonText);
+  const cx = (minX + maxX) * 0.5;
+  const cz = (minZ + maxZ) * 0.5;
+  const spanX = Math.max(1e-5, maxX - minX);
+  const spanY = Math.max(1e-5, maxY - minY);
+  const spanZ = Math.max(1e-5, maxZ - minZ);
 
+  let sc = 592 / spanY;
+  if (options?.fitArbitraryBounds) {
+    const maxHoriz = Math.max(spanX, spanZ);
+    sc = Math.min(592 / spanY, 560 / maxHoriz);
+  }
+
+  for (let i = 0; i < rawVerts.length; i++) {
+    const v = rawVerts[i];
+    v.x = (v.x - cx) * sc;
+    v.y = (v.y - minY) * sc - 412;
+    v.z = (v.z - cz) * sc;
+    v.sym = Math.abs(v.x) < 0.25;
+  }
+}
+
+function readGltfAccessorAsFloat32(
+  gltf: GltfDoc,
+  getBufferViewBytes: (bvIdx: number) => { bytes: Uint8Array; byteOffset: number } | null,
+  accIdx: number
+): Float32Array {
+  const acc = gltf.accessors?.[accIdx];
+  if (!acc || acc.bufferView === undefined) return new Float32Array(0);
+  const bv = gltf.bufferViews?.[acc.bufferView];
+  const resolved = getBufferViewBytes(acc.bufferView);
+  if (!bv || !resolved) return new Float32Array(0);
+
+  const dv = new DataView(resolved.bytes.buffer, resolved.bytes.byteOffset, resolved.bytes.byteLength);
+  const numComps = accessorNumComponents(acc.type);
+  const elemSize = componentByteSize(acc.componentType);
+  const stride = bv.byteStride && bv.byteStride > 0 ? bv.byteStride : numComps * elemSize;
+  const baseOff = resolved.byteOffset + (acc.byteOffset || 0);
+  const out = new Float32Array(acc.count * numComps);
+  const norm = Boolean(acc.normalized);
+
+  for (let i = 0; i < acc.count; i++) {
+    const rowOff = baseOff + i * stride;
+    for (let c = 0; c < numComps; c++) {
+      const off = rowOff + c * elemSize;
+      if (off + elemSize > dv.byteLength) continue;
+      let val = 0;
+      switch (acc.componentType) {
+        case 5126:
+          val = dv.getFloat32(off, true);
+          break;
+        case 5120:
+          val = dv.getInt8(off);
+          if (norm) val = Math.max(-1, val / 127);
+          break;
+        case 5121:
+          val = dv.getUint8(off);
+          if (norm) val /= 255;
+          break;
+        case 5122:
+          val = dv.getInt16(off, true);
+          if (norm) val = Math.max(-1, val / 32767);
+          break;
+        case 5123:
+          val = dv.getUint16(off, true);
+          if (norm) val /= 65535;
+          break;
+        case 5125:
+          val = dv.getUint32(off, true);
+          break;
+      }
+      out[i * numComps + c] = val;
+    }
+  }
+  return out;
+}
+
+function readGltfIndicesAsUint32(
+  gltf: GltfDoc,
+  getBufferViewBytes: (bvIdx: number) => { bytes: Uint8Array; byteOffset: number } | null,
+  accIdx: number
+): Uint32Array {
+  const acc = gltf.accessors?.[accIdx];
+  if (!acc || acc.bufferView === undefined) return new Uint32Array(0);
+  const bv = gltf.bufferViews?.[acc.bufferView];
+  const resolved = getBufferViewBytes(acc.bufferView);
+  if (!bv || !resolved) return new Uint32Array(0);
+
+  const dv = new DataView(resolved.bytes.buffer, resolved.bytes.byteOffset, resolved.bytes.byteLength);
+  const elemSize = componentByteSize(acc.componentType);
+  const stride = bv.byteStride && bv.byteStride > 0 ? bv.byteStride : elemSize;
+  const baseOff = resolved.byteOffset + (acc.byteOffset || 0);
+  const out = new Uint32Array(acc.count);
+
+  for (let i = 0; i < acc.count; i++) {
+    const off = baseOff + i * stride;
+    if (off + elemSize > dv.byteLength) continue;
+    if (acc.componentType === 5123) out[i] = dv.getUint16(off, true);
+    else if (acc.componentType === 5125) out[i] = dv.getUint32(off, true);
+    else if (acc.componentType === 5121) out[i] = dv.getUint8(off);
+    else out[i] = Math.round(dv.getFloat32(off, true));
+  }
+  return out;
+}
+
+function parseGltfDocToShell(
+  gltf: GltfDoc,
+  getBufferViewBytes: (bvIdx: number) => { bytes: Uint8Array; byteOffset: number } | null,
+  sourceFile: string,
+  options?: ImportNormalizationOptions
+): MeshShell {
   // 1. Extract embedded textures (Base64 data URIs + sampler settings)
   const textures: PackedTextureEntry[] = [];
   const gltfTexToPacked = new Map<number, number>();
@@ -472,11 +526,14 @@ export function parseGLBArrayBufferRich(buffer: ArrayBuffer, sourceFile = 'model
     let dataUri = '';
     let mimeType = img.mimeType || 'image/png';
 
-    if (img.bufferView !== undefined && binLen > 0) {
+    if (img.bufferView !== undefined) {
       const bv = gltf.bufferViews?.[img.bufferView];
-      if (!bv) continue;
-      const start = binStart + (bv.byteOffset || 0);
-      const bytes = new Uint8Array(buffer, start, bv.byteLength);
+      const resolved = getBufferViewBytes(img.bufferView);
+      if (!bv || !resolved) continue;
+      const bytes = resolved.bytes.subarray(
+        resolved.byteOffset,
+        resolved.byteOffset + bv.byteLength
+      );
       mimeType = img.mimeType || detectImageMime(bytes, 'image/png');
       dataUri = `data:${mimeType};base64,${uint8ToBase64(bytes)}`;
     } else if (img.uri && img.uri.startsWith('data:')) {
@@ -514,7 +571,6 @@ export function parseGLBArrayBufferRich(buffer: ArrayBuffer, sourceFile = 'model
       emTexGltfIdx !== undefined ? (gltfTexToPacked.get(emTexGltfIdx) ?? -1) : -1;
     const isUnlit = Boolean(m.extensions && 'KHR_materials_unlit' in m.extensions);
 
-    // glTF baseColorFactor is linear RGB — convert to sRGB 0..1 for consistent JSON storage
     const col: [number, number, number, number] = [
       linearToSrgb01(bcf[0] ?? 1),
       linearToSrgb01(bcf[1] ?? 1),
@@ -543,7 +599,6 @@ export function parseGLBArrayBufferRich(buffer: ArrayBuffer, sourceFile = 'model
     });
   }
 
-  // Fallback default material if GLB has primitives without a material index
   const ensureDefaultMaterial = () => {
     const idx = materials.length;
     materials.push({
@@ -595,7 +650,6 @@ export function parseGLBArrayBufferRich(buffer: ArrayBuffer, sourceFile = 'model
     }
   }
 
-  // Fallback if GLB has meshes but no scene/node references
   if (instances.length === 0 && gltf.meshes) {
     const ident = mat4Identity();
     for (let i = 0; i < gltf.meshes.length; i++) {
@@ -622,16 +676,16 @@ export function parseGLBArrayBufferRich(buffer: ArrayBuffer, sourceFile = 'model
     for (let pi = 0; pi < mesh.primitives.length; pi++) {
       const prim = mesh.primitives[pi];
       if (!prim.attributes || prim.attributes.POSITION === undefined) continue;
-      const mode = prim.mode ?? 4; // 4 = TRIANGLES, 5 = TRIANGLE_STRIP, 6 = TRIANGLE_FAN
+      const mode = prim.mode ?? 4;
       if (mode !== 4 && mode !== 5 && mode !== 6) continue;
 
-      const pos = readAccessorAsFloat32(gltf, dv, binStart, prim.attributes.POSITION);
+      const pos = readGltfAccessorAsFloat32(gltf, getBufferViewBytes, prim.attributes.POSITION);
       const vertCount = Math.floor(pos.length / 3);
       if (vertCount === 0) continue;
 
       const uvAcc =
         prim.attributes.TEXCOORD_0 !== undefined
-          ? readAccessorAsFloat32(gltf, dv, binStart, prim.attributes.TEXCOORD_0)
+          ? readGltfAccessorAsFloat32(gltf, getBufferViewBytes, prim.attributes.TEXCOORD_0)
           : null;
       if (uvAcc && uvAcc.length >= vertCount * 2) hasAnyUVs = true;
 
@@ -640,7 +694,7 @@ export function parseGLBArrayBufferRich(buffer: ArrayBuffer, sourceFile = 'model
       if (prim.attributes.COLOR_0 !== undefined) {
         const cDef = gltf.accessors?.[prim.attributes.COLOR_0];
         colStride = cDef?.type === 'VEC4' ? 4 : 3;
-        colAcc = readAccessorAsFloat32(gltf, dv, binStart, prim.attributes.COLOR_0);
+        colAcc = readGltfAccessorAsFloat32(gltf, getBufferViewBytes, prim.attributes.COLOR_0);
         if (colAcc.length >= vertCount * colStride) hasAnyVertexColors = true;
       }
 
@@ -691,7 +745,7 @@ export function parseGLBArrayBufferRich(buffer: ArrayBuffer, sourceFile = 'model
       };
 
       if (prim.indices !== undefined) {
-        const idx = readIndicesAsUint32(gltf, dv, binStart, prim.indices);
+        const idx = readGltfIndicesAsUint32(gltf, getBufferViewBytes, prim.indices);
         if (mode === 4) {
           for (let i = 0; i + 2 < idx.length; i += 3) {
             pushTri(idx[i], idx[i + 1], idx[i + 2]);
@@ -737,66 +791,10 @@ export function parseGLBArrayBufferRich(buffer: ArrayBuffer, sourceFile = 'model
   }
 
   if (!rawVerts.length || !rawFaces.length) {
-    throw new Error('Nenhuma malha encontrada no .GLB.');
+    throw new Error('Nenhuma malha encontrada no arquivo.');
   }
 
-  // 5. Auto-detect Z-up vs Y-up
-  let minX = 1e9;
-  let maxX = -1e9;
-  let minY = 1e9;
-  let maxY = -1e9;
-  let minZ = 1e9;
-  let maxZ = -1e9;
-
-  for (let i = 0; i < rawVerts.length; i++) {
-    const v = rawVerts[i];
-    if (v.x < minX) minX = v.x;
-    if (v.x > maxX) maxX = v.x;
-    if (v.y < minY) minY = v.y;
-    if (v.y > maxY) maxY = v.y;
-    if (v.z < minZ) minZ = v.z;
-    if (v.z > maxZ) maxZ = v.z;
-  }
-
-  if (maxZ - minZ > (maxY - minY) * 1.35) {
-    for (let i = 0; i < rawVerts.length; i++) {
-      const v = rawVerts[i];
-      const oy = v.y;
-      const oz = v.z;
-      v.y = oz;
-      v.z = -oy;
-    }
-  }
-
-  // 6. Normalize to Base-V2 space (floor = -412, top = +180)
-  minX = 1e9;
-  maxX = -1e9;
-  minY = 1e9;
-  maxY = -1e9;
-  minZ = 1e9;
-  maxZ = -1e9;
-
-  for (let i = 0; i < rawVerts.length; i++) {
-    const v = rawVerts[i];
-    if (v.x < minX) minX = v.x;
-    if (v.x > maxX) maxX = v.x;
-    if (v.y < minY) minY = v.y;
-    if (v.y > maxY) maxY = v.y;
-    if (v.z < minZ) minZ = v.z;
-    if (v.z > maxZ) maxZ = v.z;
-  }
-
-  const cx = (minX + maxX) * 0.5;
-  const cz = (minZ + maxZ) * 0.5;
-  const sc = 592 / Math.max(1e-5, maxY - minY);
-
-  for (let i = 0; i < rawVerts.length; i++) {
-    const v = rawVerts[i];
-    v.x = (v.x - cx) * sc;
-    v.y = (v.y - minY) * sc - 412;
-    v.z = (v.z - cz) * sc;
-    v.sym = Math.abs(v.x) < 0.25;
-  }
+  normalizeImportedRawMesh(rawVerts, options);
 
   const hasRichVisuals =
     textures.length > 0 ||
@@ -811,10 +809,9 @@ export function parseGLBArrayBufferRich(buffer: ArrayBuffer, sourceFile = 'model
 
   const shell = bakeSmoothShell(
     { verts: rawVerts, faces: rawFaces },
-    { preserveRestGeometry: hasRichVisuals }
+    { preserveRestGeometry: Boolean(options?.alwaysPreserveRest || hasRichVisuals) }
   );
 
-  // Preserve smooth welded normals across UV seams so textured characters look silky smooth!
   const smoothNorms = computePositionWeldedSmoothNormals(rawVerts, rawFaces, 0.05);
   shell.restNorms.set(smoothNorms);
   shell.vNorms.set(smoothNorms);
@@ -828,8 +825,218 @@ export function parseGLBArrayBufferRich(buffer: ArrayBuffer, sourceFile = 'model
       groups,
       sourceFile,
     };
+  } else if (options?.alwaysPreserveRest) {
+    // Untextured imported object: neutral alabaster studio vertex color so it supports Pintado/Argila/Zonas/Normal cleanly
+    const colArr = new Float32Array(rawVerts.length * 3);
+    for (let i = 0; i < rawVerts.length; i++) {
+      colArr[i * 3] = 0.87;
+      colArr[i * 3 + 1] = 0.86;
+      colArr[i * 3 + 2] = 0.84;
+    }
+    shell.customVertexColors = colArr;
   }
 
+  return shell;
+}
+
+/**
+ * Parses a binary .GLB (glTF 2.0) buffer into a normalized Base-V2 MeshShell
+ * preserving ALL UVs, vertex colors, embedded PNG/JPEG/WebP textures, PBR/Unlit
+ * materials, alpha modes (face, eyes, glasses, wings), and node transforms.
+ */
+export function parseGLBArrayBufferRich(
+  buffer: ArrayBuffer,
+  sourceFile = 'model.glb',
+  options?: ImportNormalizationOptions
+): MeshShell {
+  const dv = new DataView(buffer);
+  if (buffer.byteLength < 12 || dv.getUint32(0, true) !== 0x46546c67) {
+    throw new Error('Arquivo não é um .GLB válido.');
+  }
+
+  let offset = 12;
+  let jsonText = '';
+  let binStart = 0;
+  let binLen = 0;
+
+  while (offset + 8 <= buffer.byteLength) {
+    const chunkLen = dv.getUint32(offset, true);
+    const chunkType = dv.getUint32(offset + 4, true);
+    offset += 8;
+    if (chunkType === 0x4e4f534a) {
+      jsonText = new TextDecoder('utf-8').decode(new Uint8Array(buffer, offset, chunkLen));
+    } else if (chunkType === 0x004e4942) {
+      binStart = offset;
+      binLen = chunkLen;
+    }
+    offset += chunkLen;
+  }
+
+  if (!jsonText) {
+    throw new Error('Bloco JSON do .GLB não encontrado.');
+  }
+
+  const gltf: GltfDoc = JSON.parse(jsonText);
+  const binBytes = binLen > 0 ? new Uint8Array(buffer, binStart, binLen) : null;
+
+  return parseGltfDocToShell(
+    gltf,
+    (bvIdx) => {
+      const bv = gltf.bufferViews?.[bvIdx];
+      if (!bv || !binBytes) return null;
+      return { bytes: binBytes, byteOffset: bv.byteOffset || 0 };
+    },
+    sourceFile,
+    options
+  );
+}
+
+/**
+ * Parses a text/JSON .GLTF file with embedded base64 buffers/textures into a normalized MeshShell.
+ */
+export function parseGLTFTextRich(
+  gltfText: string,
+  sourceFile = 'model.gltf',
+  options?: ImportNormalizationOptions
+): MeshShell {
+  const gltf = JSON.parse(gltfText) as GltfDoc & {
+    buffers?: Array<{ uri?: string; byteLength?: number }>;
+  };
+  const decodedBuffers: Array<Uint8Array | null> = (gltf.buffers || []).map((buf) => {
+    if (!buf.uri) return null;
+    if (buf.uri.startsWith('data:')) {
+      const comma = buf.uri.indexOf(',');
+      if (comma < 0) return null;
+      const b64 = buf.uri.slice(comma + 1);
+      const bin = atob(b64);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return arr;
+    }
+    throw new Error(
+      `O arquivo .gltf referencia "${buf.uri}" externo. Exporte como .GLB (ou .glTF embutido) para importar em um único arquivo.`
+    );
+  });
+
+  return parseGltfDocToShell(
+    gltf,
+    (bvIdx) => {
+      const bv = gltf.bufferViews?.[bvIdx];
+      if (!bv) return null;
+      const buf = decodedBuffers[bv.buffer ?? 0];
+      if (!buf) return null;
+      return { bytes: buf, byteOffset: bv.byteOffset || 0 };
+    },
+    sourceFile,
+    options
+  );
+}
+
+/**
+ * Parses a Wavefront .OBJ text mesh (any character, prop, weapon, vehicle, or arbitrary 3D object)
+ * into a normalized MeshShell preserving groups/materials as clean studio shading.
+ */
+export function parseOBJTextRich(
+  objText: string,
+  sourceFile = 'model.obj',
+  options?: ImportNormalizationOptions
+): MeshShell {
+  const posList: Array<[number, number, number]> = [];
+  const rawVerts: Vertex3D[] = [];
+  const rawColors: number[] = [];
+  const rawFaces: FacePoly[] = [];
+
+  const groupPalette: Array<[number, number, number]> = [
+    [0.88, 0.87, 0.85],
+    [0.74, 0.78, 0.84],
+    [0.84, 0.76, 0.72],
+    [0.72, 0.82, 0.78],
+    [0.86, 0.81, 0.69],
+    [0.78, 0.74, 0.84],
+  ];
+  const groupColorMap = new Map<string, [number, number, number]>();
+  let activeGroup = 'default';
+  const getGroupColor = (name: string): [number, number, number] => {
+    let col = groupColorMap.get(name);
+    if (!col) {
+      col = groupPalette[groupColorMap.size % groupPalette.length];
+      groupColorMap.set(name, col);
+    }
+    return col;
+  };
+
+  // Deduplicate exact (posIdx|groupName) to keep welded shading while giving distinct groups crisp color separation
+  const vertLookup = new Map<string, number>();
+
+  const lines = objText.split(/\r?\n/);
+  for (let li = 0; li < lines.length; li++) {
+    const line = lines[li].trim();
+    if (!line || line.startsWith('#')) continue;
+    const parts = line.split(/\s+/);
+    const cmd = parts[0];
+
+    if (cmd === 'v' && parts.length >= 4) {
+      const x = Number(parts[1]);
+      const y = Number(parts[2]);
+      const z = Number(parts[3]);
+      if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+        posList.push([x, y, z]);
+      }
+    } else if ((cmd === 'usemtl' || cmd === 'g' || cmd === 'o') && parts.length >= 2) {
+      activeGroup = parts.slice(1).join(' ');
+    } else if (cmd === 'f' && parts.length >= 4) {
+      const polyIdx: number[] = [];
+      const col = getGroupColor(activeGroup);
+
+      for (let k = 1; k < parts.length; k++) {
+        const tok = parts[k].split('/')[0];
+        let pIdx = parseInt(tok, 10);
+        if (!Number.isFinite(pIdx) || pIdx === 0) continue;
+        pIdx = pIdx < 0 ? posList.length + pIdx : pIdx - 1;
+        if (pIdx < 0 || pIdx >= posList.length) continue;
+
+        const key = `${pIdx}|${activeGroup}`;
+        let gv = vertLookup.get(key);
+        if (gv === undefined) {
+          gv = rawVerts.length;
+          vertLookup.set(key, gv);
+          const p = posList[pIdx];
+          rawVerts.push({ x: p[0], y: p[1], z: p[2], sym: false });
+          rawColors.push(col[0], col[1], col[2]);
+        }
+        polyIdx.push(gv);
+      }
+
+      if (polyIdx.length >= 3) {
+        for (let k = 1; k < polyIdx.length - 1; k++) {
+          const a = polyIdx[0];
+          const b = polyIdx[k];
+          const c = polyIdx[k + 1];
+          if (a !== b && b !== c && c !== a) {
+            rawFaces.push({ v: [a, b, c], block: 'body' });
+          }
+        }
+      }
+    }
+  }
+
+  if (!rawVerts.length || !rawFaces.length) {
+    throw new Error('Nenhuma geometria válida encontrada no arquivo .OBJ.');
+  }
+
+  normalizeImportedRawMesh(rawVerts, {
+    alwaysPreserveRest: true,
+    fitArbitraryBounds: options?.fitArbitraryBounds ?? true,
+  });
+
+  const shell = bakeSmoothShell(
+    { verts: rawVerts, faces: rawFaces },
+    { preserveRestGeometry: true }
+  );
+  const smoothNorms = computePositionWeldedSmoothNormals(rawVerts, rawFaces, 0.05);
+  shell.restNorms.set(smoothNorms);
+  shell.vNorms.set(smoothNorms);
+  shell.customVertexColors = new Float32Array(rawColors);
   return shell;
 }
 

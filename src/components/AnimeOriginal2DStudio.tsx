@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Archive,
   Box,
   ChevronDown,
   ChevronLeft,
@@ -8,9 +9,11 @@ import {
   Download,
   Eye,
   EyeOff,
+  Footprints,
   Grid,
   Image as ImageIcon,
   Layers,
+  MessageSquare,
   Moon,
   Pause,
   Play,
@@ -56,9 +59,36 @@ import type {
 } from '../engine/types';
 import { BasketballPlayer3DStage } from './BasketballPlayer3DStage';
 import {
+  ELIANA_ROYAL_STYLE_SWATCHES,
+  buildElianaV3LandmarkerData,
+  type ElianaLandmarkFilter,
+} from '../engine/elianaV3Landmarker';
+import {
+  ElianaAnime3DStage,
+  type ElianaTracingPanel,
+} from './ElianaAnime3DStage';
+import {
+  buildEliana3DTesteLandmarkerData,
+  type Eliana3DTesteLandmarkFilter,
+} from '../engine/eliana3dTesteLandmarker';
+import {
+  Eliana3DTesteStage,
+  type Eliana3DTesteTracingPanel,
+} from './Eliana3DTesteStage';
+import {
+  VERTICAL_TEST_PALETTE,
+  buildVerticalTestV3LandmarkerData,
+  type VerticalTestLandmarkFilter,
+} from '../engine/verticalTestV3Landmarker';
+import {
+  VerticalTestV3Stage,
+  type VerticalTestTracingPanel,
+} from './VerticalTestV3Stage';
+import {
   EngineZeroBuilderStage,
   type EngineZeroBasePreset,
   type EngineZeroBuilderHandle,
+  type ImportedAssetInfo,
 } from './EngineZeroBuilderStage';
 import {
   GenshinHollowFront3DViewport,
@@ -69,6 +99,17 @@ import {
 } from './GenshinHollowFront3DViewport';
 import { MayaFrontPaintGPUStage } from './MayaFrontPaintGPUStage';
 import { SoraAnimeV1Stage } from './SoraAnimeV1Stage';
+import {
+  SoraPintura3DStage,
+  type SoraP3DSubMode,
+  type SoraP3DTracingSheetId,
+} from './SoraPintura3DStage';
+import { SoraPintura3DV11Stage } from './SoraPintura3DV11Stage';
+import {
+  SORA_P3D_PALETTE,
+  buildSoraPintura3DLandmarks,
+  type SoraP3DLandmarkFilter,
+} from '../engine/soraPintura3DLandmarker';
 import { FpsCounterBadge } from './FpsCounterBadge';
 import {
   DEFAULT_UNIFIED_LIGHTING,
@@ -99,17 +140,105 @@ export interface AnimeOriginal2DLaunchConfig {
 export interface AnimeOriginal2DStudioProps {
   open: boolean;
   onClose: () => void;
-  onOpenProceduralCatalog?: () => void;
+  onOpenProceduralCatalog?: (domain: 'Pintura' | 'SDF' | 'Importados') => void;
   launchConfig?: AnimeOriginal2DLaunchConfig | null;
   onCharacterVariantChange?: (variant: GenshinCharacterVariant) => void;
 }
 
-const STAGE_TABS: Array<{ id: EngineStageId; label: string; short: string }> = [
-  { id: 'basketball', label: 'Basquete V3', short: 'Basquete' },
-  { id: 'sora', label: 'Sora Anime', short: 'Sora' },
-  { id: 'maya', label: 'Maya V1', short: 'Maya' },
-  { id: 'indigo', label: 'Índigo 360°', short: 'Índigo' },
-  { id: 'engine0', label: 'Engine 0 Builder', short: 'Engine 0' },
+interface StageTabMeta {
+  id: EngineStageId;
+  label: string;
+  short: string;
+  engineTag: 'Pintura' | 'SDF' | 'Importados';
+  inQuickTop3: boolean;
+  legacyNote: string;
+}
+
+const STAGE_TABS: StageTabMeta[] = [
+  // 3 últimos da Engine de Pintura Procedural (Sora v1.1 + Sora v1.0 lado a lado p/ comparação + Eliana 3D)
+  {
+    id: 'soraPintura3dV11',
+    label: 'Sora v1.1 (True 3D Multi-Planos · Zero Monster Mash)',
+    short: 'Sora v1.1',
+    engineTag: 'Pintura',
+    inQuickTop3: true,
+    legacyNote: 'Sora v1.1 · Escultura True 3D Multi-Planos (Zero Monster Mash) + Roupa 360° + Mechas 3D',
+  },
+  {
+    id: 'soraPintura3d',
+    label: 'Sora v1.0 (Comparação Domo + PBR Suave)',
+    short: 'Sora v1.0',
+    engineTag: 'Pintura',
+    inQuickTop3: true,
+    legacyNote: 'Sora v1.0 Mantida p/ Comparar · 6 Recortes + Cabeça HD 3.4× + DoG + Depth',
+  },
+  {
+    id: 'eliana3dTeste',
+    label: 'Princesa Eliana 3D Teste',
+    short: 'Eliana 3D',
+    engineTag: 'Pintura',
+    inQuickTop3: true,
+    legacyNote: 'Legacy ≤ V2 · Pintura 3D + DoG/Landmarker (400 pts)',
+  },
+  {
+    id: 'verticalTest',
+    label: 'Elisa (3:4)',
+    short: 'Elisa',
+    engineTag: 'Pintura',
+    inQuickTop3: false,
+    legacyNote: 'Legacy ≤ V2 · Pintura 3D Folha Vertical 4 Vistas',
+  },
+  {
+    id: 'basketball',
+    label: 'Lebrom V3',
+    short: 'Lebrom',
+    engineTag: 'Pintura',
+    inQuickTop3: false,
+    legacyNote: 'Legacy ≤ V2 · Pintura 3D Folha Dupla (0° + 3/4)',
+  },
+  // Última da Engine SDF 3D
+  {
+    id: 'sora',
+    label: 'Sora Anime (1ª Criação SDF)',
+    short: 'Sora (SDF)',
+    engineTag: 'SDF',
+    inQuickTop3: true,
+    legacyNote: 'Legacy V1 Base · SDF Contínuo 3D + QEM Aprovada',
+  },
+  // Importados
+  {
+    id: 'engine0',
+    label: 'Importados',
+    short: 'Importados',
+    engineTag: 'Importados',
+    inQuickTop3: true,
+    legacyNote: 'Visualizador & Importador (.GLB / .GLTF / .OBJ / .JSON)',
+  },
+  // Gaveta Legacy (anteriores da Pintura Procedural <= Procedural V2)
+  {
+    id: 'indigo',
+    label: 'Índigo 360°',
+    short: 'Índigo',
+    engineTag: 'Pintura',
+    inQuickTop3: false,
+    legacyNote: 'Legacy V1 Matriz · Pintura 3D de 3 Vistas em Pose V',
+  },
+  {
+    id: 'maya',
+    label: 'Maya V1',
+    short: 'Maya',
+    engineTag: 'Pintura',
+    inQuickTop3: false,
+    legacyNote: 'Legacy V1 · Pintura Guache + Delaunay Borda Travada',
+  },
+  {
+    id: 'eliana',
+    label: 'Eliana Princesa V3',
+    short: 'Eliana V3',
+    engineTag: 'Pintura',
+    inQuickTop3: false,
+    legacyNote: 'Legacy ≤ V2 · Pintura 3D Master Datasheet',
+  },
 ];
 
 const STYLE_MODES: Array<{ id: UnifiedStyleMode; label: string }> = [
@@ -117,22 +246,6 @@ const STYLE_MODES: Array<{ id: UnifiedStyleMode; label: string }> = [
   { id: 'argila', label: 'Argila' },
   { id: 'zonas', label: 'Zonas' },
   { id: 'normal', label: 'Normal' },
-];
-
-const EXPRESSION_PRESETS: Array<{ id: UnifiedExpressionPreset; label: string }> = [
-  { id: 'serio', label: 'Sério' },
-  { id: 'sorrir', label: 'Sorrir (+Olhos)' },
-  { id: 'falando', label: 'Falando (3D)' },
-  { id: 'piscar', label: 'Piscar' },
-];
-
-const ACTION_PRESETS: Array<{ id: UnifiedActionId; label: string }> = [
-  { id: 'idle', label: 'Repouso' },
-  { id: 'walk', label: 'Andar' },
-  { id: 'jump', label: 'Pular' },
-  { id: 'sit', label: 'Sentar' },
-  { id: 'clapFront', label: 'Mãos Unidas' },
-  { id: 'armsUp', label: 'Posição Y' },
 ];
 
 const ENGINE0_BASE_PRESETS: Array<{ id: EngineZeroBasePreset; label: string }> = [
@@ -208,12 +321,55 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
   onCharacterVariantChange,
 }) => {
   // Unified stage + workflow navigation
-  const [activeStage, setActiveStage] = useState<EngineStageId>('basketball');
+  const [activeStage, setActiveStage] = useState<EngineStageId>('soraPintura3dV11');
   const [activeStep, setActiveStep] = useState<EngineWorkflowStep>('construcao');
   const [darkBg, setDarkBg] = useState(false);
   const [styleMode, setStyleMode] = useState<UnifiedStyleMode>('pintado');
   const [lighting, setLighting] = useState<UnifiedLightingState>(DEFAULT_UNIFIED_LIGHTING);
   const [rig, setRig] = useState<UnifiedRigState>(DEFAULT_UNIFIED_RIG);
+
+  // Sora Pintura 3D (6 Vistas Combinadas: 3 Corpo + 3 Cabeça HD 3.42x + DoG + Depth + Landmarker + 80 Ossos)
+  const [soraP3dSubMode, setSoraP3dSubMode] = useState<SoraP3DSubMode>('none');
+  const [soraP3dShowDoGInk, setSoraP3dShowDoGInk] = useState(true);
+  const [soraP3dLandmarkFilter, setSoraP3dLandmarkFilter] = useState<SoraP3DLandmarkFilter>('off');
+  const [soraP3dTracingMode, setSoraP3dTracingMode] = useState<'behind' | 'overlay' | 'off'>('off');
+  const [soraP3dTracingSheet, setSoraP3dTracingSheet] =
+    useState<SoraP3DTracingSheetId>('cropBodyDressed');
+  const [soraP3dTracingOpacity, setSoraP3dTracingOpacity] = useState(0.54);
+  const [soraP3dShowRefModal, setSoraP3dShowRefModal] = useState(false);
+  const soraP3dLandmarkData = React.useMemo(() => buildSoraPintura3DLandmarks(), []);
+
+  // Teste Vertical 3:4 (896x1200) — 254+ Landmarks (120+ Close Rosto) + Papel Vegetal 4 Paineis
+  const [vertLandmarkFilter, setVertLandmarkFilter] = useState<VerticalTestLandmarkFilter>('all');
+  const [vertTracingMode, setVertTracingMode] = useState<'behind' | 'overlay' | 'off'>('behind');
+  const [vertTracingPanel, setVertTracingPanel] = useState<VerticalTestTracingPanel>('pose1_front');
+  const [vertTracingOpacity, setVertTracingOpacity] = useState(0.52);
+  const [vertPixelArt, setVertPixelArt] = useState(false);
+  const [vertPixelRes, setVertPixelRes] = useState(144);
+  const [vertShowRef, setVertShowRef] = useState(true);
+  const vertLmCounts = buildVerticalTestV3LandmarkerData().counts;
+
+  // Eliana Master Datasheet (1376x768) — SOMENTE POSE 1: 400 Pontos Landmarker (150 Rosto + 250 Corpo) + Wireframe Rosto ON + Contorno a Lápis Corrigido
+  const [elianaLandmarkFilter, setElianaLandmarkFilter] = useState<ElianaLandmarkFilter>('all');
+  const [elianaTracingMode, setElianaTracingMode] = useState<'behind' | 'overlay' | 'off'>('behind');
+  const [elianaTracingPanel, setElianaTracingPanel] = useState<ElianaTracingPanel>('pose1_front');
+  const [elianaTracingOpacity, setElianaTracingOpacity] = useState(0.64);
+  const [elianaPixelArt, setElianaPixelArt] = useState(false);
+  const [elianaPixelRes, setElianaPixelRes] = useState(144);
+  const [elianaShowRef, setElianaShowRef] = useState(true);
+  const elianaLandmarkerData = buildElianaV3LandmarkerData();
+  const elianaLmCounts = elianaLandmarkerData.counts;
+
+  // Princesa Eliana 3D Teste (1376x1824) — Modelo 3D 360° Procedural + 400 Pontos Landmarker (150 Rosto + 250 Corpo/Coroa) + Wireframe Rosto ON + Extração HSV/DoG
+  const [eliana3dLandmarkFilter, setEliana3dLandmarkFilter] = useState<Eliana3DTesteLandmarkFilter>('all');
+  const [eliana3dTracingMode, setEliana3dTracingMode] = useState<'behind' | 'overlay' | 'off'>('behind');
+  const [eliana3dTracingPanel, setEliana3dTracingPanel] = useState<Eliana3DTesteTracingPanel>('pose1_front');
+  const [eliana3dTracingOpacity, setEliana3dTracingOpacity] = useState(0.54);
+  const [eliana3dPixelArt, setEliana3dPixelArt] = useState(false);
+  const [eliana3dPixelRes, setEliana3dPixelRes] = useState(144);
+  const [eliana3dShowRef, setEliana3dShowRef] = useState(true);
+  const eliana3dLandmarkerData = buildEliana3DTesteLandmarkerData();
+  const eliana3dLmCounts = eliana3dLandmarkerData.counts;
 
   // Shared visibility & dock state
   const [showHair, setShowHair] = useState(true);
@@ -224,6 +380,7 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
   const [activeAngle, setActiveAngle] = useState<UnifiedCameraAngle>('front');
   const [activeFocus, setActiveFocus] = useState<UnifiedFocusId>('full');
   const [showInspector, setShowInspector] = useState(true);
+  const [legacyDrawerOpen, setLegacyDrawerOpen] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [triangleCount, setTriangleCount] = useState(0);
   const [statusNote, setStatusNote] = useState<string | null>(null);
@@ -253,8 +410,9 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
     DEFAULT_GENSHIN_2D_LAYERS
   );
 
-  // Engine 0 Builder specific state
+  // Importados state
   const [e0BasePreset, setE0BasePreset] = useState<EngineZeroBasePreset>('base1650');
+  const [e0ImportedInfo, setE0ImportedInfo] = useState<ImportedAssetInfo | null>(null);
   const [e0Isolation, setE0Isolation] = useState<IsolationPart>('full');
   const [e0Morphs, setE0Morphs] = useState<MorphState>({ ...DEFAULT_MORPHS });
   const [e0SkinLayer] = useState<SkinLayerState>({ ...DEFAULT_SKIN_LAYER });
@@ -477,7 +635,7 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
       }
       const handle = engineZeroRef.current;
       if (!handle) {
-        setStatusNote('Abra a aba Engine 0 Builder para importar a malha.');
+        setStatusNote('Abra a aba Importados para importar a malha ou objeto.');
         return;
       }
       try {
@@ -505,6 +663,16 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
     : 'bg-slate-100 hover:bg-slate-200/90 text-slate-700 border-slate-200';
   const dividerCls = darkBg ? 'bg-slate-700/80' : 'bg-slate-200';
 
+  // Strict engine domain isolation: Pintura NEVER shows SDF or Importados tabs/drawer items
+  const activeDomain: 'Pintura' | 'SDF' | 'Importados' =
+    activeStage === 'sora' ? 'SDF' : activeStage === 'engine0' ? 'Importados' : 'Pintura';
+  const domainQuickTabs = STAGE_TABS.filter(
+    (t) => t.engineTag === activeDomain && t.inQuickTop3
+  );
+  const domainLegacyTabs = STAGE_TABS.filter(
+    (t) => t.engineTag === activeDomain && !t.inQuickTop3
+  );
+
   // Build visible layers for Índigo respecting unified showHair / showOutfit toggles
   const indigoEffectiveLayers: Record<Genshin2DLayerId, boolean> = {
     ...indigoVisibleLayers,
@@ -528,11 +696,11 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
         darkBg ? 'bg-[#0b111d] text-slate-100' : 'bg-[#f4f1ea] text-slate-900'
       }`}
     >
-      {/* Hidden file input for Engine 0 (.GLB / .GLTF / .JSON) */}
+      {/* Hidden file input for Importados (.GLB / .GLTF / .OBJ / .JSON) */}
       <input
         ref={fileInputRef}
         type="file"
-        accept=".glb,.gltf,.json"
+        accept=".glb,.gltf,.obj,.json"
         className="hidden"
         onChange={handleEngine0ImportFile}
       />
@@ -541,6 +709,52 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
           SINGLE ACTIVE 3D VIEWPORT (only 1 WebGL context alive at a time)
          ═══════════════════════════════════════════════════════════════════ */}
       <div className="absolute inset-0 w-full h-full">
+        {activeStage === 'soraPintura3dV11' && (
+          <SoraPintura3DV11Stage
+            darkBg={darkBg}
+            styleMode={styleMode}
+            subMode={soraP3dSubMode}
+            lighting={lighting}
+            rig={rig}
+            showHair={showHair}
+            showOutfit={showOutfit}
+            showWireframe={showWireframe}
+            showDoGInk3D={soraP3dShowDoGInk}
+            autoRotate={autoRotate}
+            landmarkFilter={soraP3dLandmarkFilter}
+            tracingMode={soraP3dTracingMode}
+            tracingOpacity={soraP3dTracingOpacity}
+            tracingSheet={soraP3dTracingSheet}
+            showRefModal={soraP3dShowRefModal}
+            onCloseRefModal={() => setSoraP3dShowRefModal(false)}
+            onTriangleCountChange={setTriangleCount}
+            stageRef={unifiedStageRef}
+          />
+        )}
+
+        {activeStage === 'soraPintura3d' && (
+          <SoraPintura3DStage
+            darkBg={darkBg}
+            styleMode={styleMode}
+            subMode={soraP3dSubMode}
+            lighting={lighting}
+            rig={rig}
+            showHair={showHair}
+            showOutfit={showOutfit}
+            showWireframe={showWireframe}
+            showDoGInk3D={soraP3dShowDoGInk}
+            autoRotate={autoRotate}
+            landmarkFilter={soraP3dLandmarkFilter}
+            tracingMode={soraP3dTracingMode}
+            tracingOpacity={soraP3dTracingOpacity}
+            tracingSheet={soraP3dTracingSheet}
+            showRefModal={soraP3dShowRefModal}
+            onCloseRefModal={() => setSoraP3dShowRefModal(false)}
+            onTriangleCountChange={setTriangleCount}
+            stageRef={unifiedStageRef}
+          />
+        )}
+
         {activeStage === 'basketball' && (
           <BasketballPlayer3DStage
             darkBg={darkBg}
@@ -560,6 +774,75 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
             tracingPanel={tracingPanel}
             showComparisonModal={showComparisonModal}
             onCloseComparisonModal={() => setShowComparisonModal(false)}
+            onTriangleCountChange={setTriangleCount}
+            stageRef={unifiedStageRef}
+          />
+        )}
+
+        {activeStage === 'verticalTest' && (
+          <VerticalTestV3Stage
+            darkBg={darkBg}
+            styleMode={styleMode}
+            lighting={lighting}
+            rig={rig}
+            showHair={showHair}
+            showOutfit={showOutfit}
+            showWireframe={showWireframe}
+            autoRotate={autoRotate}
+            landmarkFilter={vertLandmarkFilter}
+            tracingMode={vertTracingMode}
+            tracingOpacity={vertTracingOpacity}
+            tracingPanel={vertTracingPanel}
+            pixelArtMode={vertPixelArt}
+            pixelResHeight={vertPixelRes}
+            showRefCard={vertShowRef}
+            onCloseRefCard={() => setVertShowRef(false)}
+            onTriangleCountChange={setTriangleCount}
+            stageRef={unifiedStageRef}
+          />
+        )}
+
+        {activeStage === 'eliana' && (
+          <ElianaAnime3DStage
+            darkBg={darkBg}
+            styleMode={styleMode}
+            lighting={lighting}
+            rig={rig}
+            showHair={showHair}
+            showOutfit={showOutfit}
+            showWireframe={showWireframe}
+            autoRotate={autoRotate}
+            landmarkFilter={elianaLandmarkFilter}
+            tracingMode={elianaTracingMode}
+            tracingOpacity={elianaTracingOpacity}
+            tracingPanel={elianaTracingPanel}
+            pixelArtMode={elianaPixelArt}
+            pixelResHeight={elianaPixelRes}
+            showRefCard={elianaShowRef}
+            onCloseRefCard={() => setElianaShowRef(false)}
+            onTriangleCountChange={setTriangleCount}
+            stageRef={unifiedStageRef}
+          />
+        )}
+
+        {activeStage === 'eliana3dTeste' && (
+          <Eliana3DTesteStage
+            darkBg={darkBg}
+            styleMode={styleMode}
+            lighting={lighting}
+            rig={rig}
+            showHair={showHair}
+            showOutfit={showOutfit}
+            showWireframe={showWireframe}
+            autoRotate={autoRotate}
+            landmarkFilter={eliana3dLandmarkFilter}
+            tracingMode={eliana3dTracingMode}
+            tracingOpacity={eliana3dTracingOpacity}
+            tracingPanel={eliana3dTracingPanel}
+            pixelArtMode={eliana3dPixelArt}
+            pixelResHeight={eliana3dPixelRes}
+            showRefCard={eliana3dShowRef}
+            onCloseRefCard={() => setEliana3dShowRef(false)}
             onTriangleCountChange={setTriangleCount}
             stageRef={unifiedStageRef}
           />
@@ -652,6 +935,7 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
             autoRotate={autoRotate}
             onTriangleCountChange={setTriangleCount}
             onStatusMessage={setStatusNote}
+            onImportedAssetChange={setE0ImportedInfo}
             stageRef={engineZeroRef}
           />
         )}
@@ -664,20 +948,41 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
         <div
           className={`pointer-events-auto w-full flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl border shadow-sm ${surfaceCls}`}
         >
-          {/* Left: Character / Engine Selector + Live Tri Count */}
+          {/* Left: Strictly Isolated Active Engine Characters (Max 3 Quick + Engine-Only Gaveta) */}
           <div className="flex items-center gap-1 flex-wrap">
+            <span
+              className={`px-2 py-0.5 text-[10.5px] font-extrabold tracking-tight ${
+                activeDomain === 'SDF'
+                  ? 'text-sky-600 dark:text-sky-400'
+                  : activeDomain === 'Importados'
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-amber-600 dark:text-amber-400'
+              }`}
+            >
+              {activeDomain === 'Pintura'
+                ? 'Pintura 3D'
+                : activeDomain === 'SDF'
+                ? 'Engine SDF 3D'
+                : 'Importados'}
+            </span>
             <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-500/10">
-              {STAGE_TABS.map((tab) => {
+              {domainQuickTabs.map((tab) => {
                 const active = activeStage === tab.id;
                 return (
                   <button
                     key={tab.id}
                     type="button"
-                    onClick={() => handleSelectStage(tab.id)}
+                    onClick={() => {
+                      setLegacyDrawerOpen(false);
+                      handleSelectStage(tab.id);
+                    }}
+                    title={`${tab.label} (${tab.legacyNote})`}
                     className={`px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
                       active
                         ? tab.id === 'engine0'
                           ? 'bg-emerald-600 text-white shadow-xs'
+                          : tab.id === 'sora'
+                          ? 'bg-sky-600 text-white shadow-xs'
                           : 'bg-amber-500 text-white shadow-xs'
                         : darkBg
                         ? 'text-slate-300 hover:bg-slate-700/70'
@@ -688,6 +993,35 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
                   </button>
                 );
               })}
+
+              {/* Gaveta Legacy exclusiva da engine ativa */}
+              {domainLegacyTabs.length > 0 &&
+                (() => {
+                  const activeLegacy = domainLegacyTabs.find((t) => t.id === activeStage);
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setLegacyDrawerOpen((v) => !v)}
+                      title={`Abrir Gaveta Legacy de ${activeDomain} (≤ Procedural V2)`}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        activeLegacy
+                          ? 'bg-amber-500 text-white shadow-xs'
+                          : legacyDrawerOpen
+                          ? 'bg-slate-700 text-white shadow-xs'
+                          : darkBg
+                          ? 'text-slate-300 hover:bg-slate-700/70'
+                          : 'text-slate-600 hover:bg-slate-200/70'
+                      }`}
+                    >
+                      <Archive className="w-3 h-3" />
+                      <span>
+                        {activeLegacy
+                          ? `Gaveta · ${activeLegacy.short}`
+                          : `Gaveta (${domainLegacyTabs.length})`}
+                      </span>
+                    </button>
+                  );
+                })()}
             </div>
             <span className={`hidden xl:inline text-[10px] font-mono px-1.5 ${mutedTextCls}`}>
               {triangleCount > 0 ? `${triangleCount.toLocaleString('pt-BR')} tris` : '360°'}
@@ -704,9 +1038,9 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
                 {
                   id: 'construcao' as const,
                   num: '1',
-                  label: activeStage === 'engine0' ? 'Builder' : 'Construção',
+                  label: activeStage === 'engine0' ? 'Importados' : 'Construção',
                 },
-                { id: 'expressoes_poses' as const, num: '2', label: 'Expressões & Poses' },
+                { id: 'expressoes_poses' as const, num: '2', label: 'Rig & Fala' },
                 { id: 'cabelo_outfit' as const, num: '3', label: 'Cabelo & Outfit' },
               ] as const
             ).map((step, idx) => {
@@ -772,8 +1106,8 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
             {onOpenProceduralCatalog && (
               <button
                 type="button"
-                onClick={onOpenProceduralCatalog}
-                title="Abrir catálogo de personagens"
+                onClick={() => onOpenProceduralCatalog(activeDomain)}
+                title={`Abrir catálogo exclusivo de ${activeDomain}`}
                 className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${subtleBtnCls}`}
               >
                 <Layers className="w-3.5 h-3.5" />
@@ -803,6 +1137,81 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
         </div>
       </header>
 
+      {/* Gaveta Lateral Legacy exclusiva da engine ativa (Personagens anteriores <= Procedural V2) */}
+      {legacyDrawerOpen && domainLegacyTabs.length > 0 && (
+        <aside
+          className={`fixed top-16 left-3 z-35 w-[276px] max-h-[calc(100vh-146px)] overflow-y-auto rounded-xl border shadow-xl p-3 space-y-2.5 ${surfaceCls}`}
+        >
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-500/15">
+            <div className="flex items-center gap-1.5">
+              <Archive className="w-4 h-4 text-amber-500 shrink-0" />
+              <div>
+                <h2 className="text-xs font-bold leading-tight">
+                  Gaveta Legacy · {activeDomain} (≤ V2)
+                </h2>
+                <p className={`text-[10px] ${mutedTextCls}`}>
+                  Personagens anteriores desta engine
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setLegacyDrawerOpen(false)}
+              className={`p-1 rounded-md cursor-pointer ${mutedTextCls} hover:bg-slate-500/15`}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="space-y-1.5">
+            {domainLegacyTabs.map((item) => {
+              const active = activeStage === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    handleSelectStage(item.id);
+                    setLegacyDrawerOpen(false);
+                  }}
+                  className={`w-full text-left p-2 rounded-lg border transition-colors cursor-pointer ${
+                    active
+                      ? 'bg-amber-500 text-white border-amber-400'
+                      : subtleBtnCls
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs font-bold">
+                    <span>{item.label}</span>
+                    <span className="text-[9.5px] font-mono opacity-80">{item.engineTag}</span>
+                  </div>
+                  <div
+                    className={`text-[10px] mt-0.5 leading-snug ${
+                      active ? 'text-white/90' : mutedTextCls
+                    }`}
+                  >
+                    {item.legacyNote}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {onOpenProceduralCatalog && (
+            <button
+              type="button"
+              onClick={() => {
+                setLegacyDrawerOpen(false);
+                onOpenProceduralCatalog(activeDomain);
+              }}
+              className={`w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg border text-[11px] font-bold cursor-pointer ${subtleBtnCls}`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Ver Catálogo de {activeDomain} (Legacy ≤ V2)</span>
+            </button>
+          )}
+        </aside>
+      )}
+
       {/* Transient Status Toast */}
       {statusNote && (
         <div className="fixed top-16 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold shadow-lg pointer-events-none">
@@ -830,10 +1239,10 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
               <h2 className="text-xs font-bold truncate">
                 {activeStep === 'construcao'
                   ? activeStage === 'engine0'
-                    ? '1. Personagem Builder (Engine 0)'
+                    ? '1. Importados'
                     : '1. Construção & Inspeção 3D'
                   : activeStep === 'expressoes_poses'
-                  ? '2. Expressões & Poses (Rig)'
+                  ? '2. Rig Universal (Andar · Falar · Braços)'
                   : '3. Cabelo & Outfit'}
               </h2>
             </div>
@@ -916,13 +1325,13 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
                 </label>
               </div>
 
-              {/* ENGINE 0 BUILDER SECTION */}
+              {/* IMPORTADOS SECTION */}
               {activeStage === 'engine0' && (
                 <div className="space-y-3 pt-2 border-t border-slate-500/15">
-                  {/* Import Mesh Button (.GLB / .JSON) */}
+                  {/* Import Mesh / Character / Object (.GLB / .GLTF / .OBJ / .JSON) */}
                   <div className="space-y-1.5">
                     <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
-                      Importar Malha Pronta (Mãos, Pés, Cabelos, Corpo)
+                      Importar Malha, Personagem ou Objeto
                     </div>
                     <button
                       type="button"
@@ -930,23 +1339,64 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
                       className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer transition-colors shadow-xs"
                     >
                       <Upload className="w-3.5 h-3.5" />
-                      <span>Importar .GLB / .JSON</span>
+                      <span>Importar .GLB / .GLTF / .OBJ / .JSON</span>
                     </button>
+                    <p className={`text-[10px] leading-snug ${mutedTextCls}`}>
+                      Arraste e solte qualquer modelo 3D direto na tela ou escolha um arquivo acima.
+                    </p>
                   </div>
 
-                  {/* Base Presets */}
+                  {/* Active Imported File Info */}
+                  {e0ImportedInfo && (
+                    <div
+                      className={`p-2 rounded-lg border space-y-1.5 ${
+                        darkBg
+                          ? 'bg-emerald-950/35 border-emerald-500/35'
+                          : 'bg-emerald-50 border-emerald-200'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300 truncate">
+                          {e0ImportedInfo.name}
+                        </span>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 shrink-0">
+                          {e0ImportedInfo.fileExt || '3D'}
+                        </span>
+                      </div>
+                      <div className={`text-[10px] font-mono ${mutedTextCls}`}>
+                        {e0ImportedInfo.vertexCount.toLocaleString('pt-BR')}v ·{' '}
+                        {e0ImportedInfo.faceCount.toLocaleString('pt-BR')} faces
+                        {e0ImportedInfo.hasTextures ? ' · Texturizado' : ' · Malha 3D'}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void engineZeroRef.current?.resetToBasePreset()}
+                        className={`w-full py-1 rounded-md border text-[10px] font-bold cursor-pointer ${subtleBtnCls}`}
+                      >
+                        Remover Importado
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Reference Base Presets */}
                   <div className="space-y-1.5">
                     <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
-                      Malha Base Anatômica
+                      Bases de Referência
                     </div>
                     <div className="grid grid-cols-5 gap-1">
                       {ENGINE0_BASE_PRESETS.map((p) => (
                         <button
                           key={p.id}
                           type="button"
-                          onClick={() => setE0BasePreset(p.id)}
+                          onClick={() => {
+                            if (e0BasePreset === p.id && e0ImportedInfo) {
+                              void engineZeroRef.current?.resetToBasePreset();
+                            } else {
+                              setE0BasePreset(p.id);
+                            }
+                          }}
                           className={`py-1 rounded-md text-[10px] font-bold border cursor-pointer transition-colors ${
-                            e0BasePreset === p.id
+                            !e0ImportedInfo && e0BasePreset === p.id
                               ? 'bg-emerald-600 text-white border-emerald-500'
                               : subtleBtnCls
                           }`}
@@ -957,101 +1407,106 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
                     </div>
                   </div>
 
-                  {/* Isolation */}
-                  <div className="space-y-1.5">
-                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
-                      Isolamento Anatômico
-                    </div>
-                    <div className="grid grid-cols-3 gap-1">
-                      {ENGINE0_ISOLATION_OPTIONS.map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => {
-                            setE0Isolation(opt.id);
-                            if (opt.id === 'head') setActiveFocus('face');
-                            else if (opt.id === 'hands') setActiveFocus('hands');
-                            else if (opt.id === 'feet') setActiveFocus('feet');
-                            else setActiveFocus('full');
-                          }}
-                          className={`py-1 rounded-md text-[10px] font-semibold border cursor-pointer transition-colors ${
-                            e0Isolation === opt.id
-                              ? 'bg-sky-600 text-white border-sky-500'
-                              : subtleBtnCls
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Face Morphs */}
-                  <div className="space-y-2 pt-2 border-t border-slate-500/15">
-                    <div className="flex items-center justify-between">
-                      <span className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
-                        Feições Faciais (Engine 0)
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setE0Morphs({ ...DEFAULT_MORPHS })}
-                        className="text-[10px] font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
-                      >
-                        Resetar
-                      </button>
-                    </div>
-                    {ENGINE0_FACE_MORPHS.map((m) => (
-                      <label key={m.key} className="block space-y-0.5">
-                        <div className="flex justify-between text-[11px] font-medium">
-                          <span>{m.label}</span>
-                          <span className="font-mono">{Math.round(e0Morphs[m.key] * 100)}%</span>
+                  {/* Base-only Isolation & Morphs (hidden when inspecting an external imported asset) */}
+                  {!e0ImportedInfo?.isExternalObject && (
+                    <>
+                      {/* Isolation */}
+                      <div className="space-y-1.5">
+                        <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                          Isolamento Anatômico
                         </div>
-                        <input
-                          type="range"
-                          min={m.min}
-                          max={m.max}
-                          step={0.01}
-                          value={e0Morphs[m.key]}
-                          onChange={(e) =>
-                            setE0Morphs((prev) => ({
-                              ...prev,
-                              [m.key]: Number(e.target.value),
-                            }))
-                          }
-                          className="w-full accent-emerald-500 cursor-pointer"
-                        />
-                      </label>
-                    ))}
-                  </div>
-
-                  {/* Body Morphs */}
-                  <div className="space-y-2 pt-2 border-t border-slate-500/15">
-                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
-                      Anatomia Corporal (Female Base)
-                    </div>
-                    {ENGINE0_BODY_MORPHS.map((m) => (
-                      <label key={m.key} className="block space-y-0.5">
-                        <div className="flex justify-between text-[11px] font-medium">
-                          <span>{m.label}</span>
-                          <span className="font-mono">{Math.round(e0Morphs[m.key] * 100)}%</span>
+                        <div className="grid grid-cols-3 gap-1">
+                          {ENGINE0_ISOLATION_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                setE0Isolation(opt.id);
+                                if (opt.id === 'head') setActiveFocus('face');
+                                else if (opt.id === 'hands') setActiveFocus('hands');
+                                else if (opt.id === 'feet') setActiveFocus('feet');
+                                else setActiveFocus('full');
+                              }}
+                              className={`py-1 rounded-md text-[10px] font-semibold border cursor-pointer transition-colors ${
+                                e0Isolation === opt.id
+                                  ? 'bg-sky-600 text-white border-sky-500'
+                                  : subtleBtnCls
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
                         </div>
-                        <input
-                          type="range"
-                          min={m.min}
-                          max={m.max}
-                          step={0.01}
-                          value={e0Morphs[m.key]}
-                          onChange={(e) =>
-                            setE0Morphs((prev) => ({
-                              ...prev,
-                              [m.key]: Number(e.target.value),
-                            }))
-                          }
-                          className="w-full accent-emerald-500 cursor-pointer"
-                        />
-                      </label>
-                    ))}
-                  </div>
+                      </div>
+
+                      {/* Face Morphs */}
+                      <div className="space-y-2 pt-2 border-t border-slate-500/15">
+                        <div className="flex items-center justify-between">
+                          <span className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                            Feições Faciais
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setE0Morphs({ ...DEFAULT_MORPHS })}
+                            className="text-[10px] font-bold text-sky-600 dark:text-sky-400 hover:underline cursor-pointer"
+                          >
+                            Resetar
+                          </button>
+                        </div>
+                        {ENGINE0_FACE_MORPHS.map((m) => (
+                          <label key={m.key} className="block space-y-0.5">
+                            <div className="flex justify-between text-[11px] font-medium">
+                              <span>{m.label}</span>
+                              <span className="font-mono">{Math.round(e0Morphs[m.key] * 100)}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={m.min}
+                              max={m.max}
+                              step={0.01}
+                              value={e0Morphs[m.key]}
+                              onChange={(e) =>
+                                setE0Morphs((prev) => ({
+                                  ...prev,
+                                  [m.key]: Number(e.target.value),
+                                }))
+                              }
+                              className="w-full accent-emerald-500 cursor-pointer"
+                            />
+                          </label>
+                        ))}
+                      </div>
+
+                      {/* Body Morphs */}
+                      <div className="space-y-2 pt-2 border-t border-slate-500/15">
+                        <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                          Anatomia Corporal (Base)
+                        </div>
+                        {ENGINE0_BODY_MORPHS.map((m) => (
+                          <label key={m.key} className="block space-y-0.5">
+                            <div className="flex justify-between text-[11px] font-medium">
+                              <span>{m.label}</span>
+                              <span className="font-mono">{Math.round(e0Morphs[m.key] * 100)}%</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={m.min}
+                              max={m.max}
+                              step={0.01}
+                              value={e0Morphs[m.key]}
+                              onChange={(e) =>
+                                setE0Morphs((prev) => ({
+                                  ...prev,
+                                  [m.key]: Number(e.target.value),
+                                }))
+                              }
+                              className="w-full accent-emerald-500 cursor-pointer"
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
 
@@ -1250,6 +1705,893 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
                 </div>
               )}
 
+              {/* TESTE VERTICAL 3:4 (896x1200) — CLOSE ROSTO + 254+ LANDMARKS + PAPEL VEGETAL 4 PAINEIS */}
+              {activeStage === 'verticalTest' && (
+                <div className="space-y-3 pt-2 border-t border-slate-500/15">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                        Landmarker Elisa V3 (896×1200)
+                      </span>
+                      <span className={`text-[10px] font-mono ${mutedTextCls}`}>
+                        {vertLandmarkFilter === 'off'
+                          ? '0 pts'
+                          : vertLandmarkFilter === 'all'
+                            ? `${
+                                vertLmCounts.faceZoom +
+                                vertLmCounts.pose1 +
+                                vertLmCounts.pose2 +
+                                vertLmCounts.pose3
+                              } pts`
+                            : `${vertLmCounts[vertLandmarkFilter]} pts`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'faceZoom' as const, label: `Rosto (${vertLmCounts.faceZoom})` },
+                          { id: 'pose1' as const, label: `Frente (${vertLmCounts.pose1})` },
+                          { id: 'pose2' as const, label: `Perfil (${vertLmCounts.pose2})` },
+                          { id: 'pose3' as const, label: `Costas (${vertLmCounts.pose3})` },
+                          { id: 'all' as const, label: 'Todos (254)' },
+                          { id: 'off' as const, label: 'Ocultar' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setVertLandmarkFilter(opt.id);
+                            if (opt.id === 'faceZoom') {
+                              setVertTracingPanel('face_zoom');
+                              handleSelectAngle('front');
+                              handleSelectFocus('face');
+                            } else if (opt.id === 'pose1') {
+                              setVertTracingPanel('pose1_front');
+                              handleSelectAngle('front');
+                              handleSelectFocus('full');
+                            } else if (opt.id === 'pose2') {
+                              setVertTracingPanel('pose2_side');
+                              handleSelectAngle('profile');
+                              handleSelectFocus('full');
+                            } else if (opt.id === 'pose3') {
+                              setVertTracingPanel('pose3_back');
+                              handleSelectAngle('back');
+                              handleSelectFocus('full');
+                            } else if (opt.id === 'all') {
+                              handleSelectFocus('full');
+                            }
+                          }}
+                          className={`py-1.5 px-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                            vertLandmarkFilter === opt.id
+                              ? opt.id === 'faceZoom'
+                                ? 'bg-amber-500 text-white border-amber-400 shadow-xs'
+                                : 'bg-sky-600 text-white border-sky-500 shadow-xs'
+                              : subtleBtnCls
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Papel Vegetal 1:1 nos 4 Paineis (Frente / Close Rosto / Perfil / Costas) */}
+                  <div className="space-y-1.5 pt-1.5 border-t border-slate-500/15">
+                    <div className="flex items-center justify-between text-[11px] font-semibold">
+                      <span>Papel Vegetal 1:1 (4 Vistas)</span>
+                      <div className="flex gap-1">
+                        {(['behind', 'overlay', 'off'] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setVertTracingMode(m)}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                              vertTracingMode === m
+                                ? 'bg-amber-500 text-white'
+                                : subtleBtnCls
+                            }`}
+                          >
+                            {m === 'behind' ? 'Atrás' : m === 'overlay' ? 'Sobre' : 'Off'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {vertTracingMode !== 'off' && (
+                      <div className="space-y-1.5">
+                        <div className="grid grid-cols-2 gap-1">
+                          {(
+                            [
+                              { id: 'pose1_front' as const, label: 'Frente 0°', ang: 'front' as const, foc: 'full' as const },
+                              { id: 'face_zoom' as const, label: 'Close Rosto', ang: 'front' as const, foc: 'face' as const },
+                              { id: 'pose2_side' as const, label: 'Perfil 90°', ang: 'profile' as const, foc: 'full' as const },
+                              { id: 'pose3_back' as const, label: 'Costas 180°', ang: 'back' as const, foc: 'full' as const },
+                            ] as const
+                          ).map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                setVertTracingPanel(p.id);
+                                handleSelectAngle(p.ang);
+                                handleSelectFocus(p.foc);
+                              }}
+                              className={`py-1 rounded text-[10px] font-bold border cursor-pointer ${
+                                vertTracingPanel === p.id
+                                  ? 'bg-sky-600 text-white border-sky-500'
+                                  : subtleBtnCls
+                              }`}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="range"
+                          min={0.15}
+                          max={0.95}
+                          step={0.05}
+                          value={vertTracingOpacity}
+                          onChange={(e) => setVertTracingOpacity(Number(e.target.value))}
+                          className="w-full accent-amber-500 cursor-pointer"
+                        />
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setVertShowRef((v) => !v)}
+                      className={`w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                        vertShowRef
+                          ? 'bg-sky-600 text-white border-sky-500'
+                          : subtleBtnCls
+                      }`}
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>{vertShowRef ? 'Folha Elisa 3:4 Visível' : 'Mostrar Folha Elisa'}</span>
+                    </button>
+                  </div>
+
+                  {/* Paleta Oficial Extraida da Folha Vertical */}
+                  <div className="space-y-1.5 pt-1.5 border-t border-slate-500/15">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Cores Capturadas da Elisa (3:4)
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {[
+                        { label: 'Cabelo Prata', hex: VERTICAL_TEST_PALETTE.hairBase },
+                        { label: 'Olho Esmeralda', hex: VERTICAL_TEST_PALETTE.irisBright },
+                        { label: 'Top Branco', hex: VERTICAL_TEST_PALETTE.topWhiteLit },
+                        { label: 'Saia Petróleo', hex: VERTICAL_TEST_PALETTE.skirtBase },
+                        { label: 'Friso Ouro', hex: VERTICAL_TEST_PALETTE.goldLit },
+                        { label: 'Botas Couro', hex: VERTICAL_TEST_PALETTE.bootBase },
+                      ].map((sw) => (
+                        <div
+                          key={sw.label}
+                          title={`${sw.label} (${sw.hex})`}
+                          className={`flex items-center gap-1.5 px-1.5 py-1 rounded border text-[10px] font-semibold ${
+                            darkBg
+                              ? 'bg-slate-900/70 border-slate-700/70 text-slate-200'
+                              : 'bg-slate-50 border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          <span
+                            className="w-3 h-3 rounded-sm shrink-0 border border-black/25"
+                            style={{ backgroundColor: sw.hex }}
+                          />
+                          <span className="truncate">{sw.label}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Renderizacao: Anime V3 vs 16-bit Pixel Art */}
+                  <div className="space-y-1.5 pt-1.5 border-t border-slate-500/15">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Renderização (Anime V3 ↔ 16-bit)
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setVertPixelArt(false)}
+                        className={`py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          !vertPixelArt
+                            ? 'bg-sky-600 text-white border-sky-500'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        Anime V3
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVertPixelArt(true)}
+                        className={`py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          vertPixelArt
+                            ? 'bg-violet-600 text-white border-violet-500'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        16-bit Pixel
+                      </button>
+                    </div>
+                    {vertPixelArt && (
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between text-[11px] font-medium">
+                          <span>Resolução 16-bit</span>
+                          <span className="font-mono">{vertPixelRes}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={80}
+                          max={220}
+                          step={8}
+                          value={vertPixelRes}
+                          onChange={(e) => setVertPixelRes(Number(e.target.value))}
+                          className="w-full accent-violet-500 cursor-pointer"
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* SORA PINTURA 3D (v1.1 SEM BALÃO <-> v1.0 COMPARAÇÃO: 6 VISTAS + DoG + DEPTH + LANDMARKER + 80 OSSOS) */}
+              {(activeStage === 'soraPintura3dV11' || activeStage === 'soraPintura3d') && (
+                <div className="space-y-3 pt-2 border-t border-slate-500/15">
+                  {/* 0. Comparador Direto A/B: Sora v1.1 (Planos + Bainha Aberta + Cel) vs Sora v1.0 (Domo) */}
+                  <div className="space-y-1.5">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Comparar Evolução (v1.1 ↔ v1.0)
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setActiveStage('soraPintura3dV11')}
+                        className={`py-1.5 px-1.5 rounded-lg border text-[10.5px] font-bold cursor-pointer transition-colors ${
+                          activeStage === 'soraPintura3dV11'
+                            ? 'bg-emerald-600 text-white border-emerald-500 shadow-xs'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        Sora v1.1 (Sem Balão)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveStage('soraPintura3d')}
+                        className={`py-1.5 px-1.5 rounded-lg border text-[10.5px] font-bold cursor-pointer transition-colors ${
+                          activeStage === 'soraPintura3d'
+                            ? 'bg-amber-500 text-white border-amber-400 shadow-xs'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        Sora v1.0 (Anterior)
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 1. Combinador Visual: Pintura Real vs Traço DoG vs Mapa Depth 3D */}
+                  <div className="space-y-1.5 pt-1.5 border-t border-slate-500/15">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Captura Combinada (Spray + DoG + Depth)
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'none' as const, label: 'Pintura Real' },
+                          { id: 'dog' as const, label: 'Traço DoG' },
+                          { id: 'depth' as const, label: 'Depth 3D' },
+                        ] as const
+                      ).map((m) => (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() => setSoraP3dSubMode(m.id)}
+                          className={`py-1.5 px-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                            soraP3dSubMode === m.id
+                              ? 'bg-indigo-600 text-white border-indigo-500 shadow-xs'
+                              : subtleBtnCls
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSoraP3dShowDoGInk((v) => !v)}
+                      className={`w-full py-1.5 px-2 rounded-lg border text-[10.5px] font-bold cursor-pointer transition-colors ${
+                        soraP3dShowDoGInk
+                          ? 'bg-amber-500 text-white border-amber-400 shadow-xs'
+                          : subtleBtnCls
+                      }`}
+                    >
+                      {soraP3dShowDoGInk
+                        ? 'Contornos DoG 3D Skinned: Ativos'
+                        : 'Contornos DoG 3D Skinned: Ocultos'}
+                    </button>
+                  </div>
+
+                  {/* 2. Landmarker Dual-Sheet (Cabeça HD + Corpo A-Pose + Outfit) */}
+                  <div className="space-y-1.5 pt-1.5 border-t border-slate-500/15">
+                    <div className="flex items-center justify-between">
+                      <span className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                        Landmarker Dual-Sheet (6 Vistas)
+                      </span>
+                      <span className={`text-[10px] font-mono ${mutedTextCls}`}>
+                        {soraP3dLandmarkFilter === 'off'
+                          ? '0 pts'
+                          : soraP3dLandmarkFilter === 'all'
+                            ? `${soraP3dLandmarkData.landmarks.length} pts`
+                            : `${soraP3dLandmarkData.counts[soraP3dLandmarkFilter]} pts`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'all' as const, label: `Todos (${soraP3dLandmarkData.landmarks.length})` },
+                          { id: 'headHD' as const, label: 'Cabeça HD' },
+                          { id: 'bodyPoseA' as const, label: 'Corpo A-Pose' },
+                          { id: 'outfit' as const, label: 'Regata/Shorts' },
+                          { id: 'off' as const, label: 'Ocultar' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setSoraP3dLandmarkFilter(opt.id);
+                            if (opt.id === 'headHD') {
+                              handleSelectAngle('front');
+                              handleSelectFocus('face');
+                            } else if (opt.id === 'bodyPoseA' || opt.id === 'outfit' || opt.id === 'all') {
+                              handleSelectAngle('front');
+                              handleSelectFocus('full');
+                            }
+                          }}
+                          className={`py-1.5 px-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                            soraP3dLandmarkFilter === opt.id
+                              ? 'bg-sky-600 text-white border-sky-500 shadow-xs'
+                              : subtleBtnCls
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 3. Papel Vegetal 6 Vistas Recortadas + Mapas DoG/Depth/HSV */}
+                  <div className="space-y-1.5 pt-1.5 border-t border-slate-500/15">
+                    <div className="flex items-center justify-between text-[11px] font-semibold">
+                      <span>Papel Vegetal (6 Recortes)</span>
+                      <div className="flex gap-1">
+                        {(['behind', 'overlay', 'off'] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setSoraP3dTracingMode(m)}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                              soraP3dTracingMode === m
+                                ? 'bg-amber-500 text-white'
+                                : subtleBtnCls
+                            }`}
+                          >
+                            {m === 'behind' ? 'Atrás' : m === 'overlay' ? 'Sobre' : 'Off'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {soraP3dTracingMode !== 'off' && (
+                      <div className="space-y-1.5">
+                        <div className="grid grid-cols-3 gap-1">
+                          {(
+                            [
+                              {
+                                id: 'cropBodyDressed' as const,
+                                label: 'Vestida 0°',
+                                ang: 'front' as const,
+                                foc: 'full' as const,
+                              },
+                              {
+                                id: 'cropBodyBald' as const,
+                                label: 'Base 0°',
+                                ang: 'front' as const,
+                                foc: 'full' as const,
+                              },
+                              {
+                                id: 'cropBodySide' as const,
+                                label: 'Lateral 90°',
+                                ang: 'profile' as const,
+                                foc: 'full' as const,
+                              },
+                              {
+                                id: 'cropHeadFront' as const,
+                                label: 'Rosto HD 0°',
+                                ang: 'front' as const,
+                                foc: 'face' as const,
+                              },
+                              {
+                                id: 'cropHeadSide' as const,
+                                label: 'Rosto HD 90°',
+                                ang: 'profile' as const,
+                                foc: 'face' as const,
+                              },
+                              {
+                                id: 'cropHeadBack' as const,
+                                label: 'Bob HD 180°',
+                                ang: 'back' as const,
+                                foc: 'face' as const,
+                              },
+                              {
+                                id: 'hsvZones' as const,
+                                label: 'Zonas HSV',
+                                ang: 'front' as const,
+                                foc: 'full' as const,
+                              },
+                              {
+                                id: 'dogPencil' as const,
+                                label: 'Mapa DoG',
+                                ang: 'front' as const,
+                                foc: 'full' as const,
+                              },
+                              {
+                                id: 'depthMap' as const,
+                                label: 'Mapa Depth',
+                                ang: 'front' as const,
+                                foc: 'full' as const,
+                              },
+                            ] as const
+                          ).map((sh) => (
+                            <button
+                              key={sh.id}
+                              type="button"
+                              onClick={() => {
+                                setSoraP3dTracingSheet(sh.id);
+                                handleSelectAngle(sh.ang);
+                                handleSelectFocus(sh.foc);
+                              }}
+                              className={`py-1 px-1 rounded text-[9.5px] font-bold border cursor-pointer truncate ${
+                                soraP3dTracingSheet === sh.id
+                                  ? 'bg-sky-600 text-white border-sky-500'
+                                  : subtleBtnCls
+                              }`}
+                            >
+                              {sh.label}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="range"
+                          min={0.15}
+                          max={0.95}
+                          step={0.05}
+                          value={soraP3dTracingOpacity}
+                          onChange={(e) => setSoraP3dTracingOpacity(Number(e.target.value))}
+                          className="w-full accent-amber-500 cursor-pointer"
+                        />
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setSoraP3dShowRefModal(true)}
+                      className={`w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${subtleBtnCls}`}
+                    >
+                      <ImageIcon className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Ver 2 Folhas Originais + Mapas</span>
+                    </button>
+                  </div>
+
+                  {/* 4. Paleta Capturada das 2 Folhas da Sora */}
+                  <div className="space-y-1.5 pt-1.5 border-t border-slate-500/15">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Cores Capturadas da Sora (6 Vistas)
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {[
+                        { label: 'Bob Roxo-Índigo', hex: SORA_P3D_PALETTE.hairBase },
+                        { label: 'Reflexo Lavanda', hex: SORA_P3D_PALETTE.hairHighlightLavender },
+                        { label: 'Íris Âmbar Ouro', hex: SORA_P3D_PALETTE.irisGoldBright },
+                        { label: 'Pele Pêssego', hex: SORA_P3D_PALETTE.skinBase },
+                        { label: 'Regata Royal', hex: SORA_P3D_PALETTE.tankTopBase },
+                        { label: 'Shorts Jeans', hex: SORA_P3D_PALETTE.shortsBase },
+                      ].map((sw) => (
+                        <div
+                          key={sw.label}
+                          title={`${sw.label} (${sw.hex})`}
+                          className={`flex items-center gap-1.5 px-1.5 py-1 rounded border text-[10px] font-semibold ${
+                            darkBg
+                              ? 'bg-slate-900/70 border-slate-700/70 text-slate-200'
+                              : 'bg-slate-50 border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          <span
+                            className="w-3 h-3 rounded-sm shrink-0 border border-black/25"
+                            style={{ backgroundColor: sw.hex }}
+                          />
+                          <span className="truncate">{sw.label}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* PRINCESA ELIANA 3D TESTE (1376×1824) — 400 PONTOS LANDMARKER (150 ROSTO + 250 CORPO/COROA) + WIREFRAME ROSTO ON + CONTORNO A LÁPIS 1:1 */}
+              {activeStage === 'eliana3dTeste' && (
+                <div className="space-y-3 pt-2 border-t border-slate-500/15">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                        Landmarker 3D Teste (400 pts)
+                      </span>
+                      <span className={`text-[10px] font-mono ${mutedTextCls}`}>
+                        {eliana3dLandmarkFilter === 'off'
+                          ? '0 pts'
+                          : eliana3dLandmarkFilter === 'all'
+                            ? `${eliana3dLandmarkerData.totalCount} pts`
+                            : `${eliana3dLmCounts[eliana3dLandmarkFilter]} pts`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(
+                        [
+                          { id: 'all' as const, label: `Todos 400 (${eliana3dLandmarkerData.totalCount})` },
+                          { id: 'faceDense' as const, label: `Rosto (${eliana3dLmCounts.faceDense})` },
+                          { id: 'pose1' as const, label: `Corpo/Coroa (${eliana3dLmCounts.pose1})` },
+                          { id: 'off' as const, label: 'Ocultar' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setEliana3dLandmarkFilter(opt.id);
+                            if (opt.id === 'faceDense') {
+                              setEliana3dTracingPanel('face_zoom');
+                              handleSelectAngle('front');
+                              handleSelectFocus('face');
+                            } else if (opt.id === 'pose1' || opt.id === 'all') {
+                              setEliana3dTracingPanel('pose1_front');
+                              handleSelectAngle('front');
+                              handleSelectFocus('full');
+                            }
+                          }}
+                          className={`py-1.5 px-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                            eliana3dLandmarkFilter === opt.id
+                              ? 'bg-sky-600 text-white border-sky-500 shadow-xs'
+                              : subtleBtnCls
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5 pt-1.5 border-t border-slate-500/15">
+                    <div className="flex items-center justify-between text-[11px] font-semibold">
+                      <span>Papel Vegetal 1:1 (1376×1824)</span>
+                      <div className="flex gap-1">
+                        {(['behind', 'overlay', 'off'] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setEliana3dTracingMode(m)}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                              eliana3dTracingMode === m
+                                ? 'bg-amber-500 text-white'
+                                : subtleBtnCls
+                            }`}
+                          >
+                            {m === 'behind' ? 'Atrás' : m === 'overlay' ? 'Sobre' : 'Off'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {eliana3dTracingMode !== 'off' && (
+                      <div className="space-y-1.5">
+                        <div className="grid grid-cols-2 gap-1">
+                          {(
+                            [
+                              { id: 'pose1_front' as const, label: 'Corpo (400 pts)', ang: 'front' as const, foc: 'full' as const },
+                              { id: 'face_zoom' as const, label: 'Rosto (150 + Wire)', ang: 'front' as const, foc: 'face' as const },
+                            ] as const
+                          ).map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                setEliana3dTracingPanel(p.id);
+                                handleSelectAngle(p.ang);
+                                handleSelectFocus(p.foc);
+                              }}
+                              className={`py-1 rounded text-[10px] font-bold border cursor-pointer ${
+                                eliana3dTracingPanel === p.id
+                                  ? 'bg-sky-600 text-white border-sky-500'
+                                  : subtleBtnCls
+                              }`}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="range"
+                          min={0.15}
+                          max={0.95}
+                          step={0.05}
+                          value={eliana3dTracingOpacity}
+                          onChange={(e) => setEliana3dTracingOpacity(Number(e.target.value))}
+                          className="w-full accent-amber-500 cursor-pointer"
+                        />
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setEliana3dShowRef((v) => !v)}
+                      className={`w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                        eliana3dShowRef
+                          ? 'bg-sky-600 text-white border-sky-500'
+                          : subtleBtnCls
+                      }`}
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>{eliana3dShowRef ? 'Referência 3D Teste Visível' : 'Mostrar Referência 3D Teste'}</span>
+                    </button>
+                  </div>
+
+                  {/* Renderizacao: Anime 3D 360° vs 16-bit Pixel Art */}
+                  <div className="space-y-1.5 pt-1.5 border-t border-slate-500/15">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Renderização (3D 360° ↔ 16-bit)
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setEliana3dPixelArt(false)}
+                        className={`py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          !eliana3dPixelArt
+                            ? 'bg-emerald-600 text-white border-emerald-500'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        3D 360° WebGL
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEliana3dPixelArt(true)}
+                        className={`py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          eliana3dPixelArt
+                            ? 'bg-violet-600 text-white border-violet-500'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        16-bit Pixel
+                      </button>
+                    </div>
+                    {eliana3dPixelArt && (
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between text-[11px] font-medium">
+                          <span>Resolução 16-bit</span>
+                          <span className="font-mono">{eliana3dPixelRes}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={80}
+                          max={240}
+                          step={8}
+                          value={eliana3dPixelRes}
+                          onChange={(e) => setEliana3dPixelRes(Number(e.target.value))}
+                          className="w-full accent-violet-500 cursor-pointer"
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* ELIANA MASTER DATASHEET (1376×768) — SOMENTE POSE 1: 400 PONTOS LANDMARKER (150 ROSTO + 250 CORPO) + WIREFRAME ROSTO ON + CONTORNO CORRIGIDO */}
+              {activeStage === 'eliana' && (
+                <div className="space-y-3 pt-2 border-t border-slate-500/15">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                        Landmarker Pose 1 (400 pts)
+                      </span>
+                      <span className={`text-[10px] font-mono ${mutedTextCls}`}>
+                        {elianaLandmarkFilter === 'off'
+                          ? '0 pts'
+                          : elianaLandmarkFilter === 'all'
+                            ? `${elianaLandmarkerData.totalCount} pts`
+                            : `${elianaLmCounts[elianaLandmarkFilter]} pts`}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {(
+                        [
+                          { id: 'all' as const, label: `Todos 400 (${elianaLandmarkerData.totalCount})` },
+                          { id: 'faceDense' as const, label: `Rosto (${elianaLmCounts.faceDense})` },
+                          { id: 'pose1' as const, label: `Corpo P1 (${elianaLmCounts.pose1})` },
+                          { id: 'off' as const, label: 'Ocultar' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            setElianaLandmarkFilter(opt.id);
+                            if (opt.id === 'faceDense') {
+                              setElianaTracingPanel('face_zoom');
+                              handleSelectAngle('front');
+                              handleSelectFocus('face');
+                            } else if (opt.id === 'pose1' || opt.id === 'all') {
+                              setElianaTracingPanel('pose1_front');
+                              handleSelectAngle('front');
+                              handleSelectFocus('full');
+                            }
+                          }}
+                          className={`py-1.5 px-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                            elianaLandmarkFilter === opt.id
+                              ? 'bg-sky-600 text-white border-sky-500 shadow-xs'
+                              : subtleBtnCls
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Papel Vegetal 1:1 Somente na Pose 1 (0°) */}
+                  <div className="space-y-1.5 pt-1.5 border-t border-slate-500/15">
+                    <div className="flex items-center justify-between text-[11px] font-semibold">
+                      <span>Papel Vegetal Pose 1 (0°)</span>
+                      <div className="flex gap-1">
+                        {(['behind', 'overlay', 'off'] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setElianaTracingMode(m)}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold cursor-pointer ${
+                              elianaTracingMode === m
+                                ? 'bg-amber-500 text-white'
+                                : subtleBtnCls
+                            }`}
+                          >
+                            {m === 'behind' ? 'Atrás' : m === 'overlay' ? 'Sobre' : 'Off'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {elianaTracingMode !== 'off' && (
+                      <div className="space-y-1.5">
+                        <div className="grid grid-cols-2 gap-1">
+                          {(
+                            [
+                              { id: 'pose1_front' as const, label: 'Pose 1 (400 pts)', ang: 'front' as const, foc: 'full' as const },
+                              { id: 'face_zoom' as const, label: 'Rosto (150 + Wire)', ang: 'front' as const, foc: 'face' as const },
+                            ] as const
+                          ).map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                setElianaTracingPanel(p.id);
+                                handleSelectAngle(p.ang);
+                                handleSelectFocus(p.foc);
+                              }}
+                              className={`py-1 rounded text-[10px] font-bold border cursor-pointer ${
+                                elianaTracingPanel === p.id
+                                  ? 'bg-sky-600 text-white border-sky-500'
+                                  : subtleBtnCls
+                              }`}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="range"
+                          min={0.15}
+                          max={0.95}
+                          step={0.05}
+                          value={elianaTracingOpacity}
+                          onChange={(e) => setElianaTracingOpacity(Number(e.target.value))}
+                          className="w-full accent-amber-500 cursor-pointer"
+                        />
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setElianaShowRef((v) => !v)}
+                      className={`w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                        elianaShowRef
+                          ? 'bg-sky-600 text-white border-sky-500'
+                          : subtleBtnCls
+                      }`}
+                    >
+                      <ImageIcon className="w-3.5 h-3.5" />
+                      <span>{elianaShowRef ? 'Master Datasheet Visível' : 'Mostrar Master Datasheet'}</span>
+                    </button>
+                  </div>
+
+                  {/* Paleta & Estilo Capturados (Casual + Vestido Real) */}
+                  <div className="space-y-1.5 pt-1.5 border-t border-slate-500/15">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Cores & Estilo Capturados (Eliana + Real)
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      {ELIANA_ROYAL_STYLE_SWATCHES.map((sw) => (
+                        <div
+                          key={sw.id}
+                          title={`${sw.label} (${sw.hex})`}
+                          className={`flex items-center gap-1.5 px-1.5 py-1 rounded border text-[10px] font-semibold ${
+                            darkBg
+                              ? 'bg-slate-900/70 border-slate-700/70 text-slate-200'
+                              : 'bg-slate-50 border-slate-200 text-slate-700'
+                          }`}
+                        >
+                          <span
+                            className="w-3 h-3 rounded-sm shrink-0 border border-black/25"
+                            style={{ backgroundColor: sw.hex }}
+                          />
+                          <span className="truncate">{sw.label}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Renderizacao: Anime V3 vs 16-bit Pixel Art */}
+                  <div className="space-y-1.5 pt-1.5 border-t border-slate-500/15">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Renderização (Anime V3 ↔ 16-bit)
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setElianaPixelArt(false)}
+                        className={`py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          !elianaPixelArt
+                            ? 'bg-sky-600 text-white border-sky-500'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        Anime V3
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setElianaPixelArt(true)}
+                        className={`py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          elianaPixelArt
+                            ? 'bg-violet-600 text-white border-violet-500'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        16-bit Pixel
+                      </button>
+                    </div>
+                    {elianaPixelArt && (
+                      <label className="block space-y-0.5">
+                        <div className="flex justify-between text-[11px] font-medium">
+                          <span>Resolução 16-bit</span>
+                          <span className="font-mono">{elianaPixelRes}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={80}
+                          max={220}
+                          step={8}
+                          value={elianaPixelRes}
+                          onChange={(e) => setElianaPixelRes(Number(e.target.value))}
+                          className="w-full accent-violet-500 cursor-pointer"
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+              )}
+
               {/* SORA / MAYA QUICK NOTE */}
               {(activeStage === 'sora' || activeStage === 'maya') && (
                 <div className="pt-2 border-t border-slate-500/15 space-y-2">
@@ -1276,139 +2618,79 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
           )}
 
           {/* ─────────────────────────────────────────────────────────────────
-              STEP 2: EXPRESSÕES & POSES (100% CONSISTENT ACROSS ALL 5 STAGES)
+              STEP 2: RIG UNIVERSAL COMPARTILHADO (SOMENTE ANDAR, FALAR E BRAÇOS)
              ───────────────────────────────────────────────────────────────── */}
           {activeStep === 'expressoes_poses' && (
             <div className="space-y-3">
-              {/* Facial Expressions */}
+              {/* 1. Movimento Corporal: Repouso vs Andar */}
               <div className="space-y-1.5">
                 <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
-                  Expressões Faciais (Boca 3D + Olhos)
+                  1. Locomoção (Andar)
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  {EXPRESSION_PRESETS.map((ex) => (
-                    <button
-                      key={ex.id}
-                      type="button"
-                      onClick={() => applyExpressionPreset(ex.id)}
-                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
-                        rig.expression === ex.id
-                          ? 'bg-amber-500 text-white border-amber-400 shadow-xs'
-                          : subtleBtnCls
-                      }`}
-                    >
-                      {ex.label}
-                    </button>
-                  ))}
+                  <button
+                    type="button"
+                    onClick={() => applyActionPreset('idle')}
+                    className={`py-2 px-2 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                      rig.action !== 'walk'
+                        ? 'bg-sky-600 text-white border-sky-500 shadow-xs'
+                        : subtleBtnCls
+                    }`}
+                  >
+                    Repouso
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyActionPreset('walk')}
+                    className={`inline-flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                      rig.action === 'walk'
+                        ? 'bg-sky-600 text-white border-sky-500 shadow-xs'
+                        : subtleBtnCls
+                    }`}
+                  >
+                    <Footprints className="w-3.5 h-3.5" />
+                    <span>Andar</span>
+                  </button>
                 </div>
               </div>
 
-              {/* Poses & Movements */}
+              {/* 2. Expressão Única de Validação: Falar (Boca 3D) */}
               <div className="space-y-1.5 pt-2 border-t border-slate-500/15">
                 <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
-                  Poses & Movimentos
+                  2. Boca 3D (Falar)
                 </div>
                 <div className="grid grid-cols-2 gap-1.5">
-                  {ACTION_PRESETS.map((act) => (
-                    <button
-                      key={act.id}
-                      type="button"
-                      onClick={() => applyActionPreset(act.id)}
-                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
-                        rig.action === act.id
-                          ? 'bg-sky-600 text-white border-sky-500 shadow-xs'
-                          : subtleBtnCls
-                      }`}
-                    >
-                      {act.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Pause + Pose Scrub Slider (just like Sora, on ALL characters!) */}
-                <div
-                  className={`mt-2 p-2 rounded-lg border space-y-2 ${
-                    darkBg
-                      ? 'bg-slate-900/70 border-slate-700/80'
-                      : 'bg-slate-50 border-slate-200'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold">Teste Manual da Pose</span>
-                    <button
-                      type="button"
-                      onClick={() => setRig((p) => ({ ...p, paused: !p.paused }))}
-                      className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
-                        rig.paused
-                          ? 'bg-amber-500 text-white'
-                          : 'bg-sky-600 text-white'
-                      }`}
-                    >
-                      {rig.paused ? (
-                        <>
-                          <Play className="w-3 h-3" />
-                          <span>Continuar</span>
-                        </>
-                      ) : (
-                        <>
-                          <Pause className="w-3 h-3" />
-                          <span>Pausar</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  <label className="block space-y-0.5">
-                    <div className="flex justify-between text-[11px] font-medium">
-                      <span>Deslizar Pose ({rig.paused ? 'Pausado' : 'Ao Vivo'})</span>
-                      <span className="font-mono">{Math.round(rig.poseScrub * 100)}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.01}
-                      value={rig.poseScrub}
-                      onChange={(e) =>
-                        setRig((p) => ({
-                          ...p,
-                          paused: true,
-                          poseScrub: Number(e.target.value),
-                        }))
-                      }
-                      className="w-full accent-indigo-500 cursor-pointer"
-                    />
-                  </label>
-
-                  <label className="block space-y-0.5">
-                    <div className="flex justify-between text-[11px] font-medium">
-                      <span>Braços (Repouso → Pose V/Y)</span>
-                      <span className="font-mono">{Math.round(rig.armPose * 100)}%</span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={1}
-                      step={0.01}
-                      value={rig.armPose}
-                      onChange={(e) =>
-                        setRig((p) => ({
-                          ...p,
-                          action: p.action === 'armsUp' ? 'idle' : p.action,
-                          armPose: Number(e.target.value),
-                        }))
-                      }
-                      className="w-full accent-indigo-500 cursor-pointer"
-                    />
-                  </label>
+                  <button
+                    type="button"
+                    onClick={() => applyExpressionPreset('serio')}
+                    className={`py-2 px-2 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                      rig.expression !== 'falando'
+                        ? 'bg-amber-500 text-white border-amber-400 shadow-xs'
+                        : subtleBtnCls
+                    }`}
+                  >
+                    Neutro
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => applyExpressionPreset('falando')}
+                    className={`inline-flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                      rig.expression === 'falando'
+                        ? 'bg-amber-500 text-white border-amber-400 shadow-xs'
+                        : subtleBtnCls
+                    }`}
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Falar (3D)</span>
+                  </button>
                 </div>
               </div>
 
-              {/* Fine Rig Sliders (Head Neck Yaw/Pitch + Face + Fingers) */}
+              {/* 3. Braços: Abaixar ou Subir */}
               <div className="space-y-2 pt-2 border-t border-slate-500/15">
                 <div className="flex items-center justify-between">
                   <span className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
-                    Pescoço, Rosto & 5 Dedos
+                    3. Braços (Abaixar ↔ Subir)
                   </span>
                   <button
                     type="button"
@@ -1419,117 +2701,89 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
                   </button>
                 </div>
 
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between text-[11px] font-medium">
-                    <span>Giro do Pescoço (Yaw)</span>
-                    <span className="font-mono">{Math.round(rig.headYaw * 36)}°</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-1}
-                    max={1}
-                    step={0.02}
-                    value={rig.headYaw}
-                    onChange={(e) => setRig((p) => ({ ...p, headYaw: Number(e.target.value) }))}
-                    className="w-full accent-amber-500 cursor-pointer"
-                  />
-                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRig((p) => ({
+                        ...p,
+                        action: p.action === 'armsUp' ? 'idle' : p.action,
+                        armPose: 0,
+                      }))
+                    }
+                    className={`py-2 px-2 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                      rig.armPose < 0.5 && rig.action !== 'armsUp'
+                        ? 'bg-indigo-600 text-white border-indigo-500 shadow-xs'
+                        : subtleBtnCls
+                    }`}
+                  >
+                    Abaixar Braços
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRig((p) => ({
+                        ...p,
+                        action: 'armsUp',
+                        armPose: 1,
+                      }))
+                    }
+                    className={`py-2 px-2 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                      rig.armPose >= 0.5 || rig.action === 'armsUp'
+                        ? 'bg-indigo-600 text-white border-indigo-500 shadow-xs'
+                        : subtleBtnCls
+                    }`}
+                  >
+                    Subir Braços
+                  </button>
+                </div>
 
                 <label className="block space-y-0.5">
                   <div className="flex justify-between text-[11px] font-medium">
-                    <span>Inclinar Cabeça (Pitch)</span>
-                    <span className="font-mono">{Math.round(rig.headPitch * 24)}°</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-1}
-                    max={1}
-                    step={0.02}
-                    value={rig.headPitch}
-                    onChange={(e) => setRig((p) => ({ ...p, headPitch: Number(e.target.value) }))}
-                    className="w-full accent-amber-500 cursor-pointer"
-                  />
-                </label>
-
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between text-[11px] font-medium">
-                    <span>Sorriso + Pálpebra Inferior</span>
-                    <span className="font-mono">{Math.round(rig.smile * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-0.4}
-                    max={1}
-                    step={0.02}
-                    value={rig.smile}
-                    onChange={(e) => setRig((p) => ({ ...p, smile: Number(e.target.value) }))}
-                    className="w-full accent-amber-500 cursor-pointer"
-                  />
-                </label>
-
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between text-[11px] font-medium">
-                    <span>Abrir Boca 3D</span>
-                    <span className="font-mono">{Math.round(rig.mouthOpen * 100)}%</span>
+                    <span>Altura dos Braços</span>
+                    <span className="font-mono">{Math.round(rig.armPose * 100)}%</span>
                   </div>
                   <input
                     type="range"
                     min={0}
                     max={1}
-                    step={0.02}
-                    value={rig.mouthOpen}
-                    onChange={(e) => setRig((p) => ({ ...p, mouthOpen: Number(e.target.value) }))}
-                    className="w-full accent-amber-500 cursor-pointer"
+                    step={0.01}
+                    value={rig.armPose}
+                    onChange={(e) =>
+                      setRig((p) => ({
+                        ...p,
+                        action: p.action === 'armsUp' ? 'idle' : p.action,
+                        armPose: Number(e.target.value),
+                      }))
+                    }
+                    className="w-full accent-indigo-500 cursor-pointer"
                   />
                 </label>
 
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between text-[11px] font-medium">
-                    <span>Piscar Olhos</span>
-                    <span className="font-mono">{Math.round(rig.blink * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    value={rig.blink}
-                    onChange={(e) => setRig((p) => ({ ...p, blink: Number(e.target.value) }))}
-                    className="w-full accent-amber-500 cursor-pointer"
-                  />
-                </label>
-
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between text-[11px] font-medium">
-                    <span>Direção do Olhar</span>
-                    <span className="font-mono">{rig.eyeGazeX.toFixed(2)}</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={-1}
-                    max={1}
-                    step={0.04}
-                    value={rig.eyeGazeX}
-                    onChange={(e) => setRig((p) => ({ ...p, eyeGazeX: Number(e.target.value) }))}
-                    className="w-full accent-amber-500 cursor-pointer"
-                  />
-                </label>
-
-                <label className="block space-y-0.5">
-                  <div className="flex justify-between text-[11px] font-medium">
-                    <span>Dobrar 5 Dedos (Punho 3D)</span>
-                    <span className="font-mono">{Math.round(rig.fingerCurl * 100)}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={1}
-                    step={0.02}
-                    value={rig.fingerCurl}
-                    onChange={(e) => setRig((p) => ({ ...p, fingerCurl: Number(e.target.value) }))}
-                    className="w-full accent-amber-500 cursor-pointer"
-                  />
-                </label>
+                <div className="flex items-center justify-between pt-1">
+                  <span className={`text-[10.5px] ${mutedTextCls}`}>
+                    Ciclo: {rig.paused ? 'Pausado' : 'Ao Vivo'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setRig((p) => ({ ...p, paused: !p.paused }))}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-bold cursor-pointer transition-colors ${
+                      rig.paused ? 'bg-amber-500 text-white' : 'bg-sky-600 text-white'
+                    }`}
+                  >
+                    {rig.paused ? (
+                      <>
+                        <Play className="w-3 h-3" />
+                        <span>Continuar</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pause className="w-3 h-3" />
+                        <span>Pausar</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
 
               {/* Sequential Footer: <- Step 1 | Step 3 -> */}
@@ -1622,8 +2876,15 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
                 </button>
               </div>
 
-              {/* ENGINE 0 HAIR & GARMENTS */}
-              {activeStage === 'engine0' && (
+              {/* IMPORTADOS HAIR & GARMENTS */}
+              {activeStage === 'engine0' && e0ImportedInfo?.isExternalObject && (
+                <div className="pt-2 border-t border-slate-500/15">
+                  <p className={`text-[11px] leading-snug ${mutedTextCls}`}>
+                    Modelo externo carregado em <strong className="font-semibold">Importados</strong>. Roupas e cabelo 2D da base permanecem ocultos para preservar o objeto original.
+                  </p>
+                </div>
+              )}
+              {activeStage === 'engine0' && !e0ImportedInfo?.isExternalObject && (
                 <div className="space-y-3 pt-2 border-t border-slate-500/15">
                   <div className="space-y-1.5">
                     <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>

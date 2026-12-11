@@ -1,11 +1,16 @@
 import type { FaceModelOption } from '../components/FaceControlsPanel';
+import type { EngineStageId } from '../components/unifiedEngineTypes';
 import type { GenshinCharacterVariant, Hollow3DFocusPreset } from './genshinCharacterSpec';
 import type { MeshQualityMode } from './types';
 import genshinFrontImg from '../assets/images/genshin_vpose_palms_back_1796605230548.jpg';
 import genshinSideImg from '../assets/images/genshin_vpose_side_1796651268247.jpg';
-import animeChar2dRefImg from '../assets/images/anime_tpose_bald_ref_1796235331769.jpg';
 import shortHairTurnaroundImg from '../assets/images/short_hair_turnaround_1796506621851.jpg';
 import charRefImg from '../assets/images/character_hair_ref_1796142065326.jpg';
+import soraDatasheetImg from '../assets/images/sora_datasheet_3views_1797003051879.jpg';
+import soraHeadsheetImg from '../assets/images/sora_hair_headsheet_3views_1797003054452.jpg';
+import basketballRefImg from '../assets/images/basketball_player_ref_sheet_1796772181539.jpg';
+import elisaVerticalImg from '../assets/images/eliana_vertical_datasheet_1796856161638.jpg';
+import elianaMasterImg from '../assets/images/eliana_master_datasheet_1796851694623.jpg';
 
 export interface SavedCharacterEntry {
   id: string;
@@ -23,6 +28,7 @@ export interface SavedCharacterEntry {
 export type CharacterEngineOrigin =
   | 'studio_base'
   | 'procedural_360'
+  | 'sdf_3d'
   | 'engine_0_3d'
   | 'pure_procedural'
   | 'pixel_art'
@@ -35,6 +41,7 @@ export type CatalogFilterId =
   | 'all'
   | 'wip'
   | 'procedural_360'
+  | 'sdf_3d'
   | 'studio_base'
   | 'mini_engines'
   | 'imported';
@@ -45,12 +52,15 @@ export type CatalogLaunchAction =
   | { kind: 'saved_entry'; entry: SavedCharacterEntry }
   | {
       kind: 'procedural_360';
+      stage?: EngineStageId;
       characterVariant?: GenshinCharacterVariant;
       presetFocus?: Hollow3DFocusPreset;
       parkHairAside?: boolean;
       parkClothesAside?: boolean;
       showLandmarks?: boolean;
     }
+  | { kind: 'procedural_v2' }
+  | { kind: 'generator_playground' }
   | { kind: 'mini_engine'; engine: '0_3d' | 'pure_procedural' | 'pixel_art' | 'v2_lab' };
 
 export interface CatalogCharacterItem {
@@ -86,7 +96,7 @@ export interface BuildCatalogContext {
 
 export function getActiveCatalogItemId(ctx: BuildCatalogContext): string | null {
   if (ctx.isAnime2dOpen) {
-    return 'anime_casual_pose_v_360';
+    return 'pintura_sora_3d_v1_1';
   }
   if (ctx.activeSavedId) return `saved_${ctx.activeSavedId}`;
   if (ctx.activeFaceModel === 'lowpoly_face') return 'studio_lowpoly_face';
@@ -105,32 +115,249 @@ export function buildUnifiedCharacterCatalog(
 ): CatalogCharacterItem[] {
   const items: CatalogCharacterItem[] = [
     {
-      id: 'anime_casual_pose_v_360',
-      name: 'Anime Casual · Pose V (Ref.)',
-      originLabel: 'Gerada de 3 Vistas (0° / 90° / 180°)',
+      id: 'sdf_sora_v1_baseline',
+      name: 'Sora v1 Anime · 1ª Criação SDF',
+      originLabel: 'Baseline Oficial SDF 3D (docs/15)',
+      engineId: 'sdf_3d',
+      engineLabel: 'Engine SDF 3D',
+      status: 'ready',
+      statusLabel: 'Legacy ≤ V2 · 1ª Criação SDF (Superar)',
+      customizableInShowroom: false,
+      polyStats: 'SDF PCHIP Contínua + Decimação QEM · 360°',
+      previewImg: soraDatasheetImg,
+      fallbackTag: 'SDF',
+      howItWasMade:
+        'Primeira criação aprovada da Engine SDF 3D clássica contínua sem emenda: esqueleto anatômico em curvas PCHIP C¹, união suave SDF e decimação QEM 2-manifold estanque. Toda nova criação SDF deve superar esta referência.',
+      stepsSummary: [
+        'Folhas de referência 3-vistas de corpo e cabeça (docs/15).',
+        'Órbitas oculares côncavas reais + globos oculares 3D e 5 dedos individuais.',
+        'Rig universal: Andar, Falar e Abaixar/Subir Braços.',
+      ],
+      actionLabel: 'Abrir na Engine SDF 3D',
+      launchAction: {
+        kind: 'procedural_360',
+        stage: 'sora',
+      },
+    },
+    {
+      id: 'pintura_sora_3d_v1_1',
+      name: 'Sora v1.1 · Pintura 3D (True 3D · Zero Monster Mash)',
+      originLabel: 'Escultura True 3D Multi-Planos · Zero Extrusão 2D + Cabeça HD + Cel-Painterly',
       engineId: 'procedural_360',
-      engineLabel: '3D Procedural 360°',
+      engineLabel: 'PipelinePintura3D',
+      status: 'ready',
+      statusLabel: 'Pintura 3D · Recente #1 (v1.1 Zero Monster Mash)',
+      customizableInShowroom: false,
+      polyStats: 'True 3D Multi-Planos + Remesh PN-Hermite + Roupa 360° + Mechas 3D · 80 Ossos',
+      previewImg: soraHeadsheetImg,
+      fallbackTag: 'V1.1',
+      howItWasMade:
+        'Sora v1.1 no PipelinePintura3D com remoção total de Monster Mash (zero recorte/extrusão 2D frente/costas): corpo esculpido em múltiplos planos 3D reais com paredes laterais em Z, cavidade axilar/glenóide 3D, 10 dedos 3D individuais, pés 3D projetados em +Z com arco plantar e 10 dedos, regata cropped e shorts jeans 360° com bainhas/punhos abertos e cabelo bob com touca + forro + mechas volumétricas 3D.',
+      stepsSummary: [
+        'Escultura True 3D multi-planos + remesh PN-Hermite Botsch-Kobbelt (zero Monster Mash).',
+        'Pés 3D reais em +Z no chão Y=0, mãos 3D com 10 dedos e roupas 360° com bainhas abertas.',
+        'Cabelo bob com touca 3D, forro escuro e 22 mechas volumétricas em losango/lâmina.',
+      ],
+      actionLabel: 'Abrir Sora v1.1 (True 3D)',
+      launchAction: {
+        kind: 'procedural_360',
+        stage: 'soraPintura3dV11',
+      },
+    },
+    {
+      id: 'pintura_sora_3d_6views',
+      name: 'Sora v1.0 · Pintura 3D (Comparação Domo v1.0)',
+      originLabel: 'Versão Anterior Mantida p/ Comparação (Domo + PBR Suave)',
+      engineId: 'procedural_360',
+      engineLabel: 'PipelinePintura3D',
+      status: 'ready',
+      statusLabel: 'Pintura 3D · Recente #2 (v1.0 Comparar)',
+      customizableInShowroom: false,
+      polyStats: '6 Recortes + Cabeça HD 3.4× + DoG 3D + Depth · 80 Ossos',
+      previewImg: soraHeadsheetImg,
+      fallbackTag: 'V1.0',
+      howItWasMade:
+        'Primeira versão da Sora no PipelinePintura3D mantida intacta para comparação direta lado a lado com a Sora v1.1.',
+      stepsSummary: [
+        'Mantida intacta para comparar com a Sora v1.1.',
+        '6 recortes ortográficos alinhados + rig universal de 80 ossos.',
+      ],
+      actionLabel: 'Abrir Sora v1.0 (Comparar)',
+      launchAction: {
+        kind: 'procedural_360',
+        stage: 'soraPintura3d',
+      },
+    },
+    {
+      id: 'pintura_eliana_3d_teste',
+      name: 'Eliana 3D Teste',
+      originLabel: 'Última Geração · Pintura 3D Guiada por Imagem',
+      engineId: 'procedural_360',
+      engineLabel: 'PipelinePintura3D',
+      status: 'ready',
+      statusLabel: 'Legacy ≤ V2 · Pintura 3D (Recente #3)',
+      customizableInShowroom: false,
+      polyStats: 'DoG + Depth + Pincel 3D · 80 Ossos',
+      previewImg: elianaMasterImg,
+      fallbackTag: 'ELI',
+      howItWasMade:
+        'Gerada pela engine de Pintura Procedural guiada por imagem combinando extração DoG, relevo Depth e esqueleto universal de 80 ossos.',
+      stepsSummary: [
+        'Acesso rápido entre os 3 últimos personagens da Pintura 3D.',
+        'Rig universal ativo (Andar, Falar e Abaixar/Subir Braços).',
+      ],
+      actionLabel: 'Abrir no PipelinePintura3D',
+      launchAction: {
+        kind: 'procedural_360',
+        stage: 'eliana3dTeste',
+      },
+    },
+    {
+      id: 'pintura_elisa_3_4',
+      name: 'Elisa (3:4)',
+      originLabel: 'Última Geração · Folha Vertical 3:4',
+      engineId: 'procedural_360',
+      engineLabel: 'PipelinePintura3D',
+      status: 'ready',
+      statusLabel: 'Legacy ≤ V2 · Na Gaveta',
+      customizableInShowroom: false,
+      polyStats: 'Pintura 3D + Landmarker + Depth',
+      previewImg: elisaVerticalImg,
+      fallbackTag: '3:4',
+      howItWasMade:
+        'Antigo Teste Vertical 3:4 renomeado para Elisa: reconstruída por pintura 3D fiel à folha vertical de referência.',
+      stepsSummary: [
+        'Acessível na Gaveta Legacy do PipelinePintura3D.',
+        'Documentada junto ao PipelinePintura3D (docs/10).',
+      ],
+      actionLabel: 'Abrir da Gaveta (PipelinePintura3D)',
+      launchAction: {
+        kind: 'procedural_360',
+        stage: 'verticalTest',
+      },
+    },
+    {
+      id: 'pintura_lebrom_v3',
+      name: 'Lebrom V3 (Basquete)',
+      originLabel: 'Prova Oficial Pintura 3D · 4 Vistas (docs/15)',
+      engineId: 'procedural_360',
+      engineLabel: 'PipelinePintura3D',
+      status: 'ready',
+      statusLabel: 'Legacy ≤ V2 · Na Gaveta (Prova Pintura 3D)',
+      customizableInShowroom: false,
+      polyStats: 'Pintura Vetorial 4 Vistas · Regata #23 + Bola',
+      previewImg: basketballRefImg,
+      fallbackTag: '#23',
+      howItWasMade:
+        'Antigo Basquete renomeado para Lebrom V3: prova visual do PipelinePintura3D a partir da folha de 4 vistas com proporção atlética, cabelo black power cacheado e uniforme #23.',
+      stepsSummary: [
+        'Prova visual comparativa V1 → V2 → V3 registrada em docs/15.',
+        'Acessível na Gaveta Legacy do PipelinePintura3D.',
+      ],
+      actionLabel: 'Abrir da Gaveta (PipelinePintura3D)',
+      launchAction: {
+        kind: 'procedural_360',
+        stage: 'basketball',
+      },
+    },
+    {
+      id: 'anime_casual_pose_v_360',
+      name: 'Índigo 360° · Pose V',
+      originLabel: 'Prova Oficial Pintura 3D · 3 Vistas (docs/15)',
+      engineId: 'procedural_360',
+      engineLabel: 'PipelinePintura3D',
       status: 'wip',
-      statusLabel: 'Inacabado · Referência',
+      statusLabel: 'Legacy ≤ V2 · Na Gaveta (Prova Pintura 3D)',
       customizableInShowroom: false,
       polyStats: 'Malha automática por curvas · 360°',
       previewImg: genshinFrontImg,
       fallbackTag: '360°',
       todoNote:
-        'Cabelo a fazer / finalizar acabamento: usar esta versão atual como molde e referência de base e roupa ajustável; falta refinar volume lateral e encaixe definitivo do cabelo.',
+        'Guardada na Gaveta Legacy: prova fundadora do PipelinePintura3D ("Pintura Antes da Malha") documentada com imagens de referência em docs/15.',
       howItWasMade:
-        'Construída no fluxo "Pintura Antes da Malha": em vez de esculpir tubos ou puxar malha pronta, as curvas da pintura 2D definem a forma e geram a malha automaticamente para sustentar o visual final.',
+        'Construída no fluxo "Pintura Antes da Malha": as curvas da pintura 2D definem a forma e geram a malha triangulada sem T-junctions.',
       stepsSummary: [
-        '3 vistas ortográficas de referência (Frente 0°, Lateral 90°, Costas 180°) geradas em Pose V.',
-        'Passes vetoriais 2D (base, sombra cel, traço interno, contorno) triangulados com THREE.ShapeUtils.triangulateShape sem T-junctions.',
-        'Projeção volumétrica C² contínua e módulos 3D articulados: cabeça + olhos/boca (92 landmarks), peruca 360°, regata/shorts, mãos 5 dedos e pés.',
+        '3 vistas ortográficas de referência (Frente 0°, Lateral 90°, Costas 180°) em Pose V.',
+        'Passes vetoriais 2D triangulados com THREE.ShapeUtils.triangulateShape.',
+        'Módulos 3D articulados (92 landmarks faciais, mãos 5 dedos e pés).',
       ],
-      actionLabel: 'Abrir no 3D Procedural 360°',
+      actionLabel: 'Abrir da Gaveta (PipelinePintura3D)',
       secondaryHairActionLabel: 'Abrir p/ Fazer Cabelo',
       launchAction: {
         kind: 'procedural_360',
+        stage: 'indigo',
         characterVariant: 'blue_genshin',
         presetFocus: 'full',
+      },
+    },
+    {
+      id: 'pintura_maya_v1_legacy',
+      name: 'Maya v1 Procedural',
+      originLabel: 'Silhueta Contínua + Delaunay Lawson + Guache',
+      engineId: 'procedural_360',
+      engineLabel: 'PipelinePintura3D',
+      status: 'study',
+      statusLabel: 'Legacy ≤ V2 · Na Gaveta',
+      customizableInShowroom: false,
+      polyStats: 'Triangulação Delaunay Borda Travada · 360°',
+      previewImg: null,
+      fallbackTag: 'MAYA',
+      howItWasMade:
+        'Pintura a óleo/guache com silhueta anatômica contínua e triangulação isotrópica Delaunay sem anéis nem tubos.',
+      stepsSummary: [
+        'Guardada na Gaveta Legacy do PipelinePintura3D.',
+        'Jaqueta fechada 360°, cabelo ruivo e coturnos projetados.',
+      ],
+      actionLabel: 'Abrir da Gaveta (Maya)',
+      launchAction: {
+        kind: 'procedural_360',
+        stage: 'maya',
+      },
+    },
+    {
+      id: 'pintura_eliana_princesa_v3_legacy',
+      name: 'Eliana Princesa V3',
+      originLabel: 'Versão Anterior V3 · Gaveta Legacy',
+      engineId: 'procedural_360',
+      engineLabel: 'PipelinePintura3D',
+      status: 'study',
+      statusLabel: 'Legacy ≤ V2 · Na Gaveta',
+      customizableInShowroom: false,
+      polyStats: 'Pintura 3D V3 · 360°',
+      previewImg: elianaMasterImg,
+      fallbackTag: 'V3',
+      howItWasMade:
+        'Versão anterior da Princesa Eliana arquivada na Gaveta Legacy após entrada da Eliana 3D Teste.',
+      stepsSummary: [
+        'Acessível pela Gaveta da Engine ou por este catálogo.',
+      ],
+      actionLabel: 'Abrir da Gaveta (Eliana V3)',
+      launchAction: {
+        kind: 'procedural_360',
+        stage: 'eliana',
+      },
+    },
+    {
+      id: 'legacy_procedural_v2_lab',
+      name: 'Procedural V2 (Sora · Eliana V1 · Índigo)',
+      originLabel: 'Marco Congelado Legacy ≤ Procedural V2',
+      engineId: 'v2_lab',
+      engineLabel: 'Gerador / Procedural V2 · Legacy',
+      status: 'study',
+      statusLabel: 'Legacy ≤ Procedural V2',
+      customizableInShowroom: false,
+      polyStats: 'DoG + Depth + Lápis 3D · 80 Ossos Universal',
+      previewImg: soraDatasheetImg,
+      fallbackTag: 'PV2',
+      howItWasMade:
+        'Palco experimental até Procedural V2 congelado como Legacy, contendo os 3 presets rápidos e o rig universal (Subir/Abaixar Braços, Andar e Falar).',
+      stepsSummary: [
+        'Usa o código oficial compartilhado de rig de 80 ossos.',
+        'Controles reduzidos para Andar, Falar e Abaixar/Subir Braços.',
+      ],
+      actionLabel: 'Abrir Procedural V2 (Legacy)',
+      launchAction: {
+        kind: 'procedural_v2',
       },
     },
     {
@@ -359,14 +586,14 @@ export function filterCatalogItems(
   return items.filter((item) => {
     if (filter === 'wip' && item.status !== 'wip') return false;
     if (filter === 'procedural_360' && item.engineId !== 'procedural_360') return false;
+    if (filter === 'sdf_3d' && item.engineId !== 'sdf_3d') return false;
     if (filter === 'studio_base' && item.engineId !== 'studio_base') return false;
     if (
       filter === 'mini_engines' &&
       item.engineId !== 'engine_0_3d' &&
       item.engineId !== 'pure_procedural' &&
       item.engineId !== 'pixel_art' &&
-      item.engineId !== 'v2_lab' &&
-      item.engineId !== 'procedural_360'
+      item.engineId !== 'v2_lab'
     ) {
       return false;
     }

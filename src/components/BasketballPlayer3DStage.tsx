@@ -1390,7 +1390,7 @@ export const BasketballPlayer3DStage: React.FC<BasketballPlayer3DStageProps> = (
           <div className="w-full h-56 overflow-hidden bg-[#ece8df]">
             <img
               src={basketballRefSheetUrl}
-              alt="Referência Jogador de Basquete"
+              alt="Referência Lebrom"
               className="w-full h-full object-cover"
               style={{
                 objectPosition: refCropFront ? 'left center' : 'center center',
@@ -1417,7 +1417,7 @@ export const BasketballPlayer3DStage: React.FC<BasketballPlayer3DStageProps> = (
             <div className="flex items-center justify-between pb-3 mb-3 border-b border-slate-500/20">
               <div>
                 <h3 className="text-sm font-bold">
-                  Evolução Real do Jogador de Basquete — V1 (SDF) → V2 (Esculpido) → V3 (Pintado em Curvas)
+                  Evolução Real do Lebrom — V1 (SDF) → V2 (Esculpido) → V3 (Pintado em Curvas)
                 </h3>
                 <p className="text-xs opacity-70">
                   Comparativo salvo para referência do motor procedural 360°

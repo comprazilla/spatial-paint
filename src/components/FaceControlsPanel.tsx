@@ -61,12 +61,8 @@ const EXPRESSION_BUTTONS: Array<{
   id: Exclude<FaceExpressionId, 'personalizada'>;
   label: string;
 }> = [
-  { id: 'neutra', label: 'Sério / Neutra' },
-  { id: 'sorriso', label: 'Sorrir' },
-  { id: 'falando', label: 'Falando' },
-  { id: 'alegre', label: 'Alegre' },
-  { id: 'foco', label: 'Foco' },
-  { id: 'surpresa', label: 'Surpresa' },
+  { id: 'neutra', label: 'Neutro' },
+  { id: 'falando', label: 'Falar' },
 ];
 
 export function FaceControlsPanel({

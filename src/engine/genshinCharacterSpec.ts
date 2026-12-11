@@ -12,7 +12,7 @@ export interface CharacterVariantOption {
 export const GENSHIN_VARIANT_OPTIONS: CharacterVariantOption[] = [
   {
     id: 'blue_genshin',
-    label: '💙 Índigo Casual (Genshin Ref.)',
+    label: '💙 Índigo Casual (PipelinePintura3D)',
     shortLabel: '💙 Índigo',
     themeColor: '#2563eb',
     badge: 'Original',

@@ -1,22 +1,25 @@
+"O método oficial é Pintura 3D / Projeção guiada pela imagem. É PROIBIDO trocar por gaiola Catmull-Clark ou priorizar topologia limpa em cima da fidelidade visual."
+
 # AGENTS.md — Female Base Studio V2 (Regras, Arquitetura e Skills)
 
 Este repositório contém o **Female Base Studio V2**, um estúdio interativo 3D/2D estilizado (inspiração *Arcane / Fortiche* e ilustração 2D com contorno) baseado em uma malha anatômica estrutural real (`Arcane-Base-V2-RealMesh`, 1.650 vértices espelhados na base, refinada com subdivisão seletiva sem T-junctions e retopologia híbrida Quads + Triângulos).
 
-> **PASSO 1 OBRIGATÓRIO (ANTES DE ESCREVER QUALQUER CÓDIGO DE PERSONAGEM OU MALHA):**
-> 0. **PRIMEIRA AÇÃO OBRIGATÓRIA:** Ler e executar `node scripts/verify-no-burla.mjs` **ANTES** de criar ou alterar qualquer arquivo de geometria.
->    - O `verify-no-burla.mjs` varre **automaticamente** TODOS os arquivos novos em `src/engine/` e `*Stage.tsx` / `*Viewport.tsx`, com **trava estrutural** que bloqueia (mesmo se a função for renomeada!): anéis/tubos trigonométricos empilhados (`2*PI` + `sin`/`cos` em grade linha-a-linha), cabeça/corpo em grade polar UV-Sphere (`phi`/`theta`), balão inflado de recorte 2D (`sqrt(1 - u*u)`), primitivas prontas e reuso da malha `1650v`.
->    - **TRAVA PÓS-CONSTRUÇÃO (NUNCA MOSTRAR VIOLAÇÃO AO USUÁRIO):** Depois de gerar, executar obrigatoriamente `node scripts/verify-no-burla.mjs` e checar a topologia/wireframe. Se disparar qualquer bloqueio ou aparecer tubo/anel empilhado/grade esférica, **ABORTAR E DESCARTAR imediatamente — NUNCA mostrar esse resultado ao usuário.**
+> **PASSO 0 ÚNICO OBRIGATÓRIO (LER EM TODO PROCESSO ANTES DE INICIAR):**
+> Ler **`docs/00_REGRA_UNICA_ANTI_BURLA_E_ENGINES.md`** + executar `node scripts/verify-no-burla.mjs` **ANTES e DEPOIS** de criar ou alterar qualquer geometria.
+> - **Resumo Único Anti-Burla (Vale Para Todas as Engines):** 100% 3D procedural real 360° no Three.js. **PROIBIDO:** primitivas prontas (`Sphere/Cylinder/Cone/Capsule`), anéis/tubos trigonométricos empilhados (`2*PI + sin/cos`), cabeça/corpo UV-Sphere (`phi/theta`), recorte 2D inflado como balão (`sqrt(1 - u*u)` / *billboard* 2.5D) e reuso escondido da malha `1650v`. Se `verify-no-burla.mjs` acusar violação, **abortar e descartar imediatamente — nunca exibir ao usuário**.
+> - **Cada Engine Evolui Sozinha (Não Misturar Processos):**
+>   1. **Pintura Procedural (`PipelinePintura3D` — `docs/10`)**: guiada por imagem de referência (1, 2 ou 3 poses, com/sem outfit, humano ou animal/gato) buscando máxima fidelidade à imagem com pincéis variados + Landmarker, DoG, Depth ou os 3 juntos.
+>   2. **Engine SDF 3D (`docs/11`)**: construção clássica 3D contínua (com ou sem imagem, mais genérica/estrutural sem emenda; toda nova criação deve superar a 1ª criação **Sora v1 Anime** — provas em `docs/15`).
+>   3. **Gerador de Personagem (`docs/12`)**: engine genérica que fornece o **código universal de Rig (80 ossos)** compartilhado entre as engines (mudando apenas a UI).
+>   4. **Importados**: recebe malhas, personagens completos ou objetos externos (`.GLB/.GLTF/.OBJ/.JSON`).
+> - **O Que É Universal / Compartilhado:** Pincéis, DoG, Depth, Landmarker, materiais/assets, Outfit contextual (`docs/13`), Construtor de Cabelo contextual (`docs/14`) e **Rig/Expressão Universal enxuto em todas as engines: apenas `Andar`, `Falar` e `Abaixar / Subir os Braços`**. Tudo gerado até a **Procedural V2** permanece arquivado como **`Legacy (≤ Procedural V2)`**.
 >
-> **LEITURA OBRIGATÓRIA ANTES DE ALTERAR QUALQUER CÓDIGO:**
-> 1. `docs/01_MESH_CONSTRUCTION_AND_ANATOMY_RULES.md` — **Regras inegociáveis de modelagem/polígonos** (base mínima de qualidade atual, proibição de tubos/cilindros repetidos e atalhos com esferas/bolas, encaixe anatômico real de polígonos).
-> 2. `docs/02_HYBRID_RENDERING_AND_HAIR_2D_SKILL.md` — **Pipeline Híbrido WebGL + Canvas 2D + Engine de Cabelo 2D (`StudioHair2D`)**.
-> 3. `docs/03_UI_HONEYCOMB_AND_ISOLATION_SPEC.md` — **Interface Espacial em Colméia (`HoneycombNav`), Isolamento Anatômico e Regras de Design**.
-> 4. `docs/04_GAMEPLAN_E_PROXIMOS_PASSOS.md` — **Plano exato já aprovado pelo usuário para continuar imediatamente**.
-> 5. `docs/05_MALHA_GERADA_E_PROIBICAO_DE_BURLA.md` — **PROIBIÇÃO EXPLÍCITA (10ª VIOLAÇÃO REGISTRADA): Proibido usar cones, círculos/anéis empilhados (`drawSpatialAnatomicalRing`), tubos ou emendar a malha pronta `1650v`**.
-> 6. `docs/06_PIPELINE_SPATIAL_PAINT_E_RIGGING_RASCUNHO.md` — **Rascunho Técnico — Pipeline Spatial Paint 3D, Malha de Rosto, Juntas e Rigging**.
-> 7. `docs/07_PERSONAGEM_ANIME_CASUAL_3D_COMO_FAZER.md` — **Personagem de Anime Casual 3D: Como Fazer (Pintura antes da malha, ferramentas, prompts, landmarker e conflitos/correções)**.
-> 8. `docs/08_11A_VIOLACAO_MAYA_PROCEDURAL_360_PROIBIDO.md` — **PROIBIÇÃO EXPLÍCITA (11ª VIOLAÇÃO REGISTRADA — MAYA PROCEDURAL 360°): Pedido literal do usuário, prompt exato da Maya, como o agente burlou via arquivo novo + renomeação de anéis (`bridgeGrid`/`sin`/`cos`) + regra colocada por último em vez de Passo 1**.
-> 9. `docs/09_MAYA_V1_PROCEDURAL_PROCESSO_3D.md` — **Maya v1 Procedural: Documentação completa do processo (silhueta contínua + Lawson Delaunay → pintura volumétrica → 3D 360° estanque sem anéis/tubos/bolas, correções visuais e limitações conhecidas para a v2)**.
+> **DOCUMENTAÇÃO DE APOIO POR CONTEXTO (LER CONFORME A ENGINE ATIVA):**
+> - `docs/00_REGRA_UNICA_ANTI_BURLA_E_ENGINES.md` — **Regra Única Anti-Burla, Isolamento das Engines, Rig Universal e Marco Legacy**.
+> - `docs/10_ENGINE_DE_PINTURA_3D.md` · `docs/11_ENGINE_SDF_3D_SORA_APROVADA.md` · `docs/12_GERADOR_DE_PERSONAGEM_GENERICO.md`
+> - `docs/13_OUTFIT_REGATA_E_SHORTS.md` (Roupa contextual) · `docs/14_CONSTRUTOR_DE_CABELO_AFRO.md` (Cabelo contextual)
+> - `docs/15_PROVAS_E_REFERENCIAS_SDF_E_PINTURA_3D.md` — **Provas Visuais & Imagens de Referência (Sora no SDF; Índigo e Lebrom na Pintura Procedural)**.
+> - Histórico técnico detalhado (Legacy): `docs/01` a `docs/09`.
 
 
 

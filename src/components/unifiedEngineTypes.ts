@@ -1,4 +1,14 @@
-export type EngineStageId = 'basketball' | 'sora' | 'maya' | 'indigo' | 'engine0';
+export type EngineStageId =
+  | 'soraPintura3dV11'
+  | 'soraPintura3d'
+  | 'verticalTest'
+  | 'eliana'
+  | 'eliana3dTeste'
+  | 'basketball'
+  | 'sora'
+  | 'maya'
+  | 'indigo'
+  | 'engine0';
 
 export type EngineWorkflowStep = 'construcao' | 'expressoes_poses' | 'cabelo_outfit';
 

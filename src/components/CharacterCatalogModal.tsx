@@ -30,9 +30,10 @@ export interface CharacterCatalogModalProps {
 
 const FILTER_TABS: Array<{ id: CatalogFilterId; label: string }> = [
   { id: 'all', label: 'Todos' },
-  { id: 'wip', label: 'Inacabados / Ref.' },
-  { id: 'procedural_360', label: '3D Procedural 360°' },
+  { id: 'procedural_360', label: 'Pintura 3D' },
+  { id: 'sdf_3d', label: 'Engine SDF 3D' },
   { id: 'studio_base', label: 'Showroom Base' },
+  { id: 'wip', label: 'Inacabados / Ref.' },
   { id: 'mini_engines', label: 'Mini Engines' },
   { id: 'imported', label: 'Importados / Salvos' },
 ];
@@ -74,14 +75,14 @@ export const CharacterCatalogModal: React.FC<CharacterCatalogModalProps> = ({
       all: items.length,
       wip: items.filter((i) => i.status === 'wip').length,
       procedural_360: items.filter((i) => i.engineId === 'procedural_360').length,
+      sdf_3d: items.filter((i) => i.engineId === 'sdf_3d').length,
       studio_base: items.filter((i) => i.engineId === 'studio_base').length,
       mini_engines: items.filter(
         (i) =>
           i.engineId === 'engine_0_3d' ||
           i.engineId === 'pure_procedural' ||
           i.engineId === 'pixel_art' ||
-          i.engineId === 'v2_lab' ||
-          i.engineId === 'procedural_360'
+          i.engineId === 'v2_lab'
       ).length,
       imported: items.filter((i) => i.engineId === 'imported' || Boolean(i.savedEntry)).length,
     };
@@ -118,10 +119,10 @@ export const CharacterCatalogModal: React.FC<CharacterCatalogModalProps> = ({
         >
           <div>
             <h2 className="text-base sm:text-lg font-bold tracking-tight">
-              Catálogo de Personagens e Origens
+              Gaveta & Catálogo de Personagens (Legacy ≤ Procedural V2)
             </h2>
             <p className="text-xs opacity-75 mt-0.5">
-              Veja onde cada personagem foi construída, o que falta finalizar e clique para abrir direto no estúdio correspondente.
+              Todas as criações até Procedural V2 estão arquivadas como Legacy por engine (PipelinePintura3D, Engine SDF 3D, Gerador e Showroom Base).
             </p>
           </div>
 

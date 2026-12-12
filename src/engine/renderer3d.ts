@@ -4536,6 +4536,7 @@ export class StudioRenderer3D {
 
     this.envRT?.dispose();
     this.renderer.dispose();
+    this.renderer.forceContextLoss();
     if (this.domElement.parentNode) {
       this.domElement.parentNode.removeChild(this.domElement);
     }

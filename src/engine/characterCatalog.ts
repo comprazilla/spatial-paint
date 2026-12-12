@@ -11,6 +11,7 @@ import soraHeadsheetImg from '../assets/images/sora_hair_headsheet_3views_179700
 import basketballRefImg from '../assets/images/basketball_player_ref_sheet_1796772181539.jpg';
 import elisaVerticalImg from '../assets/images/eliana_vertical_datasheet_1796856161638.jpg';
 import elianaMasterImg from '../assets/images/eliana_master_datasheet_1796851694623.jpg';
+import ruiva3dImg from '../assets/images/teste eliana 3d careca.webp';
 
 export interface SavedCharacterEntry {
   id: string;
@@ -96,7 +97,7 @@ export interface BuildCatalogContext {
 
 export function getActiveCatalogItemId(ctx: BuildCatalogContext): string | null {
   if (ctx.isAnime2dOpen) {
-    return 'pintura_sora_3d_v1_1';
+    return 'pintura_sora_3d_v1_3';
   }
   if (ctx.activeSavedId) return `saved_${ctx.activeSavedId}`;
   if (ctx.activeFaceModel === 'lowpoly_face') return 'studio_lowpoly_face';
@@ -140,13 +141,137 @@ export function buildUnifiedCharacterCatalog(
       },
     },
     {
+      id: 'pintura_sora_3d_v1_3',
+      name: 'Sora v1.3 · Gaiola Dual-Pose (Frontal 0° × Perfil 90° Careca)',
+      originLabel: 'Nova Versão Independente · Gaiola Multi-Planos + Remesh PN-Hermite (Painel 1 × Painel 2)',
+      engineId: 'procedural_360',
+      engineLabel: 'PipelinePintura3D',
+      status: 'ready',
+      statusLabel: 'Pintura 3D · Recente #1 (Sora v1.3 Gaiola Dual-Pose)',
+      customizableInShowroom: false,
+      polyStats: '18.608v · 29.414 tri · Base Careca Sem Roupa (0v) · Pescoço Soldado · 80 Ossos',
+      previewImg: soraDatasheetImg,
+      fallbackTag: 'V1.3',
+      howItWasMade:
+        'Nova versão independente construída com gaiola anatômica de facetas multi-planos + remesh PN-Hermite Botsch-Kobbelt calibrada 1:1 tanto na pose frontal careca (Painel 1, 0°) quanto no perfil vertical esquerdo real (Painel 2, 90°) de sora_datasheet_3views, mantendo cabelo e roupa ausentes (0v) para validar proporção, crânio, rosto côncavo, mãos de 5 dedos, pés em Y=0 e rig universal.',
+      stepsSummary: [
+        'Medição direta 1:1 frente (Painel 1) × perfil esquerdo vertical 90° (Painel 2) sem cópia da v1.2/v3.',
+        'Gaiola multi-planos de cabeça (0 não-manifold) soldada ao pescoço (gap 0.0000 mm) e corpo completo com 10 dedos.',
+        'Sem roupa e sem cabelo (camadas vazias 0v) + Rig Universal de 80 ossos.',
+      ],
+      actionLabel: 'Abrir Sora v1.3 (Gaiola Dual-Pose)',
+      launchAction: {
+        kind: 'procedural_360',
+        stage: 'soraPintura3dV13',
+      },
+    },
+    {
+      id: 'pintura_sora_3d_v3',
+      name: 'Sora v3 · Teste Frontal 0° × Perfil 90° + Recorte Simples',
+      originLabel: 'Nova Versão Independente · Cruzamento Direto Painel 1 × Painel 2 + Recorte Pintado Painel 3',
+      engineId: 'procedural_360',
+      engineLabel: 'PipelinePintura3D',
+      status: 'ready',
+      statusLabel: 'Pintura 3D · Recente #1 (Sora v3 Frontal×Perfil)',
+      customizableInShowroom: false,
+      polyStats: 'Base Careca Frontal×Perfil 90° Real (173 faixas Y) + Recorte Simples Cabelo/Roupa · 80 Ossos',
+      previewImg: soraDatasheetImg,
+      fallbackTag: 'V3',
+      howItWasMade:
+        'Nova versão isolada testando o cruzamento direto da pose frontal careca (Painel 1) com o perfil vertical 90° real medido a cada 10 mm (Painel 2) de sora_datasheet_3views, mantendo cabelo e outfit como recorte simples pintado por cima (Painel 3) sem mexer na Sora v2.',
+      stepsSummary: [
+        'Base corporal e cabeça careca medidas diretamente de Painel 1 (0°) × Painel 2 (Perfil Vertical 90°).',
+        'Cabelo e outfit apenas recortados do Painel 3 e pintados por cima de forma simples.',
+        'Permite desligar Cabelo/Roupa para validar o volume anatômico frontal × lateral em 360°.',
+      ],
+      actionLabel: 'Abrir Sora v3 (Frontal×Perfil)',
+      launchAction: {
+        kind: 'procedural_360',
+        stage: 'soraPintura3dV3',
+      },
+    },
+    {
+      id: 'pintura_sora_3d_v2',
+      name: 'Sora v2 · Do Zero 360° (Spray Aéreo + DoG + Depth 3D)',
+      originLabel: 'Construção 100% Do Zero · Curvas da Sora + Landmarker + Spray Aéreo + DoG + Depth 3D',
+      engineId: 'procedural_360',
+      engineLabel: 'PipelinePintura3D',
+      status: 'ready',
+      statusLabel: 'Pintura 3D · Recente #2 (Sora v2 Do Zero)',
+      customizableInShowroom: false,
+      polyStats: 'Cabeça 3D Olhos Côncavos & Boca 3D + Corpo Curvo 360° + 10 Dedos + Pés Y=0 · 80 Ossos',
+      previewImg: soraHeadsheetImg,
+      fallbackTag: 'V2',
+      howItWasMade:
+        'Sora v2 construída 100% do zero a partir das folhas da própria Sora (zero cópia da Índigo): cabeça 3D esculpida com órbitas oculares côncavas, íris âmbar, boca 3D articulada e pescoço soldado em Y=1392 mm, corpo curvo 360° com busto/cintura/glúteos calibrados ao perfil 90°, 10 dedos esculpidos, pés descalços no chão Y=0, bob índigo 3D e acabamento por Spray Aéreo à Distância + DoG 3D + Depth 3D.',
+      stepsSummary: [
+        'Cabeça 3D dedicada com olhos côncavos, íris âmbar, cavidade oral 3D e orelhas soldadas.',
+        'Corpo, regata e shorts nascidos das silhuetas da Sora com faixa lateral curva 360° e 10 dedos/pés no chão Y=0.',
+        'Captura completa: Landmarker + Spray Aéreo Uniforme + DoG 3D skinnado + Depth 3D.',
+      ],
+      actionLabel: 'Abrir Sora v2 (Do Zero)',
+      launchAction: {
+        kind: 'procedural_360',
+        stage: 'soraPintura3dV2',
+      },
+    },
+    {
+      id: 'pintura_indigo_3d_v2',
+      name: 'Índigo v2 · Base Índigo 360° + Spray Aéreo + DoG + Depth 3D',
+      originLabel: 'Evolução da Índigo 360° com Spray Aéreo à Distância, DoG 3D e Depth 3D',
+      engineId: 'procedural_360',
+      engineLabel: 'PipelinePintura3D',
+      status: 'ready',
+      statusLabel: 'Pintura 3D · Recente #2 (Índigo v2)',
+      customizableInShowroom: false,
+      polyStats: 'Base Índigo 360° + Spray Aéreo Uniforme + DoG 3D + Depth 3D · 80 Ossos',
+      previewImg: soraHeadsheetImg,
+      fallbackTag: 'IV2',
+      howItWasMade:
+        'Índigo v2 salva preservando a base 360° da Índigo em Pose V enriquecida com pintura de spray aéreo à distância uniforme, linhas de contorno DoG 3D skinnadas e relevo/mapa Depth 3D.',
+      stepsSummary: [
+        'Base 360° da Índigo preservada em Pose V com rig universal de 80 ossos.',
+        'Spray aéreo à distância uniforme com proteção total de olhos, cílios e traços faciais.',
+        'Contornos DoG 3D skinnados e visualização/micro-relevo Depth 3D.',
+      ],
+      actionLabel: 'Abrir Índigo v2',
+      launchAction: {
+        kind: 'procedural_360',
+        stage: 'indigoV2',
+      },
+    },
+    {
+      id: 'pintura_sora_3d_v1_2',
+      name: 'Sora v1.2 · Mantida p/ Comparação',
+      originLabel: 'Pintura 3D Guiada por Traço (DoG + RGB + Depth) · Versão Anterior Mantida',
+      engineId: 'procedural_360',
+      engineLabel: 'PipelinePintura3D',
+      status: 'ready',
+      statusLabel: 'Pintura 3D · Recente #2 (v1.2 Comparar)',
+      customizableInShowroom: false,
+      polyStats: 'Triangulação Direta das Pinceladas + DoG + Depth · Sem Grade Uniforme · 80 Ossos',
+      previewImg: soraHeadsheetImg,
+      fallbackTag: 'V1.2',
+      howItWasMade:
+        'Sora v1.2 mantida intacta para comparação direta lado a lado com a Sora v2 (Pintura → Malha).',
+      stepsSummary: [
+        'Mantida intacta para comparação com a Sora v2.',
+        'Sementes irregulares extraídas de |∇RGB| + |∇DoG| + |∇Depth|.',
+      ],
+      actionLabel: 'Abrir Sora v1.2 (Comparar)',
+      launchAction: {
+        kind: 'procedural_360',
+        stage: 'soraPintura3dV12',
+      },
+    },
+    {
       id: 'pintura_sora_3d_v1_1',
-      name: 'Sora v1.1 · Pintura 3D (True 3D · Zero Monster Mash)',
+      name: 'Sora v1.1 · Pintura 3D (True 3D · Gaiola Uniforme)',
       originLabel: 'Escultura True 3D Multi-Planos · Zero Extrusão 2D + Cabeça HD + Cel-Painterly',
       engineId: 'procedural_360',
       engineLabel: 'PipelinePintura3D',
       status: 'ready',
-      statusLabel: 'Pintura 3D · Recente #1 (v1.1 Zero Monster Mash)',
+      statusLabel: 'Pintura 3D · Recente #2 (v1.1 Comparar)',
       customizableInShowroom: false,
       polyStats: 'True 3D Multi-Planos + Remesh PN-Hermite + Roupa 360° + Mechas 3D · 80 Ossos',
       previewImg: soraHeadsheetImg,
@@ -158,7 +283,7 @@ export function buildUnifiedCharacterCatalog(
         'Pés 3D reais em +Z no chão Y=0, mãos 3D com 10 dedos e roupas 360° com bainhas abertas.',
         'Cabelo bob com touca 3D, forro escuro e 22 mechas volumétricas em losango/lâmina.',
       ],
-      actionLabel: 'Abrir Sora v1.1 (True 3D)',
+      actionLabel: 'Abrir Sora v1.1 (Comparar)',
       launchAction: {
         kind: 'procedural_360',
         stage: 'soraPintura3dV11',
@@ -171,15 +296,15 @@ export function buildUnifiedCharacterCatalog(
       engineId: 'procedural_360',
       engineLabel: 'PipelinePintura3D',
       status: 'ready',
-      statusLabel: 'Pintura 3D · Recente #2 (v1.0 Comparar)',
+      statusLabel: 'Pintura 3D · Recente #3 (v1.0 Comparar)',
       customizableInShowroom: false,
       polyStats: '6 Recortes + Cabeça HD 3.4× + DoG 3D + Depth · 80 Ossos',
       previewImg: soraHeadsheetImg,
       fallbackTag: 'V1.0',
       howItWasMade:
-        'Primeira versão da Sora no PipelinePintura3D mantida intacta para comparação direta lado a lado com a Sora v1.1.',
+        'Primeira versão da Sora no PipelinePintura3D mantida intacta para comparação direta lado a lado com a Sora v1.2 e v1.1.',
       stepsSummary: [
-        'Mantida intacta para comparar com a Sora v1.1.',
+        'Mantida intacta para comparar com a Sora v1.2 e v1.1.',
         '6 recortes ortográficos alinhados + rig universal de 80 ossos.',
       ],
       actionLabel: 'Abrir Sora v1.0 (Comparar)',
@@ -189,24 +314,50 @@ export function buildUnifiedCharacterCatalog(
       },
     },
     {
-      id: 'pintura_eliana_3d_teste',
-      name: 'Eliana 3D Teste',
-      originLabel: 'Última Geração · Pintura 3D Guiada por Imagem',
+      id: 'pintura_ruiva_3d',
+      name: 'Ruiva 3D (Teste Imagem 3D)',
+      originLabel: 'Nova Personagem Independente · 3 Poses (Frente V, Perfil 90° e Pose 3 Ref)',
       engineId: 'procedural_360',
       engineLabel: 'PipelinePintura3D',
       status: 'ready',
-      statusLabel: 'Legacy ≤ V2 · Pintura 3D (Recente #3)',
+      statusLabel: 'Pintura 3D · Recente (Ruiva 3D)',
       customizableInShowroom: false,
-      polyStats: 'DoG + Depth + Pincel 3D · 80 Ossos',
+      polyStats: 'Malha 3D 360° Frente V × Perfil 90° + Cabelo Ruivo Longo Pose 3 (Sem Coroa) · 80 Ossos',
+      previewImg: ruiva3dImg,
+      fallbackTag: 'R3D',
+      howItWasMade:
+        'Personagem independente construída do zero guiada pela imagem teste eliana 3d careca.webp (1920×1280): malha anatômica limpa nas poses 1 e 2, cabelo ruivo longo esculpido da pose 3 (referência visual oficial, sem coroa) e roupa recortada só para pintar por cima sem prioridade.',
+      stepsSummary: [
+        'Construção 100% independente do zero a partir da folha teste eliana 3d careca.webp.',
+        'Pose 3 como referência oficial de cabelo ruivo longo, olhos e traços faciais (sem coroa).',
+        'Poses 1 e 2 para calibração anatômica frente V e perfil 90° em 360° + Rig Universal de 80 ossos.',
+      ],
+      actionLabel: 'Abrir Ruiva 3D',
+      launchAction: {
+        kind: 'procedural_360',
+        stage: 'ruiva3d',
+      },
+    },
+    {
+      id: 'pintura_eliana_3d_teste',
+      name: 'Princesa Eliana 3D',
+      originLabel: 'Folha Vertical Princesa Eliana 3D (1376×1824)',
+      engineId: 'procedural_360',
+      engineLabel: 'PipelinePintura3D',
+      status: 'ready',
+      statusLabel: 'Pintura 3D · Salva',
+      customizableInShowroom: false,
+      polyStats: '18.420 tri · Coroa Real Dourada com Rubi + Cascata Ruiva · 80 Ossos',
       previewImg: elianaMasterImg,
       fallbackTag: 'ELI',
       howItWasMade:
-        'Gerada pela engine de Pintura Procedural guiada por imagem combinando extração DoG, relevo Depth e esqueleto universal de 80 ossos.',
+        'Personagem Princesa Eliana construída com coroa real dourada com rubi central, calota craniana estanque e rig universal de 80 ossos.',
       stepsSummary: [
-        'Acesso rápido entre os 3 últimos personagens da Pintura 3D.',
+        'Folha vertical de referência oficial Princesa Eliana (1376×1824).',
+        'Coroa real dourada com rubi central e mechas onduladas.',
         'Rig universal ativo (Andar, Falar e Abaixar/Subir Braços).',
       ],
-      actionLabel: 'Abrir no PipelinePintura3D',
+      actionLabel: 'Abrir Princesa Eliana 3D',
       launchAction: {
         kind: 'procedural_360',
         stage: 'eliana3dTeste',

@@ -586,7 +586,7 @@ export default function App() {
   const [playgroundOpen, setPlaygroundOpen] = useState(false);
   const playgroundOpenRef = useRef(playgroundOpen);
   playgroundOpenRef.current = playgroundOpen;
-  const [proceduralV2Open, setProceduralV2Open] = useState(true);
+  const [proceduralV2Open, setProceduralV2Open] = useState(false);
   const proceduralV2OpenRef = useRef(proceduralV2Open);
   proceduralV2OpenRef.current = proceduralV2Open;
   const [hairStudioBustMode, setHairStudioBustMode] = useState(false);
@@ -651,6 +651,9 @@ export default function App() {
   const [anime2dStudioOpen, setAnime2dStudioOpen] = useState(true);
   const anime2dStudioOpenRef = useRef(anime2dStudioOpen);
   anime2dStudioOpenRef.current = anime2dStudioOpen;
+  const anyFullscreenModalOpen =
+    anime2dStudioOpen || pixelArtModalOpen || playgroundOpen || proceduralV2Open;
+  const nativeBaseLoadedRef = useRef(false);
   const [activeProceduralVariant, setActiveProceduralVariant] = useState<GenshinCharacterVariant>('blue_genshin');
   const [anime2dLaunchConfig, setAnime2dLaunchConfig] = useState<AnimeOriginal2DLaunchConfig | null>(null);
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -1406,8 +1409,9 @@ export default function App() {
     loopStateRef.current.needsRender = true;
   }, []);
 
-  // Initialize Three.js WebGL2 engine once in isolated container
+  // Initialize Three.js WebGL2 engine ONLY when Showroom is active (never behind fullscreen studios)
   useEffect(() => {
+    if (anyFullscreenModalOpen) return;
     const mount = webglMountRef.current;
     if (!mount) return;
     let r3d: StudioRenderer3D | null = null;
@@ -1429,12 +1433,16 @@ export default function App() {
         renderer3dRef.current = null;
       }
     };
-  }, [resizeCanvas]);
+  }, [anyFullscreenModalOpen, resizeCanvas]);
 
-  // Load the attached 1,650v structural female_base JSON as the native base mesh
+  // Lazy-load the attached 1,650v structural female_base JSON only when Showroom or PixelArt modal is opened
   useEffect(() => {
+    if (nativeBaseLoadedRef.current) return;
+    if (anyFullscreenModalOpen && !pixelArtModalOpen) return;
     let cancelled = false;
-    rendererRef.current = new StudioRenderer2D();
+    if (!rendererRef.current) {
+      rendererRef.current = new StudioRenderer2D();
+    }
 
     async function loadNativeBase() {
       try {
@@ -1634,6 +1642,7 @@ export default function App() {
           }
         }
         void miraiShell;
+        nativeBaseLoadedRef.current = true;
         setLoading(false);
         requestAnimationFrame(() => {
           resizeCanvas();
@@ -1650,10 +1659,11 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [renderFrame, resizeCanvas]);
+  }, [anyFullscreenModalOpen, pixelArtModalOpen, renderFrame, resizeCanvas]);
 
-  // Animation & smooth camera interpolation loop
+  // Animation & smooth camera interpolation loop (completely halted when fullscreen studios are active)
   useEffect(() => {
+    if (anyFullscreenModalOpen) return;
     let rafId = 0;
     let timerId = 0;
     let cancelled = false;
@@ -1680,10 +1690,6 @@ export default function App() {
         playgroundOpenRef.current ||
         proceduralV2OpenRef.current
       ) {
-        loopStateRef.current.lastTime = now;
-        timerId = window.setTimeout(() => {
-          if (!cancelled) rafId = requestAnimationFrame(tick);
-        }, 250);
         return;
       }
       const st = loopStateRef.current;
@@ -1835,7 +1841,7 @@ export default function App() {
       window.clearTimeout(timerId);
       window.removeEventListener('resize', onResize);
     };
-  }, [renderFrame, resizeCanvas]);
+  }, [anyFullscreenModalOpen, renderFrame, resizeCanvas]);
 
   // Global pointer up & move handlers for smooth drag outside canvas bounds
   useEffect(() => {
@@ -4310,11 +4316,11 @@ export default function App() {
               setProceduralV2Open(false);
               setAnime2dLaunchConfig({
                 token: Date.now(),
-                stage: 'soraPintura3dV11',
+                stage: 'soraPintura3dV13',
               });
               setAnime2dStudioOpen(true);
             }}
-            title="Abrir Engine de Pintura 3D (3 Últimos: Sora v1.1, Sora v1.0, Eliana 3D + Gaveta Legacy)"
+            title="Abrir Engine de Pintura 3D (Sora v1.3 Gaiola Dual-Pose + Sora v3 + Sora v2 + Índigo v2)"
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-indigo-600 text-white hover:bg-indigo-500 shadow-xs"
           >
             <Cpu className="w-3.5 h-3.5" />
@@ -6228,30 +6234,34 @@ export default function App() {
       )}
 
       {/* Estúdio de Animação Pixel Art (2.5D / 3D) Isolado Sob Demanda */}
-      <PixelArtHDStudioModal
-        open={pixelArtModalOpen}
-        onClose={() => setPixelArtModalOpen(false)}
-        sourceShell={faceModelOption === 'lowpoly_face' ? activeShellRef.current : (nativeHandRefinedRef.current || activeShellRef.current)}
-        morphs={morphs}
-      />
+      {pixelArtModalOpen && (
+        <PixelArtHDStudioModal
+          open={pixelArtModalOpen}
+          onClose={() => setPixelArtModalOpen(false)}
+          sourceShell={faceModelOption === 'lowpoly_face' ? activeShellRef.current : (nativeHandRefinedRef.current || activeShellRef.current)}
+          morphs={morphs}
+        />
+      )}
 
       {/* Pipeline Procedural V3 360° Studio */}
-      <AnimeOriginal2DStudio
-        open={anime2dStudioOpen}
-        onClose={() => setAnime2dStudioOpen(false)}
-        launchConfig={anime2dLaunchConfig}
-        onCharacterVariantChange={setActiveProceduralVariant}
-        onOpenProceduralCatalog={(domain) => {
-          setCatalogInitialFilter(
-            domain === 'SDF'
-              ? 'sdf_3d'
-              : domain === 'Importados'
-              ? 'imported'
-              : 'procedural_360'
-          );
-          setCatalogOpen(true);
-        }}
-      />
+      {anime2dStudioOpen && (
+        <AnimeOriginal2DStudio
+          open={anime2dStudioOpen}
+          onClose={() => setAnime2dStudioOpen(false)}
+          launchConfig={anime2dLaunchConfig}
+          onCharacterVariantChange={setActiveProceduralVariant}
+          onOpenProceduralCatalog={(domain) => {
+            setCatalogInitialFilter(
+              domain === 'SDF'
+                ? 'sdf_3d'
+                : domain === 'Importados'
+                ? 'imported'
+                : 'procedural_360'
+            );
+            setCatalogOpen(true);
+          }}
+        />
+      )}
 
       {/* Unified Character & Origin Grid Catalog */}
       <CharacterCatalogModal

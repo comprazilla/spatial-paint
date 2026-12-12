@@ -274,11 +274,34 @@ export const PlaygroundStudio: React.FC<PlaygroundStudioProps> = ({ onBackToStud
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runReferenceCapture]);
 
+  const blobUrlsRef = useRef<Set<string>>(new Set());
+
+  const pruneUnusedBlobUrls = useCallback((keepUrls: Array<string | undefined>) => {
+    const keep = new Set(keepUrls.filter(Boolean) as string[]);
+    for (const url of Array.from(blobUrlsRef.current)) {
+      if (!keep.has(url)) {
+        URL.revokeObjectURL(url);
+        blobUrlsRef.current.delete(url);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      for (const url of blobUrlsRef.current) {
+        URL.revokeObjectURL(url);
+      }
+      blobUrlsRef.current.clear();
+    };
+  }, []);
+
   const handleReferenceUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
     const url = URL.createObjectURL(file);
+    blobUrlsRef.current.add(url);
+    pruneUnusedBlobUrls([url, dna.referenceSideImageUrl, dna.referenceBackImageUrl, dna.referencePose4ImageUrl]);
     setRefSide('front');
     void runReferenceCapture(url, true, undefined, undefined, undefined);
   };
@@ -291,10 +314,12 @@ export const PlaygroundStudio: React.FC<PlaygroundStudioProps> = ({ onBackToStud
     e.target.value = '';
     if (!file) return;
     const url = URL.createObjectURL(file);
+    blobUrlsRef.current.add(url);
     const nextFront = slot === 'front' ? url : dna.referenceImageUrl || url;
     const nextSide = slot === 'side' ? url : dna.referenceSideImageUrl;
     const nextBack = slot === 'back' ? url : dna.referenceBackImageUrl;
     const nextPose4 = slot === 'pose4' ? url : dna.referencePose4ImageUrl;
+    pruneUnusedBlobUrls([nextFront, nextSide, nextBack, nextPose4]);
     setRefSide(slot);
     if (slot === 'side') focusCamera('side');
     else if (slot === 'back') focusCamera('back');
@@ -354,7 +379,11 @@ export const PlaygroundStudio: React.FC<PlaygroundStudioProps> = ({ onBackToStud
     container.appendChild(renderer.domElement);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmrem.fromScene(roomEnv, 0.04);
+    const envTex = envTarget.texture;
+    roomEnv.dispose();
+    pmrem.dispose();
     scene.environment = envTex;
 
     // Calibrated Warm Pixar Studio 3-Point Lighting (rich skin/hair contrast, zero overexposure!)
@@ -449,11 +478,28 @@ export const PlaygroundStudio: React.FC<PlaygroundStudioProps> = ({ onBackToStud
       ro.disconnect();
       controls.dispose();
       pipeline.dispose();
+      if (charRef.current) {
+        charRef.current.rootGroup.traverse((obj) => {
+          const mesh = obj as THREE.Mesh;
+          if (mesh.geometry) mesh.geometry.dispose();
+          if (mesh.material) {
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const m of mats) m.dispose();
+          }
+        });
+        charRef.current = null;
+      }
       floorGeo.dispose();
       floorMat.dispose();
-      envTex.dispose();
-      pmrem.dispose();
+      envTarget.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
+      if (renderer.domElement.parentElement === container) {
+        container.removeChild(renderer.domElement);
+      }
+      sceneRef.current = null;
+      cameraRef.current = null;
+      controlsRef.current = null;
     };
   }, []);
 

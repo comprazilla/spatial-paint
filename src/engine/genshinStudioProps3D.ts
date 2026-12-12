@@ -5,23 +5,13 @@ import {
   type StudioPropId,
 } from './genshinCharacterSpec';
 
+import { detectSoftwareWebGL as detectSoftwareWebGLSingleton } from './webglDetect';
+
 /**
- * Detecta renderização WebGL por software (SwiftShader, llvmpipe, WARP) usando o renderer string
- * para dosar custo de pós/sombras/DPR sem alterar o conteúdo da cena.
+ * Detecta renderização WebGL por software (SwiftShader, llvmpipe, WARP) usando detector singleton.
  */
 export function detectSoftwareWebGL(): boolean {
-  if (typeof document === 'undefined') return false;
-  try {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    if (!gl) return true;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-    const gpu = String(gl.getParameter(param) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-  } catch {
-    return false;
-  }
+  return detectSoftwareWebGLSingleton();
 }
 
 /**

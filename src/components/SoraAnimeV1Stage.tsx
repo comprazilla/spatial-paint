@@ -17,6 +17,8 @@ import type {
   UnifiedStyleMode,
 } from './unifiedEngineTypes';
 
+const _eyeCenterScratch = new Float32Array(3);
+
 const FOCUS_BOXES: Record<
   UnifiedFocusId,
   { tx: number; ty: number; tz: number; dist: number; yaw?: number; pitch?: number }
@@ -411,12 +413,15 @@ export const SoraAnimeV1Stage: React.FC<SoraAnimeV1StageProps> = ({
   const eyeLMeshRef = useRef<THREE.Mesh | null>(null);
   const eyeRMeshRef = useRef<THREE.Mesh | null>(null);
 
+  const onTriangleCountChangeRef = useRef(onTriangleCountChange);
+  onTriangleCountChangeRef.current = onTriangleCountChange;
+
   useEffect(() => {
     let t = sora.bodyTriangles;
     if (showHair) t += sora.hairTriangles;
     if (showOutfit) t += sora.outfitTriangles;
-    onTriangleCountChange?.(t);
-  }, [sora, showHair, showOutfit, onTriangleCountChange]);
+    onTriangleCountChangeRef.current?.(t);
+  }, [sora, showHair, showOutfit]);
 
   useImperativeHandle(
     stageRef,
@@ -531,9 +536,11 @@ export const SoraAnimeV1Stage: React.FC<SoraAnimeV1StageProps> = ({
     // Globos oculares acompanham a cabeça + olhar
     const placeEye = (mesh: THREE.Mesh | null, center: [number, number, number]) => {
       if (!mesh) return;
-      const tmp = new Float32Array(center);
-      applyHeadNeckRotation(tmp, r.headYaw, r.headPitch);
-      mesh.position.set(tmp[0], tmp[1], tmp[2]);
+      _eyeCenterScratch[0] = center[0];
+      _eyeCenterScratch[1] = center[1];
+      _eyeCenterScratch[2] = center[2];
+      applyHeadNeckRotation(_eyeCenterScratch, r.headYaw, r.headPitch);
+      mesh.position.set(_eyeCenterScratch[0], _eyeCenterScratch[1], _eyeCenterScratch[2]);
       mesh.rotation.y = r.headYaw * 0.58 + r.eyeGazeX * 0.28;
       mesh.rotation.x = r.headPitch * 0.38;
     };
@@ -851,6 +858,27 @@ export const SoraAnimeV1Stage: React.FC<SoraAnimeV1StageProps> = ({
       shadowMat.dispose();
       wireMat.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
+      if (renderer.domElement.parentElement === container) {
+        container.removeChild(renderer.domElement);
+      }
+      sceneRef.current = null;
+      rootRef.current = null;
+      celMatRef.current = null;
+      eyeLMatRef.current = null;
+      eyeRMatRef.current = null;
+      shadowMatRef.current = null;
+      hairMeshRef.current = null;
+      hairWireRef.current = null;
+      hairGeoRef.current = null;
+      clothesGroupRef.current = null;
+      clothesWireGroupRef.current = null;
+      bodyWireRef.current = null;
+      bodyGeoRef.current = null;
+      lashesGeoRef.current = null;
+      teeGeoRef.current = null;
+      eyeLMeshRef.current = null;
+      eyeRMeshRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sora]);

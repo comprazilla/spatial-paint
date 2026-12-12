@@ -948,6 +948,12 @@ export const EngineZeroBuilderStage: React.FC<EngineZeroBuilderStageProps> = ({
       container.removeEventListener('wheel', onWheel);
       container.removeEventListener('contextmenu', onContextMenu);
       r3d.dispose();
+      renderer3dRef.current = null;
+      renderer2dRef.current = null;
+      hair2dRef.current = null;
+      if (webglHost.contains(r3d.domElement)) {
+        webglHost.removeChild(r3d.domElement);
+      }
     };
   }, []);
 

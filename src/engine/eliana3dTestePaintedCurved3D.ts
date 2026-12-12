@@ -11,8 +11,8 @@ import {
   Eliana3DTesteSprayColorGrid,
 } from './eliana3dTesteDogContours';
 import {
-  buildEliana3DTesteRoyalCrown,
   buildEliana3DTesteTrue3DHeadAndFace,
+  buildEliana3DTesteRoyalCrown,
 } from './eliana3dTesteTrue3DHeadBuilder';
 import {
   FastPolygonIndex,
@@ -1467,9 +1467,11 @@ export function buildEliana3DTestePaintedCurved3D(): Eliana3DTesteBuildResult {
       });
     }
 
-    // 6.5 Coroa Real Dourada 3D + Rubi Central (guardada junto com o cabelo em -375!)
-    const { pushTri, pushQuad } = makeNonIndexedHeadPushers('hair');
-    buildEliana3DTesteRoyalCrown(pushTri, pushQuad);
+    // 6.5 Coroa Real Dourada com Rubi Central (pertence à camada hair para guardar/vestir junto com o cabelo)
+    {
+      const { pushTri, pushQuad } = makeNonIndexedHeadPushers('hair');
+      buildEliana3DTesteRoyalCrown(pushTri, pushQuad);
+    }
   }
 
   // ==========================================================================

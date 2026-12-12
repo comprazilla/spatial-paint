@@ -1,6 +1,7 @@
 import React, { useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { detectSoftwareWebGL } from '../engine/webglDetect';
 import { X } from 'lucide-react';
 import {
   buildVerticalTestV3LandmarkerData,
@@ -102,17 +103,6 @@ export interface VerticalTestV3StageProps {
   onCloseRefCard?: () => void;
   onTriangleCountChange?: (count: number) => void;
   stageRef?: React.Ref<UnifiedStageHandle>;
-}
-
-function detectSoftwareWebGL(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
-  try {
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    if (!ext) return false;
-    const renderer = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
-    return /SwiftShader|llvmpipe|softpipe|Software|Microsoft Basic/i.test(renderer);
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -1099,6 +1089,8 @@ export const VerticalTestV3Stage: React.FC<VerticalTestV3StageProps> = ({
   const lmDiamondGeoRef = useRef<THREE.BufferGeometry | null>(null);
   const lmLineGeoRef = useRef<THREE.BufferGeometry | null>(null);
   const triCountsRef = useRef({ skin: 0, hair: 0, outfit: 0, total: 0 });
+  const onTriangleCountChangeRef = useRef(onTriangleCountChange);
+  onTriangleCountChangeRef.current = onTriangleCountChange;
 
   const v3PaintedMesh = useMemo(() => buildVerticalTestV3Painted3D(), []);
   const landmarkerData = useMemo(() => buildVerticalTestV3LandmarkerData(), []);
@@ -1236,7 +1228,7 @@ export const VerticalTestV3Stage: React.FC<VerticalTestV3StageProps> = ({
 
     const { geo, wireGeo, counts } = buildStaticVertTestGpuV3Geometries(v3PaintedMesh);
     triCountsRef.current = counts;
-    onTriangleCountChange?.(
+    onTriangleCountChangeRef.current?.(
       counts.skin + (showHair ? counts.hair : 0) + (showOutfit ? counts.outfit : 0)
     );
 
@@ -1650,6 +1642,23 @@ export const VerticalTestV3Stage: React.FC<VerticalTestV3StageProps> = ({
       if (pixelRT) pixelRT.dispose();
       envRT.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
+      if (renderer.domElement.parentElement === container) {
+        container.removeChild(renderer.domElement);
+      }
+      sceneRef.current = null;
+      v3ShellMatRef.current = null;
+      v3WireMatRef.current = null;
+      shadowMatRef.current = null;
+      wireLinesRef.current = null;
+      tracingMeshRef.current = null;
+      tracingGeoRef.current = null;
+      tracingMatRef.current = null;
+      lmDiamondMeshRef.current = null;
+      lmLineMeshRef.current = null;
+      lmDiamondGeoRef.current = null;
+      lmLineGeoRef.current = null;
+      canvasElRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [v3PaintedMesh]);
@@ -1771,12 +1780,12 @@ export const VerticalTestV3Stage: React.FC<VerticalTestV3StageProps> = ({
       mat.uniforms.uShowHair.value = showHair ? 1.0 : 0.0;
       mat.uniforms.uShowOutfit.value = showOutfit ? 1.0 : 0.0;
       const c = triCountsRef.current;
-      onTriangleCountChange?.(
+      onTriangleCountChangeRef.current?.(
         c.skin + (showHair ? c.hair : 0) + (showOutfit ? c.outfit : 0)
       );
       orbitRef.current.dirty = true;
     }
-  }, [rig, showHair, showOutfit, onTriangleCountChange]);
+  }, [rig, showHair, showOutfit]);
 
   return (
     <div className="relative w-full h-full select-none overflow-hidden">

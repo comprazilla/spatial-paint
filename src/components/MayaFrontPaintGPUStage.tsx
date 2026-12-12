@@ -290,13 +290,16 @@ export const MayaFrontPaintGPUStage: React.FC<MayaFrontPaintGPUStageProps> = ({
   const clothesWireGroupRef = useRef<THREE.Group | null>(null);
   const deformablesRef = useRef<DeformableMayaGeo[]>([]);
 
+  const onTriangleCountChangeRef = useRef(onTriangleCountChange);
+  onTriangleCountChangeRef.current = onTriangleCountChange;
+
   useEffect(() => {
     const t =
       maya3D.bodyTriangles +
       (showHair ? maya3D.hairTriangles : 0) +
       (showOutfit ? maya3D.clothesTriangles : 0);
-    onTriangleCountChange?.(t);
-  }, [maya3D, showHair, showOutfit, onTriangleCountChange]);
+    onTriangleCountChangeRef.current?.(t);
+  }, [maya3D, showHair, showOutfit]);
 
   useImperativeHandle(
     stageRef,
@@ -1061,6 +1064,20 @@ export const MayaFrontPaintGPUStage: React.FC<MayaFrontPaintGPUStageProps> = ({
       outfitHairMat.dispose();
       wireMat.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
+      if (renderer.domElement.parentElement === container) {
+        container.removeChild(renderer.domElement);
+      }
+      sceneRef.current = null;
+      skinMatRef.current = null;
+      outfitHairMatRef.current = null;
+      hairGroupRef.current = null;
+      clothesGroupRef.current = null;
+      bodyWireRef.current = null;
+      hairWireGroupRef.current = null;
+      clothesWireGroupRef.current = null;
+      deformablesRef.current = [];
+      canvasElRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [maya3D]);

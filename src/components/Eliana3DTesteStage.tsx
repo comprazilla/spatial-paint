@@ -47,7 +47,11 @@ import {
 } from './unifiedEngineTypes';
 
 export type Eliana3DTesteTracingMode = 'behind' | 'overlay' | 'off';
-export type Eliana3DTesteTracingPanel = 'pose1_front' | 'face_zoom';
+export type Eliana3DTesteTracingPanel =
+  | 'pose3_ref'
+  | 'pose1_front'
+  | 'pose2_side'
+  | 'full_sheet';
 export type Eliana3DTesteHsvTexMode =
   | 'parkedSheet'
   | 'skinOnly'
@@ -58,6 +62,62 @@ export type Eliana3DTesteHsvTexMode =
   | 'hsvZones'
   | 'original';
 export type Eliana3DTestePaintFillMode = 'bwSculpt' | 'originalSpray';
+
+/**
+ * Constrói o plano 3D do Papel Vegetal 1:1 para a folha 3D da Ruiva (1920×1280):
+ *  - `pose3_ref`: Pose 3 (Referência Oficial Ruiva 3D com cabelo longo)
+ *  - `pose1_front`: Pose 1 (Frente V Careca)
+ *  - `pose2_side`: Pose 2 (Perfil 90° Careca)
+ *  - `full_sheet`: Folha completa 1920×1280 (3 vistas)
+ */
+function buildRuiva3DTracingQuad(panel: Eliana3DTesteTracingPanel): THREE.BufferGeometry {
+  const geo = new THREE.BufferGeometry();
+  let uMin = 0.0;
+  let uMax = 1.0;
+  let w = 2700;
+  const h = 1800;
+  const yBottom = -95;
+  const yTop = yBottom + h;
+
+  if (panel === 'pose1_front') {
+    uMin = 0.0;
+    uMax = 820 / 1920;
+    w = 1150;
+  } else if (panel === 'pose2_side') {
+    uMin = 820 / 1920;
+    uMax = 1210 / 1920;
+    w = 550;
+  } else if (panel === 'pose3_ref') {
+    uMin = 1210 / 1920;
+    uMax = 1.0;
+    w = 1000;
+  } else {
+    uMin = 0.0;
+    uMax = 1.0;
+    w = 2700;
+  }
+
+  const halfW = w * 0.5;
+  const positions = new Float32Array([
+    -halfW, yBottom, 0,
+     halfW, yBottom, 0,
+     halfW, yTop,    0,
+    -halfW, yTop,    0,
+  ]);
+  const uvs = new Float32Array([
+    uMin, 0.0,
+    uMax, 0.0,
+    uMax, 1.0,
+    uMin, 1.0,
+  ]);
+  const indices = new Uint16Array([0, 1, 2, 0, 2, 3]);
+
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  geo.computeVertexNormals();
+  return geo;
+}
 
 export interface Eliana3DTesteStageProps {
   darkBg: boolean;
@@ -496,6 +556,7 @@ export const Eliana3DTesteStage = React.forwardRef<
     landmarkFilter,
     tracingMode,
     tracingOpacity,
+    tracingPanel,
     pixelArtMode,
     pixelResHeight,
     showRefCard,
@@ -613,9 +674,12 @@ export const Eliana3DTesteStage = React.forwardRef<
   const buildResult = useMemo(() => buildEliana3DTestePaintedCurved3D(), []);
   const landmarkData = useMemo(() => buildEliana3DTesteLandmarkerData(), []);
 
+  const onTriangleCountChangeRef = useRef(onTriangleCountChange);
+  onTriangleCountChangeRef.current = onTriangleCountChange;
+
   useEffect(() => {
-    onTriangleCountChange?.(buildResult.stats.triangles);
-  }, [buildResult.stats.triangles, onTriangleCountChange]);
+    onTriangleCountChangeRef.current?.(buildResult.stats.triangles);
+  }, [buildResult.stats.triangles]);
 
   // Uniforms compartilhados entre as 6 camadas 3D
   const sharedUniforms = useMemo(
@@ -781,7 +845,11 @@ export const Eliana3DTesteStage = React.forwardRef<
     rendererRef.current = renderer;
 
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmrem.fromScene(roomEnv, 0.04);
+    const envTex = envTarget.texture;
+    roomEnv.dispose();
+    pmrem.dispose();
     scene.environment = envTex;
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -852,13 +920,8 @@ export const Eliana3DTesteStage = React.forwardRef<
       wireGroup.add(wMesh);
     }
 
-    // 3. Quad 3D do Papel Vegetal HSV (1376 × 1824) alinhado 1:1 com a malha 3D!
-    // Como X = pxX - 695 (centro da imagem em pxX = 688 -> X = -7.0) e
-    // Y = 1747 - pxY (centro da imagem em pxY = 912 -> Y = 835.0):
-    const planeGeom = new THREE.PlaneGeometry(
-      ELIANA_3D_TESTE_IMG_W,
-      ELIANA_3D_TESTE_IMG_H,
-    );
+    // 3. Quad 3D do Papel Vegetal 1:1 alinhado com a folha 3D da Ruiva (1920 × 1280)
+    const planeGeom = buildRuiva3DTracingQuad(tracingPanel);
     const planeMat = new THREE.MeshBasicMaterial({
       color: '#ffffff',
       transparent: true,
@@ -869,7 +932,7 @@ export const Eliana3DTesteStage = React.forwardRef<
     tracingMatRef.current = planeMat;
 
     const tracingPlane = new THREE.Mesh(planeGeom, planeMat);
-    tracingPlane.position.set(-7.0, 835.0, -95.0);
+    tracingPlane.position.set(0, 0, -95.0);
     tracingPlane.renderOrder = 10;
     tracingPlaneRef.current = tracingPlane;
     scene.add(tracingPlane);
@@ -886,8 +949,13 @@ export const Eliana3DTesteStage = React.forwardRef<
       hsvZones: ELIANA_3D_TESTE_HSV_ZONES_URL,
       original: ELIANA_3D_TESTE_IMAGE_URL,
     };
+    let disposed = false;
     (Object.keys(urlMap) as Eliana3DTesteHsvTexMode[]).forEach((modeKey) => {
       texLoader.load(urlMap[modeKey], (tex) => {
+        if (disposed) {
+          tex.dispose();
+          return;
+        }
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.needsUpdate = true;
         loadedTexturesRef.current[modeKey] = tex;
@@ -988,6 +1056,10 @@ export const Eliana3DTesteStage = React.forwardRef<
     // 6. Loop 60 FPS
     let rafId = 0;
     const clock = new THREE.Clock();
+    let lastPixelMode = liveStateRef.current.pixelArtMode;
+    let lastPixelRes = liveStateRef.current.pixelResHeight;
+    let lastClientW = width;
+    let lastClientH = height;
 
     const animate = () => {
       rafId = requestAnimationFrame(animate);
@@ -1007,21 +1079,26 @@ export const Eliana3DTesteStage = React.forwardRef<
       // Modo 16-Bit Pixel Art (baixa resolução com image-rendering: pixelated)
       const cW = Math.max(320, container.clientWidth);
       const cH = Math.max(240, container.clientHeight);
-      if (st.pixelArtMode) {
-        const targetH = Math.max(120, st.pixelResHeight || 240);
-        const targetW = Math.round(targetH * (cW / cH));
-        renderer.setPixelRatio(1);
-        renderer.setSize(targetW, targetH, false);
-        renderer.domElement.style.width = `${cW}px`;
-        renderer.domElement.style.height = `${cH}px`;
-        renderer.domElement.style.imageRendering = 'pixelated';
-      } else {
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-        if (
-          renderer.domElement.width !==
-            Math.floor(cW * renderer.getPixelRatio()) ||
-          renderer.domElement.style.imageRendering === 'pixelated'
-        ) {
+      if (
+        st.pixelArtMode !== lastPixelMode ||
+        st.pixelResHeight !== lastPixelRes ||
+        cW !== lastClientW ||
+        cH !== lastClientH
+      ) {
+        lastPixelMode = st.pixelArtMode;
+        lastPixelRes = st.pixelResHeight;
+        lastClientW = cW;
+        lastClientH = cH;
+        if (st.pixelArtMode) {
+          const targetH = Math.max(120, st.pixelResHeight || 240);
+          const targetW = Math.round(targetH * (cW / cH));
+          renderer.setPixelRatio(1);
+          renderer.setSize(targetW, targetH, false);
+          renderer.domElement.style.width = `${cW}px`;
+          renderer.domElement.style.height = `${cH}px`;
+          renderer.domElement.style.imageRendering = 'pixelated';
+        } else {
+          renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
           renderer.setSize(cW, cH, true);
           renderer.domElement.style.imageRendering = 'auto';
         }
@@ -1247,13 +1324,57 @@ export const Eliana3DTesteStage = React.forwardRef<
 
     window.addEventListener('resize', handleResize);
     return () => {
+      disposed = true;
       window.removeEventListener('resize', handleResize);
       cancelAnimationFrame(rafId);
       controls.dispose();
-      pmrem.dispose();
+      floorGeom.dispose();
+      floorMat.dispose();
+      shaderMat.dispose();
+      wireMat.dispose();
+      for (const lid of layerOrder) {
+        buildResult.layerMeshes[lid].dispose();
+      }
+      planeGeom.dispose();
+      planeMat.dispose();
+      faceDelaunayGeom.dispose();
+      faceDelaunayMat.dispose();
+      for (const child of lmGroup.children) {
+        const pts = child as THREE.Points;
+        pts.geometry?.dispose();
+        if (Array.isArray(pts.material)) pts.material.forEach((m) => m.dispose());
+        else pts.material?.dispose();
+      }
+      for (const tex of Object.values(loadedTexturesRef.current)) {
+        tex?.dispose();
+      }
+      loadedTexturesRef.current = {};
+      envTarget.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
+      if (renderer.domElement.parentElement === container) {
+        container.removeChild(renderer.domElement);
+      }
+      rendererRef.current = null;
+      cameraRef.current = null;
+      controlsRef.current = null;
+      characterGroupRef.current = null;
+      wireframeGroupRef.current = null;
+      layerMeshRefs.current = {};
+      landmarks3DGroupRef.current = null;
+      faceDelaunay3DRef.current = null;
+      tracingPlaneRef.current = null;
+      tracingMatRef.current = null;
     };
   }, [stageMode, buildResult, landmarkData, sharedUniforms]);
+
+  useEffect(() => {
+    if (!tracingPlaneRef.current) return;
+    const oldGeo = tracingPlaneRef.current.geometry;
+    const newGeo = buildRuiva3DTracingQuad(tracingPanel);
+    tracingPlaneRef.current.geometry = newGeo;
+    oldGeo?.dispose();
+  }, [tracingPanel]);
 
   // ==========================================================================
   // MODO SECUNDÁRIO: PRANCHETA 2D HSV + PAPEL VEGETAL + LUPA 4.2x
@@ -1282,6 +1403,7 @@ export const Eliana3DTesteStage = React.forwardRef<
   const [img2DReadyTick, setImg2DReadyTick] = useState(0);
 
   useEffect(() => {
+    let cancelled = false;
     const map: Record<Eliana3DTesteHsvTexMode, string> = {
       parkedSheet: ELIANA_3D_TESTE_PARKED_SHEET_URL,
       skinOnly: ELIANA_3D_TESTE_SKIN_CUTOUT_URL,
@@ -1296,11 +1418,15 @@ export const Eliana3DTesteStage = React.forwardRef<
       const im = new Image();
       im.crossOrigin = 'anonymous';
       im.onload = () => {
+        if (cancelled) return;
         images2DRef.current[k] = im;
         setImg2DReadyTick((v) => v + 1);
       };
       im.src = map[k];
     });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const render2DBoard = useCallback(
@@ -1648,9 +1774,9 @@ export const Eliana3DTesteStage = React.forwardRef<
                 ? 'bg-rose-600 text-white shadow-2xs'
                 : 'hover:bg-slate-500/15 opacity-85'
             }`}
-            title="Recortar e Guardar Cabelo + Coroa do Lado (X = -375) para modelar e inspecionar a calota craniana oval 360° sem erro"
+            title="Recortar e Guardar Cabelo Ruivo do Lado (X = -375) para modelar e inspecionar a calota craniana oval 360° sem erro"
           >
-            {parkHairAside ? 'Cabelo/Coroa Guardado (-375)' : 'Vestir Cabelo/Coroa (0)'}
+            {parkHairAside ? 'Cabelo Guardado (-375)' : 'Vestir Cabelo (0)'}
           </button>
           <button
             type="button"
@@ -1674,7 +1800,7 @@ export const Eliana3DTesteStage = React.forwardRef<
             [
               { id: 'parkedSheet', label: 'Guardados do Lado (HSV)' },
               { id: 'skinOnly', label: 'Só Cabeça/Corpo' },
-              { id: 'hairCrownOnly', label: 'Só Cabelo+Coroa' },
+              { id: 'hairCrownOnly', label: 'Só Cabelo Ruivo' },
               { id: 'outfitOnly', label: 'Só Roupa+Tênis' },
               { id: 'noBg', label: 'Completa Sem Fundo' },
               { id: 'hsvPencil', label: 'Negativo Lápis (DoG)' },
@@ -1743,10 +1869,10 @@ export const Eliana3DTesteStage = React.forwardRef<
         )}
       </div>
 
-      {/* 4. CARD FLUTUANTE DE REFERÊNCIA LADO A LADO (OPCIONAL) */}
+      {/* 4. CARD FLUTUANTE DE REFERÊNCIA LADO A LADO — RUIVA 3D TESTE */}
       {showRefCard && (
         <div
-          className={`fixed bottom-16 left-3 z-20 w-64 rounded-xl border shadow-xl overflow-hidden ${
+          className={`fixed bottom-16 left-3 z-20 w-80 rounded-xl border shadow-xl overflow-hidden ${
             darkBg
               ? 'bg-slate-900/95 border-slate-700 text-slate-100'
               : 'bg-white/95 border-slate-300 text-slate-800'
@@ -1755,41 +1881,37 @@ export const Eliana3DTesteStage = React.forwardRef<
           <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-slate-500/20 text-[11px] font-semibold">
             <span className="flex items-center gap-1.5">
               <FileImage className="w-3.5 h-3.5 text-amber-500" />
-              <span>Referência HSV (1376×1824)</span>
+              <span>Ruiva 3D · Imagem de Teste 3D (1920×1280)</span>
             </span>
             <button
               type="button"
               onClick={onCloseRefCard}
-              className="p-0.5 rounded hover:bg-slate-500/20"
+              className="p-0.5 rounded hover:bg-slate-500/20 cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
-          <div className="p-2 flex flex-col gap-1.5">
-            <img
-              src={
-                hsvTexMode === 'parkedSheet'
-                  ? ELIANA_3D_TESTE_PARKED_SHEET_URL
-                  : hsvTexMode === 'skinOnly'
-                    ? ELIANA_3D_TESTE_SKIN_CUTOUT_URL
-                    : hsvTexMode === 'hairCrownOnly'
-                      ? ELIANA_3D_TESTE_HAIR_CROWN_CUTOUT_URL
-                      : hsvTexMode === 'outfitOnly'
-                        ? ELIANA_3D_TESTE_OUTFIT_CUTOUT_URL
-                        : hsvTexMode === 'noBg'
-                          ? ELIANA_3D_TESTE_NO_BG_URL
-                          : hsvTexMode === 'hsvPencil'
-                            ? ELIANA_3D_TESTE_HSV_PENCIL_URL
-                            : hsvTexMode === 'hsvZones'
-                              ? ELIANA_3D_TESTE_HSV_ZONES_URL
-                              : ELIANA_3D_TESTE_IMAGE_URL
-              }
-              alt="Referência Princesa Eliana 3D Teste"
-              className="w-full h-64 object-contain rounded-lg bg-slate-500/10"
-            />
-            <div className="text-[10px] opacity-80 flex items-center justify-between">
-              <span>400 pts (150 Rosto + 250 Corpo)</span>
-              <span>{buildResult.stats.triangles.toLocaleString()} tris 3D</span>
+          <div className="p-2 flex flex-col gap-2">
+            <div className="relative rounded-lg overflow-hidden bg-slate-900/10 border border-slate-500/20">
+              <img
+                src={ELIANA_3D_TESTE_IMAGE_URL}
+                alt="Referência Ruiva 3D (3 Poses)"
+                className="w-full h-56 object-contain bg-white"
+              />
+              <div className="absolute top-1.5 right-1.5 px-2 py-0.5 rounded bg-amber-500/90 text-white text-[10px] font-bold shadow-xs">
+                Pose 3 = Referência Oficial
+              </div>
+            </div>
+            <div className="text-[10px] space-y-0.5 opacity-80">
+              <div className="font-semibold text-amber-400">
+                • Pose 3 (Direita): Referência visual oficial (cabelo ruivo longo, olhos e traços).
+              </div>
+              <div>
+                • Poses 1 e 2 (Esquerda/Centro): Frente V e Perfil 90° anatômicos carecas.
+              </div>
+              <div>
+                • Roupa: Top sem alça e shorts recortados só para pintura sem prioridade.
+              </div>
             </div>
           </div>
         </div>

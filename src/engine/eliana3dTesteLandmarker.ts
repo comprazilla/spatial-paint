@@ -17,29 +17,17 @@ export interface Eliana3DTestePencilStroke {
   points: ReadonlyArray<readonly [number, number]>;
 }
 
-export const ELIANA_3D_TESTE_IMAGE_URL =
-  '/assets/aistudio/princela_eliana_3d_teste_a7744d0b.webp';
+import elianaVerticalVPoseImgUrl from '../assets/images/eliana_vertical_vpose_sheet_1796856635306.jpg';
 
-export const ELIANA_3D_TESTE_NO_BG_URL =
-  '/assets/aistudio/eliana_3d_teste_no_bg.png';
+export const ELIANA_3D_TESTE_IMAGE_URL = elianaVerticalVPoseImgUrl;
 
-export const ELIANA_3D_TESTE_HSV_PENCIL_URL =
-  '/assets/aistudio/eliana_3d_teste_hsv_pencil.png';
-
-export const ELIANA_3D_TESTE_HSV_ZONES_URL =
-  '/assets/aistudio/eliana_3d_teste_hsv_zones.png';
-
-export const ELIANA_3D_TESTE_SKIN_CUTOUT_URL =
-  '/assets/aistudio/eliana_3d_teste_skin_cutout.png';
-
-export const ELIANA_3D_TESTE_HAIR_CROWN_CUTOUT_URL =
-  '/assets/aistudio/eliana_3d_teste_hair_crown_cutout.png';
-
-export const ELIANA_3D_TESTE_OUTFIT_CUTOUT_URL =
-  '/assets/aistudio/eliana_3d_teste_outfit_cutout.png';
-
-export const ELIANA_3D_TESTE_PARKED_SHEET_URL =
-  '/assets/aistudio/eliana_3d_teste_parked_sheet.png';
+export const ELIANA_3D_TESTE_NO_BG_URL = elianaVerticalVPoseImgUrl;
+export const ELIANA_3D_TESTE_HSV_PENCIL_URL = elianaVerticalVPoseImgUrl;
+export const ELIANA_3D_TESTE_HSV_ZONES_URL = elianaVerticalVPoseImgUrl;
+export const ELIANA_3D_TESTE_SKIN_CUTOUT_URL = elianaVerticalVPoseImgUrl;
+export const ELIANA_3D_TESTE_HAIR_CROWN_CUTOUT_URL = elianaVerticalVPoseImgUrl;
+export const ELIANA_3D_TESTE_OUTFIT_CUTOUT_URL = elianaVerticalVPoseImgUrl;
+export const ELIANA_3D_TESTE_PARKED_SHEET_URL = elianaVerticalVPoseImgUrl;
 
 export const ELIANA_3D_TESTE_IMG_W = 1376;
 export const ELIANA_3D_TESTE_IMG_H = 1824;
@@ -1054,12 +1042,9 @@ function buildBody250Points(): Array<{ pxX: number; pxY: number; region: string 
     }
   };
 
-  // 1. Coroa Real + Rubi + Topo do Cabelo: 10 + 6 + 6 + 5 + 5 = 32 pts
-  pushPts(samplePolylineExact(CROWN_OUTER_SPIKES_PATH, 10), 'crown_spikes');
-  pushPts(samplePolylineExact(CROWN_BASE_BAND_PATH, 6), 'crown_base');
-  pushPts(samplePolylineExact(CROWN_RUBY_JEWEL_PATH, 6), 'crown_ruby');
-  pushPts(samplePolylineExact(HEAD_CROWN_DOME_LEFT, 5), 'hair_dome_left');
-  pushPts(samplePolylineExact(HEAD_CROWN_DOME_RIGHT, 5), 'hair_dome_right');
+  // 1. Topo do Cabelo Ruivo / Calota Craniana: 16 + 16 = 32 pts
+  pushPts(samplePolylineExact(HEAD_CROWN_DOME_LEFT, 16), 'hair_dome_left');
+  pushPts(samplePolylineExact(HEAD_CROWN_DOME_RIGHT, 16), 'hair_dome_right');
 
   // 2. Mão Esquerda (24) + Braço Esquerdo Sup (7) + Inf (7) = 38 pts
   pushPts(samplePolylineExact(LEFT_HAND_5_FINGERS_PATH, 24), 'left_hand_5_fingers');

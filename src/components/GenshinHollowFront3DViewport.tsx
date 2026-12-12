@@ -350,6 +350,8 @@ export const GenshinHollowFront3DViewport: React.FC<GenshinHollowFront3DViewport
   const activePropIdRef = useRef<StudioPropId>(activePropId);
   const propTransformModeRef = useRef<PropTransformMode>(propTransformMode);
   const onPropTransformModeChangeRef = useRef(onPropTransformModeChange);
+  const onStatsReadyRef = useRef(onStatsReady);
+  onStatsReadyRef.current = onStatsReady;
   const orbitPresetRef = useRef<Hollow3DCameraOrbitPreset>(orbitPreset);
   const focusPresetRef = useRef<Hollow3DFocusPreset>(focusPreset);
   const parkHairAsideRef = useRef<boolean>(parkHairAside);
@@ -586,7 +588,9 @@ export const GenshinHollowFront3DViewport: React.FC<GenshinHollowFront3DViewport
 
     // Reflexos PBR de estúdio via RoomEnvironment (mantém objetos/metais/cristais ricos sem 404)
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+    roomEnv.dispose();
     scene.environment = envTarget.texture;
     pmremGenerator.dispose();
 
@@ -922,6 +926,7 @@ export const GenshinHollowFront3DViewport: React.FC<GenshinHollowFront3DViewport
     const clock = new THREE.Clock();
     let frameTimerId = 0;
     let disposed = false;
+    let activeSync: WebGLSync | null = null;
 
     const afterDraw = (cb: () => void) => {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -929,11 +934,17 @@ export const GenshinHollowFront3DViewport: React.FC<GenshinHollowFront3DViewport
         frameTimerId = window.setTimeout(cb, 80);
         return;
       }
+      if (activeSync) {
+        gl.deleteSync(activeSync);
+        activeSync = null;
+      }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      activeSync = sync;
       gl.flush();
       const poll = () => {
         if (disposed) {
           if (sync) gl.deleteSync(sync);
+          if (activeSync === sync) activeSync = null;
           return;
         }
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
@@ -941,6 +952,7 @@ export const GenshinHollowFront3DViewport: React.FC<GenshinHollowFront3DViewport
           frameTimerId = window.setTimeout(poll, 5);
         } else {
           if (sync) gl.deleteSync(sync);
+          if (activeSync === sync) activeSync = null;
           frameTimerId = window.setTimeout(cb, 80);
         }
       };
@@ -1297,6 +1309,13 @@ export const GenshinHollowFront3DViewport: React.FC<GenshinHollowFront3DViewport
       tControls.removeEventListener('dragging-changed', onTransformDraggingChanged);
       cancelAnimationFrame(frameTimerId);
       clearTimeout(frameTimerId);
+      if (activeSync) {
+        const gl = renderer.getContext() as WebGL2RenderingContext;
+        if (gl && typeof gl.deleteSync === 'function') {
+          gl.deleteSync(activeSync);
+        }
+        activeSync = null;
+      }
 
       tControls.detach();
       tControls.dispose();
@@ -1329,6 +1348,22 @@ export const GenshinHollowFront3DViewport: React.FC<GenshinHollowFront3DViewport
       mat.dispose();
       wireMat.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
+      if (renderer.domElement.parentElement === container) {
+        container.removeChild(renderer.domElement);
+      }
+      rendererRef.current = null;
+      sceneRef.current = null;
+      cameraRef.current = null;
+      turnaroundCamRef.current = null;
+      controlsRef.current = null;
+      transformControlsRef.current = null;
+      propHostRef.current = null;
+      characterMeshRef.current = null;
+      characterMatRef.current = null;
+      wireRef.current = null;
+      refBackdropGroupRef.current = null;
+      landmarkerGroupRef.current = null;
       if (actionsRefOut) actionsRefOut.current = null;
     };
   }, []);
@@ -1460,13 +1495,11 @@ export const GenshinHollowFront3DViewport: React.FC<GenshinHollowFront3DViewport
       paintMode,
       openShell3D
     );
-    if (onStatsReady) {
-      onStatsReady({
-        vertices: visibleTris * 3,
-        triangles: visibleTris,
-        landmarks: newBuf.model.landmarkPoints3D.length,
-      });
-    }
+    onStatsReadyRef.current?.({
+      vertices: visibleTris * 3,
+      triangles: visibleTris,
+      landmarks: newBuf.model.landmarkPoints3D.length,
+    });
   }, [
     characterVariant,
     visibleLayers,
@@ -1475,7 +1508,6 @@ export const GenshinHollowFront3DViewport: React.FC<GenshinHollowFront3DViewport
     explodeAmount,
     paintMode,
     openShell3D,
-    onStatsReady,
   ]);
 
   // Sincroniza buffers da personagem ao mudar pose/camadas/modo
@@ -1505,13 +1537,11 @@ export const GenshinHollowFront3DViewport: React.FC<GenshinHollowFront3DViewport
       paintMode,
       openShell3D
     );
-    if (onStatsReady) {
-      onStatsReady({
-        vertices: visibleTris * 3,
-        triangles: visibleTris,
-        landmarks: buf.model.landmarkPoints3D.length,
-      });
-    }
+    onStatsReadyRef.current?.({
+      vertices: visibleTris * 3,
+      triangles: visibleTris,
+      landmarks: buf.model.landmarkPoints3D.length,
+    });
   }, [
     mouthOpen3D,
     smile3D,
@@ -1525,7 +1555,6 @@ export const GenshinHollowFront3DViewport: React.FC<GenshinHollowFront3DViewport
     explodeAmount,
     paintMode,
     openShell3D,
-    onStatsReady,
   ]);
 
   // Troca objeto procedural 3D do estúdio sob demanda (com limpeza de memória GPU)

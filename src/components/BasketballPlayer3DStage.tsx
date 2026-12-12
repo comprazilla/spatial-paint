@@ -1,6 +1,7 @@
 import React, { useEffect, useImperativeHandle, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { detectSoftwareWebGL } from '../engine/webglDetect';
 import { X } from 'lucide-react';
 import basketballRefSheetUrl from '../assets/images/basketball_player_ref_sheet_1796772181539.jpg';
 import basketballComparisonUrl from '../assets/images/basketball_v1_v2_v3_comparison.png';
@@ -80,17 +81,6 @@ export interface BasketballPlayer3DStageProps {
   onCloseComparisonModal: () => void;
   onTriangleCountChange?: (count: number) => void;
   stageRef?: React.Ref<UnifiedStageHandle>;
-}
-
-function detectSoftwareWebGL(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
-  try {
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    if (!ext) return false;
-    const renderer = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '');
-    return /SwiftShader|llvmpipe|Software|Microsoft Basic/i.test(renderer);
-  } catch {
-    return false;
-  }
 }
 
 function buildTracingPlaneGeometry(panel: 'front' | 'diag45'): THREE.BufferGeometry {
@@ -878,6 +868,8 @@ export const BasketballPlayer3DStage: React.FC<BasketballPlayer3DStageProps> = (
 
   const liveStateRef = useRef({ rig, showHair, showOutfit });
   liveStateRef.current = { rig, showHair, showOutfit };
+  const onTriangleCountChangeRef = useRef(onTriangleCountChange);
+  onTriangleCountChangeRef.current = onTriangleCountChange;
 
   useEffect(() => {
     orbitRef.current.autoRotate = autoRotate;
@@ -978,7 +970,7 @@ export const BasketballPlayer3DStage: React.FC<BasketballPlayer3DStageProps> = (
 
     const { geo, wireGeo, counts } = buildStaticGpuV3Geometries(v3PaintedMesh);
     triCountsRef.current = counts;
-    onTriangleCountChange?.(
+    onTriangleCountChangeRef.current?.(
       counts.skin + (showHair ? counts.hair : 0) + (showOutfit ? counts.outfit : 0)
     );
 
@@ -1253,6 +1245,19 @@ export const BasketballPlayer3DStage: React.FC<BasketballPlayer3DStageProps> = (
       refTex.dispose();
       envRT.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
+      if (renderer.domElement.parentElement === container) {
+        container.removeChild(renderer.domElement);
+      }
+      sceneRef.current = null;
+      v3ShellMatRef.current = null;
+      v3WireMatRef.current = null;
+      shadowMatRef.current = null;
+      wireLinesRef.current = null;
+      tracingMeshRef.current = null;
+      tracingGeoRef.current = null;
+      tracingMatRef.current = null;
+      canvasElRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [v3PaintedMesh]);
@@ -1344,12 +1349,12 @@ export const BasketballPlayer3DStage: React.FC<BasketballPlayer3DStageProps> = (
       mat.uniforms.uShowHair.value = showHair ? 1.0 : 0.0;
       mat.uniforms.uShowOutfit.value = showOutfit ? 1.0 : 0.0;
       const c = triCountsRef.current;
-      onTriangleCountChange?.(
+      onTriangleCountChangeRef.current?.(
         c.skin + (showHair ? c.hair : 0) + (showOutfit ? c.outfit : 0)
       );
       orbitRef.current.dirty = true;
     }
-  }, [rig, showHair, showOutfit, onTriangleCountChange]);
+  }, [rig, showHair, showOutfit]);
 
   return (
     <div className="relative w-full h-full">

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   Box,
@@ -76,6 +76,10 @@ import {
   type Eliana3DTesteTracingPanel,
 } from './Eliana3DTesteStage';
 import {
+  Ruiva3DStage,
+  type Ruiva3DTracingPanel,
+} from './Ruiva3DStage';
+import {
   VERTICAL_TEST_PALETTE,
   buildVerticalTestV3LandmarkerData,
   type VerticalTestLandmarkFilter,
@@ -105,6 +109,11 @@ import {
   type SoraP3DTracingSheetId,
 } from './SoraPintura3DStage';
 import { SoraPintura3DV11Stage } from './SoraPintura3DV11Stage';
+import { SoraPintura3DV12Stage } from './SoraPintura3DV12Stage';
+import { SoraPintura3DV2Stage } from './SoraPintura3DV2Stage';
+import { SoraPintura3DV3Stage } from './SoraPintura3DV3Stage';
+import { SoraPintura3DV13Stage } from './SoraPintura3DV13Stage';
+import { IndigoV2Stage } from './IndigoV2Stage';
 import {
   SORA_P3D_PALETTE,
   buildSoraPintura3DLandmarks,
@@ -155,30 +164,78 @@ interface StageTabMeta {
 }
 
 const STAGE_TABS: StageTabMeta[] = [
-  // 3 últimos da Engine de Pintura Procedural (Sora v1.1 + Sora v1.0 lado a lado p/ comparação + Eliana 3D)
+  // Versões ativas na Engine de Pintura Procedural (Sora v1.3 Gaiola Dual-Pose + Sora v3 + Sora v2 + Índigo v2 + v1.2/v1.1/v1.0)
+  {
+    id: 'soraPintura3dV13',
+    label: 'Sora v1.3 (Gaiola Dual-Pose 0° × Perfil 90° Careca)',
+    short: 'Sora v1.3',
+    engineTag: 'Pintura',
+    inQuickTop3: true,
+    legacyNote: 'Sora v1.3 · Gaiola Multi-Planos + Remesh PN-Hermite medida 1:1 no Painel 1 (0°) e Painel 2 (Perfil 90°), sem roupa/cabelo',
+  },
+  {
+    id: 'soraPintura3dV3',
+    label: 'Sora v3 (Frontal 0° × Perfil 90° + Recorte Simples)',
+    short: 'Sora v3',
+    engineTag: 'Pintura',
+    inQuickTop3: true,
+    legacyNote: 'Sora v3 · Teste direto Frontal 0° × Perfil Vertical 90° (Painéis 1 e 2) + recorte simples pintado do Painel 3 (sem mexer na Sora v2)',
+  },
+  {
+    id: 'soraPintura3dV2',
+    label: 'Sora v2 (Do Zero · Spray Aéreo + DoG + Depth 3D)',
+    short: 'Sora v2',
+    engineTag: 'Pintura',
+    inQuickTop3: true,
+    legacyNote: 'Sora v2 construída 100% do zero · Cabeça 3D verdadeira, olhos côncavos, boca 3D, corpo 360°, 10 dedos, pés no chão Y=0 + Spray Aéreo + DoG + Depth 3D',
+  },
+  {
+    id: 'indigoV2',
+    label: 'Índigo v2 (Base Índigo + Spray Aéreo + DoG + Depth 3D)',
+    short: 'Índigo v2',
+    engineTag: 'Pintura',
+    inQuickTop3: true,
+    legacyNote: 'Índigo v2 · Base Índigo 360° salva com Spray Aéreo à Distância, DoG 3D e Depth 3D',
+  },
+  {
+    id: 'soraPintura3dV12',
+    label: 'Sora v1.2 (Mantida p/ Comparar)',
+    short: 'Sora v1.2',
+    engineTag: 'Pintura',
+    inQuickTop3: true,
+    legacyNote: 'Sora v1.2 Mantida p/ Comparar · Triangulação com superfície paramétrica prévia',
+  },
   {
     id: 'soraPintura3dV11',
-    label: 'Sora v1.1 (True 3D Multi-Planos · Zero Monster Mash)',
+    label: 'Sora v1.1 (True 3D Multi-Planos · Gaiola Uniforme)',
     short: 'Sora v1.1',
     engineTag: 'Pintura',
     inQuickTop3: true,
-    legacyNote: 'Sora v1.1 · Escultura True 3D Multi-Planos (Zero Monster Mash) + Roupa 360° + Mechas 3D',
+    legacyNote: 'Sora v1.1 · Escultura True 3D Multi-Planos + Remesh Uniforme (Zero Monster Mash)',
   },
   {
     id: 'soraPintura3d',
     label: 'Sora v1.0 (Comparação Domo + PBR Suave)',
     short: 'Sora v1.0',
     engineTag: 'Pintura',
-    inQuickTop3: true,
+    inQuickTop3: false,
     legacyNote: 'Sora v1.0 Mantida p/ Comparar · 6 Recortes + Cabeça HD 3.4× + DoG + Depth',
   },
   {
-    id: 'eliana3dTeste',
-    label: 'Princesa Eliana 3D Teste',
-    short: 'Eliana 3D',
+    id: 'ruiva3d',
+    label: 'Ruiva 3D (Teste Imagem 3D · 3 Poses)',
+    short: 'Ruiva 3D',
     engineTag: 'Pintura',
     inQuickTop3: true,
-    legacyNote: 'Legacy ≤ V2 · Pintura 3D + DoG/Landmarker (400 pts)',
+    legacyNote: 'Ruiva 3D · Construção independente guiada pela folha teste com 3 poses (Pose 3 de referência ruiva, sem coroa)',
+  },
+  {
+    id: 'eliana3dTeste',
+    label: 'Princesa Eliana 3D (1376×1824)',
+    short: 'Princesa Eliana',
+    engineTag: 'Pintura',
+    inQuickTop3: false,
+    legacyNote: 'Princesa Eliana · Pintura 3D Vertical com Coroa Real Dourada e Rubi',
   },
   {
     id: 'verticalTest',
@@ -321,12 +378,15 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
   onCharacterVariantChange,
 }) => {
   // Unified stage + workflow navigation
-  const [activeStage, setActiveStage] = useState<EngineStageId>('soraPintura3dV11');
+  const [activeStage, setActiveStage] = useState<EngineStageId>('ruiva3d');
   const [activeStep, setActiveStep] = useState<EngineWorkflowStep>('construcao');
   const [darkBg, setDarkBg] = useState(false);
   const [styleMode, setStyleMode] = useState<UnifiedStyleMode>('pintado');
   const [lighting, setLighting] = useState<UnifiedLightingState>(DEFAULT_UNIFIED_LIGHTING);
   const [rig, setRig] = useState<UnifiedRigState>(DEFAULT_UNIFIED_RIG);
+
+  // Ruiva 3D (1920×1280) — Personagem Independente 100% do Zero (Pose 3 Ref Oficial, Pose 1 Frente V, Pose 2 Perfil)
+  const [ruivaTracingPanel, setRuivaTracingPanel] = useState<Ruiva3DTracingPanel>('pose3_ref');
 
   // Sora Pintura 3D (6 Vistas Combinadas: 3 Corpo + 3 Cabeça HD 3.42x + DoG + Depth + Landmarker + 80 Ossos)
   const [soraP3dSubMode, setSoraP3dSubMode] = useState<SoraP3DSubMode>('none');
@@ -347,7 +407,7 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
   const [vertPixelArt, setVertPixelArt] = useState(false);
   const [vertPixelRes, setVertPixelRes] = useState(144);
   const [vertShowRef, setVertShowRef] = useState(true);
-  const vertLmCounts = buildVerticalTestV3LandmarkerData().counts;
+  const vertLmCounts = useMemo(() => buildVerticalTestV3LandmarkerData().counts, []);
 
   // Eliana Master Datasheet (1376x768) — SOMENTE POSE 1: 400 Pontos Landmarker (150 Rosto + 250 Corpo) + Wireframe Rosto ON + Contorno a Lápis Corrigido
   const [elianaLandmarkFilter, setElianaLandmarkFilter] = useState<ElianaLandmarkFilter>('all');
@@ -357,18 +417,18 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
   const [elianaPixelArt, setElianaPixelArt] = useState(false);
   const [elianaPixelRes, setElianaPixelRes] = useState(144);
   const [elianaShowRef, setElianaShowRef] = useState(true);
-  const elianaLandmarkerData = buildElianaV3LandmarkerData();
+  const elianaLandmarkerData = useMemo(() => buildElianaV3LandmarkerData(), []);
   const elianaLmCounts = elianaLandmarkerData.counts;
 
-  // Princesa Eliana 3D Teste (1376x1824) — Modelo 3D 360° Procedural + 400 Pontos Landmarker (150 Rosto + 250 Corpo/Coroa) + Wireframe Rosto ON + Extração HSV/DoG
+  // Ruiva 3D (1920×1280) — Modelo 3D 360° Procedural + Imagem de Teste 3D (3 Poses: Frente V, Perfil 90° e Pose 3 Referência Ruiva)
   const [eliana3dLandmarkFilter, setEliana3dLandmarkFilter] = useState<Eliana3DTesteLandmarkFilter>('all');
   const [eliana3dTracingMode, setEliana3dTracingMode] = useState<'behind' | 'overlay' | 'off'>('behind');
-  const [eliana3dTracingPanel, setEliana3dTracingPanel] = useState<Eliana3DTesteTracingPanel>('pose1_front');
+  const [eliana3dTracingPanel, setEliana3dTracingPanel] = useState<Eliana3DTesteTracingPanel>('pose3_ref');
   const [eliana3dTracingOpacity, setEliana3dTracingOpacity] = useState(0.54);
   const [eliana3dPixelArt, setEliana3dPixelArt] = useState(false);
   const [eliana3dPixelRes, setEliana3dPixelRes] = useState(144);
   const [eliana3dShowRef, setEliana3dShowRef] = useState(true);
-  const eliana3dLandmarkerData = buildEliana3DTesteLandmarkerData();
+  const eliana3dLandmarkerData = useMemo(() => buildEliana3DTesteLandmarkerData(), []);
   const eliana3dLmCounts = eliana3dLandmarkerData.counts;
 
   // Shared visibility & dock state
@@ -650,6 +710,30 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
     [activeStage]
   );
 
+  const closeSoraP3dRefModal = useCallback(() => setSoraP3dShowRefModal(false), []);
+  const toggleRefCrop = useCallback(() => setRefCropFront((v) => !v), []);
+  const closeRef = useCallback(() => setShowRef(false), []);
+  const closeComparisonModal = useCallback(() => setShowComparisonModal(false), []);
+  const closeVertRefCard = useCallback(() => setVertShowRef(false), []);
+  const closeElianaRefCard = useCallback(() => setElianaShowRef(false), []);
+  const closeEliana3dRefCard = useCallback(() => setEliana3dShowRef(false), []);
+  const handleIndigoStatsReady = useCallback(
+    (s: { triangles: number }) => setTriangleCount(s.triangles),
+    []
+  );
+
+  // Build visible layers for Índigo respecting unified showHair / showOutfit toggles
+  const indigoEffectiveLayers = useMemo<Record<Genshin2DLayerId, boolean>>(
+    () => ({
+      ...indigoVisibleLayers,
+      backHair: showHair,
+      frontHair: showHair,
+      cropTop: showOutfit,
+      shorts: showOutfit,
+    }),
+    [indigoVisibleLayers, showHair, showOutfit]
+  );
+
   // Sync Tailwind dark class when inside Engine 360°
   if (!open) return null;
 
@@ -672,15 +756,6 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
   const domainLegacyTabs = STAGE_TABS.filter(
     (t) => t.engineTag === activeDomain && !t.inQuickTop3
   );
-
-  // Build visible layers for Índigo respecting unified showHair / showOutfit toggles
-  const indigoEffectiveLayers: Record<Genshin2DLayerId, boolean> = {
-    ...indigoVisibleLayers,
-    backHair: showHair,
-    frontHair: showHair,
-    cropTop: showOutfit,
-    shorts: showOutfit,
-  };
 
   // Compute live Indigo armRaise & pose animation mapping from unified rig
   const indigoArmRaise =
@@ -709,6 +784,121 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
           SINGLE ACTIVE 3D VIEWPORT (only 1 WebGL context alive at a time)
          ═══════════════════════════════════════════════════════════════════ */}
       <div className="absolute inset-0 w-full h-full">
+        {activeStage === 'soraPintura3dV13' && (
+          <SoraPintura3DV13Stage
+            darkBg={darkBg}
+            styleMode={styleMode}
+            subMode={soraP3dSubMode}
+            lighting={lighting}
+            rig={rig}
+            showHair={showHair}
+            showOutfit={showOutfit}
+            showWireframe={showWireframe}
+            showDoGInk3D={soraP3dShowDoGInk}
+            autoRotate={autoRotate}
+            landmarkFilter={soraP3dLandmarkFilter}
+            tracingMode={soraP3dTracingMode}
+            tracingOpacity={soraP3dTracingOpacity}
+            tracingSheet={soraP3dTracingSheet}
+            showRefModal={soraP3dShowRefModal}
+            onCloseRefModal={closeSoraP3dRefModal}
+            onTriangleCountChange={setTriangleCount}
+            stageRef={unifiedStageRef}
+          />
+        )}
+
+        {activeStage === 'soraPintura3dV3' && (
+          <SoraPintura3DV3Stage
+            darkBg={darkBg}
+            styleMode={styleMode}
+            subMode={soraP3dSubMode}
+            lighting={lighting}
+            rig={rig}
+            showHair={showHair}
+            showOutfit={showOutfit}
+            showWireframe={showWireframe}
+            showDoGInk3D={soraP3dShowDoGInk}
+            autoRotate={autoRotate}
+            landmarkFilter={soraP3dLandmarkFilter}
+            tracingMode={soraP3dTracingMode}
+            tracingOpacity={soraP3dTracingOpacity}
+            tracingSheet={soraP3dTracingSheet}
+            showRefModal={soraP3dShowRefModal}
+            onCloseRefModal={closeSoraP3dRefModal}
+            onTriangleCountChange={setTriangleCount}
+            stageRef={unifiedStageRef}
+          />
+        )}
+
+        {activeStage === 'soraPintura3dV2' && (
+          <SoraPintura3DV2Stage
+            darkBg={darkBg}
+            styleMode={styleMode}
+            subMode={soraP3dSubMode}
+            lighting={lighting}
+            rig={rig}
+            showHair={showHair}
+            showOutfit={showOutfit}
+            showWireframe={showWireframe}
+            showDoGInk3D={soraP3dShowDoGInk}
+            autoRotate={autoRotate}
+            landmarkFilter={soraP3dLandmarkFilter}
+            tracingMode={soraP3dTracingMode}
+            tracingOpacity={soraP3dTracingOpacity}
+            tracingSheet={soraP3dTracingSheet}
+            showRefModal={soraP3dShowRefModal}
+            onCloseRefModal={closeSoraP3dRefModal}
+            onTriangleCountChange={setTriangleCount}
+            stageRef={unifiedStageRef}
+          />
+        )}
+
+        {activeStage === 'indigoV2' && (
+          <IndigoV2Stage
+            darkBg={darkBg}
+            styleMode={styleMode}
+            subMode={soraP3dSubMode}
+            lighting={lighting}
+            rig={rig}
+            showHair={showHair}
+            showOutfit={showOutfit}
+            showWireframe={showWireframe}
+            showDoGInk3D={soraP3dShowDoGInk}
+            autoRotate={autoRotate}
+            landmarkFilter={soraP3dLandmarkFilter}
+            tracingMode={soraP3dTracingMode}
+            tracingOpacity={soraP3dTracingOpacity}
+            tracingSheet={soraP3dTracingSheet}
+            showRefModal={soraP3dShowRefModal}
+            onCloseRefModal={closeSoraP3dRefModal}
+            onTriangleCountChange={setTriangleCount}
+            stageRef={unifiedStageRef}
+          />
+        )}
+
+        {activeStage === 'soraPintura3dV12' && (
+          <SoraPintura3DV12Stage
+            darkBg={darkBg}
+            styleMode={styleMode}
+            subMode={soraP3dSubMode}
+            lighting={lighting}
+            rig={rig}
+            showHair={showHair}
+            showOutfit={showOutfit}
+            showWireframe={showWireframe}
+            showDoGInk3D={soraP3dShowDoGInk}
+            autoRotate={autoRotate}
+            landmarkFilter={soraP3dLandmarkFilter}
+            tracingMode={soraP3dTracingMode}
+            tracingOpacity={soraP3dTracingOpacity}
+            tracingSheet={soraP3dTracingSheet}
+            showRefModal={soraP3dShowRefModal}
+            onCloseRefModal={closeSoraP3dRefModal}
+            onTriangleCountChange={setTriangleCount}
+            stageRef={unifiedStageRef}
+          />
+        )}
+
         {activeStage === 'soraPintura3dV11' && (
           <SoraPintura3DV11Stage
             darkBg={darkBg}
@@ -726,7 +916,7 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
             tracingOpacity={soraP3dTracingOpacity}
             tracingSheet={soraP3dTracingSheet}
             showRefModal={soraP3dShowRefModal}
-            onCloseRefModal={() => setSoraP3dShowRefModal(false)}
+            onCloseRefModal={closeSoraP3dRefModal}
             onTriangleCountChange={setTriangleCount}
             stageRef={unifiedStageRef}
           />
@@ -749,7 +939,7 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
             tracingOpacity={soraP3dTracingOpacity}
             tracingSheet={soraP3dTracingSheet}
             showRefModal={soraP3dShowRefModal}
-            onCloseRefModal={() => setSoraP3dShowRefModal(false)}
+            onCloseRefModal={closeSoraP3dRefModal}
             onTriangleCountChange={setTriangleCount}
             stageRef={unifiedStageRef}
           />
@@ -767,13 +957,13 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
             autoRotate={autoRotate}
             showRef={showRef}
             refCropFront={refCropFront}
-            onToggleRefCrop={() => setRefCropFront((v) => !v)}
-            onCloseRef={() => setShowRef(false)}
+            onToggleRefCrop={toggleRefCrop}
+            onCloseRef={closeRef}
             tracingMode={tracingMode}
             tracingOpacity={tracingOpacity}
             tracingPanel={tracingPanel}
             showComparisonModal={showComparisonModal}
-            onCloseComparisonModal={() => setShowComparisonModal(false)}
+            onCloseComparisonModal={closeComparisonModal}
             onTriangleCountChange={setTriangleCount}
             stageRef={unifiedStageRef}
           />
@@ -796,7 +986,7 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
             pixelArtMode={vertPixelArt}
             pixelResHeight={vertPixelRes}
             showRefCard={vertShowRef}
-            onCloseRefCard={() => setVertShowRef(false)}
+            onCloseRefCard={closeVertRefCard}
             onTriangleCountChange={setTriangleCount}
             stageRef={unifiedStageRef}
           />
@@ -819,7 +1009,19 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
             pixelArtMode={elianaPixelArt}
             pixelResHeight={elianaPixelRes}
             showRefCard={elianaShowRef}
-            onCloseRefCard={() => setElianaShowRef(false)}
+            onCloseRefCard={closeElianaRefCard}
+            onTriangleCountChange={setTriangleCount}
+            stageRef={unifiedStageRef}
+          />
+        )}
+
+        {activeStage === 'ruiva3d' && (
+          <Ruiva3DStage
+            darkBg={darkBg}
+            styleMode={styleMode}
+            lighting={lighting}
+            rig={rig}
+            tracingPanel={ruivaTracingPanel}
             onTriangleCountChange={setTriangleCount}
             stageRef={unifiedStageRef}
           />
@@ -842,7 +1044,7 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
             pixelArtMode={eliana3dPixelArt}
             pixelResHeight={eliana3dPixelRes}
             showRefCard={eliana3dShowRef}
-            onCloseRefCard={() => setEliana3dShowRef(false)}
+            onCloseRefCard={closeEliana3dRefCard}
             onTriangleCountChange={setTriangleCount}
             stageRef={unifiedStageRef}
           />
@@ -907,7 +1109,7 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
             lightAngleDeg={lighting.lightAngleDeg}
             shadowStrength={lighting.shadowStrength}
             onPropTransformModeChange={setIndigoPropMode}
-            onStatsReady={(s) => setTriangleCount(s.triangles)}
+            onStatsReady={handleIndigoStatsReady}
             canvasRefOut={indigoCanvasRef}
             actionsRefOut={indigoActionsRef}
           />
@@ -1934,36 +2136,110 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
                 </div>
               )}
 
-              {/* SORA PINTURA 3D (v1.1 SEM BALÃO <-> v1.0 COMPARAÇÃO: 6 VISTAS + DoG + DEPTH + LANDMARKER + 80 OSSOS) */}
-              {(activeStage === 'soraPintura3dV11' || activeStage === 'soraPintura3d') && (
+              {/* SORA PINTURA 3D & ÍNDIGO V2 (Sora v1.3 Gaiola Dual-Pose ↔ Sora v3 ↔ Sora v2 ↔ Índigo v2 ↔ v1.2 ↔ v1.1 ↔ v1.0) */}
+              {(activeStage === 'soraPintura3dV13' ||
+                activeStage === 'soraPintura3dV3' ||
+                activeStage === 'soraPintura3dV2' ||
+                activeStage === 'indigoV2' ||
+                activeStage === 'soraPintura3dV12' ||
+                activeStage === 'soraPintura3dV11' ||
+                activeStage === 'soraPintura3d' ||
+                activeStage === 'ruiva3d' ||
+                activeStage === 'eliana3dTeste') && (
                 <div className="space-y-3 pt-2 border-t border-slate-500/15">
-                  {/* 0. Comparador Direto A/B: Sora v1.1 (Planos + Bainha Aberta + Cel) vs Sora v1.0 (Domo) */}
+                  {/* 0. Comparador Direto: Ruiva 3D vs Sora v1.3 vs Sora v3 vs Sora v2 vs Índigo v2 */}
                   <div className="space-y-1.5">
                     <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
-                      Comparar Evolução (v1.1 ↔ v1.0)
+                      Comparar Versões (Ruiva 3D ↔ Sora v1.3 ↔ v3 ↔ v2 ↔ Índigo v2)
                     </div>
                     <div className="grid grid-cols-2 gap-1">
                       <button
                         type="button"
-                        onClick={() => setActiveStage('soraPintura3dV11')}
-                        className={`py-1.5 px-1.5 rounded-lg border text-[10.5px] font-bold cursor-pointer transition-colors ${
-                          activeStage === 'soraPintura3dV11'
+                        onClick={() => setActiveStage('ruiva3d')}
+                        className={`col-span-2 py-1.5 px-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                          activeStage === 'ruiva3d'
+                            ? 'bg-amber-600 text-white border-amber-500 shadow-xs'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        Ruiva 3D (Teste Imagem 3D · Pose 3 Ref)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveStage('soraPintura3dV13')}
+                        className={`col-span-2 py-1.5 px-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                          activeStage === 'soraPintura3dV13'
+                            ? 'bg-amber-600 text-white border-amber-500 shadow-xs'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        Sora v1.3 (Gaiola Dual-Pose Careca)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveStage('soraPintura3dV3')}
+                        className={`col-span-2 py-1.5 px-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                          activeStage === 'soraPintura3dV3'
+                            ? 'bg-cyan-600 text-white border-cyan-500 shadow-xs'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        Sora v3 (Frontal×Perfil + Recorte)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveStage('soraPintura3dV2')}
+                        className={`py-1.5 px-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                          activeStage === 'soraPintura3dV2'
                             ? 'bg-emerald-600 text-white border-emerald-500 shadow-xs'
                             : subtleBtnCls
                         }`}
                       >
-                        Sora v1.1 (Sem Balão)
+                        Sora v2 (Do Zero)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveStage('indigoV2')}
+                        className={`py-1.5 px-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                          activeStage === 'indigoV2'
+                            ? 'bg-indigo-600 text-white border-indigo-500 shadow-xs'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        Índigo v2
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveStage('soraPintura3dV12')}
+                        className={`py-1.5 px-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                          activeStage === 'soraPintura3dV12'
+                            ? 'bg-violet-600 text-white border-violet-500 shadow-xs'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        v1.2 Anterior
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveStage('soraPintura3dV11')}
+                        className={`py-1.5 px-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
+                          activeStage === 'soraPintura3dV11'
+                            ? 'bg-sky-600 text-white border-sky-500 shadow-xs'
+                            : subtleBtnCls
+                        }`}
+                      >
+                        v1.1 Gaiola
                       </button>
                       <button
                         type="button"
                         onClick={() => setActiveStage('soraPintura3d')}
-                        className={`py-1.5 px-1.5 rounded-lg border text-[10.5px] font-bold cursor-pointer transition-colors ${
+                        className={`col-span-2 py-1.5 px-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
                           activeStage === 'soraPintura3d'
                             ? 'bg-amber-500 text-white border-amber-400 shadow-xs'
                             : subtleBtnCls
                         }`}
                       >
-                        Sora v1.0 (Anterior)
+                        v1.0 Balão
                       </button>
                     </div>
                   </div>
@@ -2217,61 +2493,66 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
                 </div>
               )}
 
-              {/* PRINCESA ELIANA 3D TESTE (1376×1824) — 400 PONTOS LANDMARKER (150 ROSTO + 250 CORPO/COROA) + WIREFRAME ROSTO ON + CONTORNO A LÁPIS 1:1 */}
-              {activeStage === 'eliana3dTeste' && (
+              {/* RUIVA 3D TESTE (1920×1280) — IMAGEM DE TESTE 3D COM 3 POSES (FRENTE V, PERFIL 90° E POSE 3 REFERÊNCIA RUIVA) */}
+              {activeStage === 'ruiva3d' && (
                 <div className="space-y-3 pt-2 border-t border-slate-500/15">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
-                        Landmarker 3D Teste (400 pts)
-                      </span>
-                      <span className={`text-[10px] font-mono ${mutedTextCls}`}>
-                        {eliana3dLandmarkFilter === 'off'
-                          ? '0 pts'
-                          : eliana3dLandmarkFilter === 'all'
-                            ? `${eliana3dLandmarkerData.totalCount} pts`
-                            : `${eliana3dLmCounts[eliana3dLandmarkFilter]} pts`}
-                      </span>
+                  <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] space-y-1">
+                    <div className="flex items-center gap-1.5 font-bold text-amber-500">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Ruiva 3D · Imagem de Teste 3D</span>
+                    </div>
+                    <p className={`text-[10px] leading-relaxed ${mutedTextCls}`}>
+                      <strong>Pose 3 é a Referência Oficial</strong> (cabelo ruivo longo, olhos e traços faciais, sem coroa). As Poses 1 e 2 são as vistas ortográficas de trabalho (careca e braços abertos). A roupa foi recortada e pintada só por cima sem prioridade.
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5 pt-1 border-t border-slate-500/15">
+                    <div className={`text-[10px] font-bold uppercase tracking-wider ${mutedTextCls}`}>
+                      Folha de Projeção 3D
                     </div>
                     <div className="grid grid-cols-2 gap-1">
                       {(
                         [
-                          { id: 'all' as const, label: `Todos 400 (${eliana3dLandmarkerData.totalCount})` },
-                          { id: 'faceDense' as const, label: `Rosto (${eliana3dLmCounts.faceDense})` },
-                          { id: 'pose1' as const, label: `Corpo/Coroa (${eliana3dLmCounts.pose1})` },
-                          { id: 'off' as const, label: 'Ocultar' },
+                          { id: 'pose3_ref' as const, label: 'Pose 3 (Ref Ruiva)' },
+                          { id: 'pose1_front' as const, label: 'Pose 1 (Frente V)' },
+                          { id: 'pose2_side' as const, label: 'Pose 2 (Perfil 90°)' },
+                          { id: 'full_sheet' as const, label: '3 Vistas (Folha 3D)' },
                         ] as const
-                      ).map((opt) => (
+                      ).map((p) => (
                         <button
-                          key={opt.id}
+                          key={p.id}
                           type="button"
-                          onClick={() => {
-                            setEliana3dLandmarkFilter(opt.id);
-                            if (opt.id === 'faceDense') {
-                              setEliana3dTracingPanel('face_zoom');
-                              handleSelectAngle('front');
-                              handleSelectFocus('face');
-                            } else if (opt.id === 'pose1' || opt.id === 'all') {
-                              setEliana3dTracingPanel('pose1_front');
-                              handleSelectAngle('front');
-                              handleSelectFocus('full');
-                            }
-                          }}
-                          className={`py-1.5 px-1 rounded-lg border text-[10px] font-bold cursor-pointer transition-colors ${
-                            eliana3dLandmarkFilter === opt.id
-                              ? 'bg-sky-600 text-white border-sky-500 shadow-xs'
+                          onClick={() => setRuivaTracingPanel(p.id)}
+                          className={`py-1 rounded text-[10px] font-bold border cursor-pointer ${
+                            ruivaTracingPanel === p.id
+                              ? 'bg-amber-600 text-white border-amber-500 shadow-xs'
                               : subtleBtnCls
                           }`}
                         >
-                          {opt.label}
+                          {p.label}
                         </button>
                       ))}
                     </div>
                   </div>
+                </div>
+              )}
 
-                  <div className="space-y-1.5 pt-1.5 border-t border-slate-500/15">
+              {/* PRINCESA ELIANA 3D (1376×1824) */}
+              {activeStage === 'eliana3dTeste' && (
+                <div className="space-y-3 pt-2 border-t border-slate-500/15">
+                  <div className="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-[11px] space-y-1">
+                    <div className="flex items-center gap-1.5 font-bold text-rose-500">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Princesa Eliana 3D (1376×1824)</span>
+                    </div>
+                    <p className={`text-[10px] leading-relaxed ${mutedTextCls}`}>
+                      Personagem Princesa Eliana com coroa real dourada e rubi central, preservada intacta na sua folha vertical oficial.
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5 pt-1 border-t border-slate-500/15">
                     <div className="flex items-center justify-between text-[11px] font-semibold">
-                      <span>Papel Vegetal 1:1 (1376×1824)</span>
+                      <span>Papel Vegetal 3D (1920×1280)</span>
                       <div className="flex gap-1">
                         {(['behind', 'overlay', 'off'] as const).map((m) => (
                           <button
@@ -2294,8 +2575,10 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
                         <div className="grid grid-cols-2 gap-1">
                           {(
                             [
-                              { id: 'pose1_front' as const, label: 'Corpo (400 pts)', ang: 'front' as const, foc: 'full' as const },
-                              { id: 'face_zoom' as const, label: 'Rosto (150 + Wire)', ang: 'front' as const, foc: 'face' as const },
+                              { id: 'pose3_ref' as const, label: 'Pose 3 (Ref Ruiva)', ang: 'threeQuarter' as const, foc: 'full' as const },
+                              { id: 'pose1_front' as const, label: 'Pose 1 (Frente V)', ang: 'front' as const, foc: 'full' as const },
+                              { id: 'pose2_side' as const, label: 'Pose 2 (Perfil 90°)', ang: 'profile' as const, foc: 'full' as const },
+                              { id: 'full_sheet' as const, label: '3 Vistas (Folha 3D)', ang: 'front' as const, foc: 'full' as const },
                             ] as const
                           ).map((p) => (
                             <button
@@ -2308,7 +2591,7 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
                               }}
                               className={`py-1 rounded text-[10px] font-bold border cursor-pointer ${
                                 eliana3dTracingPanel === p.id
-                                  ? 'bg-sky-600 text-white border-sky-500'
+                                  ? 'bg-amber-600 text-white border-amber-500 shadow-xs'
                                   : subtleBtnCls
                               }`}
                             >
@@ -2332,12 +2615,12 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
                       onClick={() => setEliana3dShowRef((v) => !v)}
                       className={`w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer ${
                         eliana3dShowRef
-                          ? 'bg-sky-600 text-white border-sky-500'
+                          ? 'bg-amber-600 text-white border-amber-500 shadow-xs'
                           : subtleBtnCls
                       }`}
                     >
                       <ImageIcon className="w-3.5 h-3.5" />
-                      <span>{eliana3dShowRef ? 'Referência 3D Teste Visível' : 'Mostrar Referência 3D Teste'}</span>
+                      <span>{eliana3dShowRef ? 'Ocultar Card da Imagem 3D' : 'Exibir Card da Imagem 3D (Pose 3 Ref)'}</span>
                     </button>
                   </div>
 
@@ -2875,6 +3158,14 @@ export const AnimeOriginal2DStudio: React.FC<AnimeOriginal2DStudioProps> = ({
                   <span>Roupa</span>
                 </button>
               </div>
+
+              {activeStage === 'soraPintura3dV13' && (
+                <div className="pt-2 border-t border-slate-500/15">
+                  <p className={`text-[11px] leading-snug ${mutedTextCls}`}>
+                    Na <strong className="font-semibold">Sora v1.3</strong>, cabelo e roupa permanecem vazios (0 vértices) para validar a gaiola dual-pose frontal × perfil 90° sem interferência visual.
+                  </p>
+                </div>
+              )}
 
               {/* IMPORTADOS HAIR & GARMENTS */}
               {activeStage === 'engine0' && e0ImportedInfo?.isExternalObject && (

@@ -7,6 +7,7 @@ import React, {
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { detectSoftwareWebGL } from '../engine/webglDetect';
 import { Layers, Sparkles, X } from 'lucide-react';
 import soraBodySheetImg from '../assets/images/sora_datasheet_3views_1797003051879.jpg';
 import soraHeadSheetImg from '../assets/images/sora_hair_headsheet_3views_1797003054452.jpg';
@@ -72,17 +73,6 @@ const FOCUS_TARGETS_M: Record<
 
 const _tmpVec = new THREE.Vector3();
 const _tmpDir = new THREE.Vector3();
-
-function detectSoftwareWebGL(): boolean {
-  if (typeof document === 'undefined') return false;
-  const gl = document.createElement('canvas').getContext('webgl2');
-  if (!gl) return true;
-  const ext = gl.getExtension('WEBGL_debug_renderer_info');
-  const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
-  const gpu = String(gl.getParameter(param));
-  gl.getExtension('WEBGL_lose_context')?.loseContext();
-  return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-}
 
 /**
  * Custom radial contact shadow disc BufferGeometry (zero Three.js primitives).
@@ -151,6 +141,8 @@ export const SoraPintura3DV11Stage: React.FC<SoraPintura3DV11StageProps> = ({
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const characterRef = useRef<SoraPintura3DCharacter | null>(null);
+  const onTriangleCountChangeRef = useRef(onTriangleCountChange);
+  onTriangleCountChangeRef.current = onTriangleCountChange;
 
   const camAnimRef = useRef<{
     active: boolean;
@@ -331,9 +323,11 @@ export const SoraPintura3DV11Stage: React.FC<SoraPintura3DV11StageProps> = ({
     rendererRef.current = renderer;
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envMap = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envMap;
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmremGenerator.fromScene(roomEnv, 0.04);
+    scene.environment = envTarget.texture;
     scene.environmentIntensity = 0.24;
+    roomEnv.dispose();
     pmremGenerator.dispose();
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -396,7 +390,7 @@ export const SoraPintura3DV11Stage: React.FC<SoraPintura3DV11StageProps> = ({
     const character = buildSoraPintura3DV11Character();
     characterRef.current = character;
     scene.add(character.rootGroup);
-    onTriangleCountChange?.(character.stats.totalTriangles);
+    onTriangleCountChangeRef.current?.(character.stats.totalTriangles);
 
     // Dual-Sheet 3D Landmark Point Clouds
     const landmarkGroup = new THREE.Group();
@@ -516,21 +510,30 @@ export const SoraPintura3DV11Stage: React.FC<SoraPintura3DV11StageProps> = ({
     let frameId = 0;
     let unmounted = false;
 
+    let activeSync: WebGLSync | null = null;
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
       const sync = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
+      activeSync = sync;
       gl.flush();
       if (!sync) {
         frameId = window.setTimeout(cb, 80);
         return;
       }
       const poll = () => {
-        if (unmounted) return;
+        if (unmounted) {
+          if (activeSync === sync) {
+            gl.deleteSync(sync);
+            activeSync = null;
+          }
+          return;
+        }
         const state = gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (state === gl.UNSIGNALED) {
           frameId = window.setTimeout(poll, 5);
         } else {
           gl.deleteSync(sync);
+          if (activeSync === sync) activeSync = null;
           frameId = window.setTimeout(cb, 80);
         }
       };
@@ -620,6 +623,11 @@ export const SoraPintura3DV11Stage: React.FC<SoraPintura3DV11StageProps> = ({
       window.removeEventListener('resize', handleResize);
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      if (activeSync) {
+        const gl = renderer.getContext() as WebGL2RenderingContext;
+        gl.deleteSync?.(activeSync);
+        activeSync = null;
+      }
       controls.removeEventListener('start', handleControlStart);
       controls.dispose();
       for (const grp of lmGroups) {
@@ -628,11 +636,20 @@ export const SoraPintura3DV11Stage: React.FC<SoraPintura3DV11StageProps> = ({
       }
       floorDiscGeom.dispose();
       floorDiscMat.dispose();
-      envMap.dispose();
+      envTarget.dispose();
       character.dispose();
+      characterRef.current = null;
       renderer.dispose();
+      renderer.forceContextLoss();
+      if (renderer.domElement.parentNode === container) {
+        container.removeChild(renderer.domElement);
+      }
+      rendererRef.current = null;
+      sceneRef.current = null;
+      cameraRef.current = null;
+      controlsRef.current = null;
     };
-  }, [landmarkData, onTriangleCountChange]);
+  }, [landmarkData]);
 
   const activeSheetUrl = SORA_P3D_ASSET_URLS[tracingSheet];
   const isHeadCrop =

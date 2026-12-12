@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { detectSoftwareWebGL } from '../engine/webglDetect';
 import {
   ArrowLeft,
   Bone,
@@ -124,15 +125,7 @@ export const ProceduralV2Stage: React.FC<ProceduralV2StageProps> = ({
     const container = mountRef.current;
     if (!container) return;
 
-    const isSoftwareGl = (() => {
-      const probe = document.createElement('canvas').getContext('webgl2');
-      if (!probe) return true;
-      const ext = probe.getExtension('WEBGL_debug_renderer_info');
-      const param = ext ? ext.UNMASKED_RENDERER_WEBGL : probe.RENDERER;
-      const gpu = String(probe.getParameter(param));
-      probe.getExtension('WEBGL_lose_context')?.loseContext();
-      return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
-    })();
+    const isSoftwareGl = detectSoftwareWebGL();
 
     const width = Math.max(320, container.clientWidth);
     const height = Math.max(320, container.clientHeight);
@@ -156,8 +149,10 @@ export const ProceduralV2Stage: React.FC<ProceduralV2StageProps> = ({
     sceneRef.current = scene;
 
     const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmrem.fromScene(roomEnv, 0.04);
+    scene.environment = envTarget.texture;
+    roomEnv.dispose();
     pmrem.dispose();
 
     const camera = new THREE.PerspectiveCamera(34, width / height, 0.05, 30);
@@ -228,17 +223,26 @@ export const ProceduralV2Stage: React.FC<ProceduralV2StageProps> = ({
     let frameId = 0;
     let disposed = false;
 
+    let activeSync: WebGLSync | null = null;
     const afterDraw = (cb: () => void) => {
       const gl = renderer.getContext() as WebGL2RenderingContext;
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      activeSync = sync;
       gl.flush();
       const poll = () => {
-        if (disposed) return;
+        if (disposed) {
+          if (sync && activeSync === sync) {
+            gl.deleteSync(sync);
+            activeSync = null;
+          }
+          return;
+        }
         const status = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (status === gl.UNSIGNALED) {
           frameId = window.setTimeout(poll, 5);
         } else {
           if (sync) gl.deleteSync(sync);
+          if (activeSync === sync) activeSync = null;
           frameId = window.setTimeout(cb, 80);
         }
       };
@@ -320,6 +324,11 @@ export const ProceduralV2Stage: React.FC<ProceduralV2StageProps> = ({
       disposed = true;
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      if (activeSync) {
+        const gl = renderer.getContext() as WebGL2RenderingContext;
+        gl.deleteSync?.(activeSync);
+        activeSync = null;
+      }
       window.removeEventListener('resize', onResize);
       controls.dispose();
       if (charRef.current) {
@@ -331,8 +340,9 @@ export const ProceduralV2Stage: React.FC<ProceduralV2StageProps> = ({
       floorMat.dispose();
       grid.geometry.dispose();
       (grid.material as THREE.Material).dispose();
-      envTex.dispose();
+      envTarget.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
@@ -407,6 +417,14 @@ export const ProceduralV2Stage: React.FC<ProceduralV2StageProps> = ({
     };
     // Rebuild only when custom reference URL changes
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customRefUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (customRefUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(customRefUrl);
+      }
+    };
   }, [customRefUrl]);
 
   const handleUploadRef = (e: React.ChangeEvent<HTMLInputElement>) => {

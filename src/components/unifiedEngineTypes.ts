@@ -1,4 +1,10 @@
 export type EngineStageId =
+  | 'ruiva3d'
+  | 'soraPintura3dV13'
+  | 'soraPintura3dV3'
+  | 'soraPintura3dV2'
+  | 'indigoV2'
+  | 'soraPintura3dV12'
   | 'soraPintura3dV11'
   | 'soraPintura3d'
   | 'verticalTest'

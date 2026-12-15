@@ -1,6 +1,11 @@
+import compression from 'compression';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+
+if (process.env.DISABLE_HMR === undefined) {
+  process.env.DISABLE_HMR = 'true';
+}
 
 interface SavedCharacterEntry {
   id: string;
@@ -186,6 +191,7 @@ async function startServer() {
   await ensureCharDir();
   const app = express();
 
+  app.use(compression());
   app.use(express.json({ limit: '45mb' }));
 
   // Serve saved workspace characters directly (fresh without aggressive immutable caching)

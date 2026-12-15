@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Bone,
@@ -6,6 +6,7 @@ import {
   Cpu,
   Download,
   FileCode2,
+  FlaskConical,
   FlipHorizontal2,
   Gamepad2,
   Gauge,
@@ -29,9 +30,18 @@ import {
   Wind,
   X,
 } from 'lucide-react';
-import { PixelArtHDStudioModal } from './pixelart/PixelArtHDStudioModal';
-import { PlaygroundStudio } from './playground/PlaygroundStudio';
-import { ProceduralV2Stage } from './components/ProceduralV2Stage';
+const PixelArtHDStudioModal = React.lazy(() =>
+  import('./pixelart/PixelArtHDStudioModal').then((m) => ({ default: m.PixelArtHDStudioModal }))
+);
+const PlaygroundStudio = React.lazy(() =>
+  import('./playground/PlaygroundStudio').then((m) => ({ default: m.PlaygroundStudio }))
+);
+const ProceduralV2Stage = React.lazy(() =>
+  import('./components/ProceduralV2Stage').then((m) => ({ default: m.ProceduralV2Stage }))
+);
+const ExperimentsStage = React.lazy(() =>
+  import('./components/ExperimentsStage').then((m) => ({ default: m.ExperimentsStage }))
+);
 import charRefImg from './assets/images/character_hair_ref_1796142065326.jpg';
 import armRefTposeImg from './assets/images/arm_ref_tpose_1796219535623.jpg';
 import armRefClapFrontImg from './assets/images/arm_ref_clap_front_1796219535122.jpg';
@@ -48,7 +58,9 @@ import {
   AnimeOriginal2DStudio,
   type AnimeOriginal2DLaunchConfig,
 } from './components/AnimeOriginal2DStudio';
-import { CharacterCatalogModal } from './components/CharacterCatalogModal';
+const CharacterCatalogModal = React.lazy(() =>
+  import('./components/CharacterCatalogModal').then((m) => ({ default: m.CharacterCatalogModal }))
+);
 import { FpsCounterBadge } from './components/FpsCounterBadge';
 import {
   buildUnifiedCharacterCatalog,
@@ -589,6 +601,9 @@ export default function App() {
   const [proceduralV2Open, setProceduralV2Open] = useState(false);
   const proceduralV2OpenRef = useRef(proceduralV2Open);
   proceduralV2OpenRef.current = proceduralV2Open;
+  const [experimentsOpen, setExperimentsOpen] = useState(false);
+  const experimentsOpenRef = useRef(experimentsOpen);
+  experimentsOpenRef.current = experimentsOpen;
   const [hairStudioBustMode, setHairStudioBustMode] = useState(false);
   const [v2AppliedToStudio, setV2AppliedToStudio] = useState(false);
   const [autoSpin, setAutoSpinState] = useState(false);
@@ -652,7 +667,7 @@ export default function App() {
   const anime2dStudioOpenRef = useRef(anime2dStudioOpen);
   anime2dStudioOpenRef.current = anime2dStudioOpen;
   const anyFullscreenModalOpen =
-    anime2dStudioOpen || pixelArtModalOpen || playgroundOpen || proceduralV2Open;
+    anime2dStudioOpen || pixelArtModalOpen || playgroundOpen || proceduralV2Open || experimentsOpen;
   const nativeBaseLoadedRef = useRef(false);
   const [activeProceduralVariant, setActiveProceduralVariant] = useState<GenshinCharacterVariant>('blue_genshin');
   const [anime2dLaunchConfig, setAnime2dLaunchConfig] = useState<AnimeOriginal2DLaunchConfig | null>(null);
@@ -1688,7 +1703,8 @@ export default function App() {
         anime2dStudioOpenRef.current ||
         pixelArtModalOpenRef.current ||
         playgroundOpenRef.current ||
-        proceduralV2OpenRef.current
+        proceduralV2OpenRef.current ||
+        experimentsOpenRef.current
       ) {
         return;
       }
@@ -4285,7 +4301,7 @@ export default function App() {
       </div>
 
       {/* Organized 3-Zone Top Bar & Studio Base Chrome (hidden when sub-studios are open) */}
-      {!anime2dStudioOpen && !pixelArtModalOpen && (
+      {!anyFullscreenModalOpen && (
         <>
       <header className="fixed top-3 left-4 right-4 z-30 flex items-center justify-between gap-2 pointer-events-none">
         {/* Left Zone: Wordmark + Personagens Grid Trigger + Mini Engines Menu + Active Character Info */}
@@ -4316,11 +4332,11 @@ export default function App() {
               setProceduralV2Open(false);
               setAnime2dLaunchConfig({
                 token: Date.now(),
-                stage: 'soraPintura3dV13',
+                stage: 'morphoSprayV2',
               });
               setAnime2dStudioOpen(true);
             }}
-            title="Abrir Engine de Pintura 3D (Sora v1.3 Gaiola Dual-Pose + Sora v3 + Sora v2 + Índigo v2)"
+            title="Abrir Engine de Pintura 3D (MorphoSpray V2 Humana 2 Folhas + Gato 4 Vistas)"
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-indigo-600 text-white hover:bg-indigo-500 shadow-xs"
           >
             <Cpu className="w-3.5 h-3.5" />
@@ -4394,6 +4410,22 @@ export default function App() {
           >
             <Wand2 className="w-3.5 h-3.5" />
             <span>Gerador de Personagem</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAnime2dStudioOpen(false);
+              setPixelArtModalOpen(false);
+              setProceduralV2Open(false);
+              setPlaygroundOpen(false);
+              setExperimentsOpen(true);
+            }}
+            title="Abrir Experiments (Estudo 05 — Maya Identidade & Kira Bob no Mesmo Método)"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer bg-rose-600 text-white hover:bg-rose-500 shadow-xs"
+          >
+            <FlaskConical className="w-3.5 h-3.5" />
+            <span>Experiments</span>
           </button>
 
           <button
@@ -6235,12 +6267,14 @@ export default function App() {
 
       {/* Estúdio de Animação Pixel Art (2.5D / 3D) Isolado Sob Demanda */}
       {pixelArtModalOpen && (
-        <PixelArtHDStudioModal
-          open={pixelArtModalOpen}
-          onClose={() => setPixelArtModalOpen(false)}
-          sourceShell={faceModelOption === 'lowpoly_face' ? activeShellRef.current : (nativeHandRefinedRef.current || activeShellRef.current)}
-          morphs={morphs}
-        />
+        <Suspense fallback={null}>
+          <PixelArtHDStudioModal
+            open={pixelArtModalOpen}
+            onClose={() => setPixelArtModalOpen(false)}
+            sourceShell={faceModelOption === 'lowpoly_face' ? activeShellRef.current : (nativeHandRefinedRef.current || activeShellRef.current)}
+            morphs={morphs}
+          />
+        </Suspense>
       )}
 
       {/* Pipeline Procedural V3 360° Studio */}
@@ -6264,37 +6298,52 @@ export default function App() {
       )}
 
       {/* Unified Character & Origin Grid Catalog */}
-      <CharacterCatalogModal
-        open={catalogOpen}
-        items={catalogItems}
-        activeItemId={activeCatalogItemId}
-        initialFilter={catalogInitialFilter}
-        darkBg={isDark}
-        onClose={() => setCatalogOpen(false)}
-        onSelectCharacter={handleSelectCatalogCharacter}
-        onDeleteSavedCharacter={(entry) => void deleteSavedCharacter(entry)}
-      />
+      {catalogOpen && (
+        <Suspense fallback={null}>
+          <CharacterCatalogModal
+            open={catalogOpen}
+            items={catalogItems}
+            activeItemId={activeCatalogItemId}
+            initialFilter={catalogInitialFilter}
+            darkBg={isDark}
+            onClose={() => setCatalogOpen(false)}
+            onSelectCharacter={handleSelectCatalogCharacter}
+            onDeleteSavedCharacter={(entry) => void deleteSavedCharacter(entry)}
+          />
+        </Suspense>
+      )}
 
       {/* Procedural V2 Isolada (Herda V1 + Testes Reais DoG, Depth, Lápis 3D e 80 Ossos Prontos) */}
       {proceduralV2Open && (
-        <ProceduralV2Stage
-          onClose={() => setProceduralV2Open(false)}
-          onOpenGenerator={() => {
-            setProceduralV2Open(false);
-            setPlaygroundOpen(true);
-          }}
-        />
+        <Suspense fallback={null}>
+          <ProceduralV2Stage
+            onClose={() => setProceduralV2Open(false)}
+            onOpenGenerator={() => {
+              setProceduralV2Open(false);
+              setPlaygroundOpen(true);
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Playground 3D Separado (Gerador de Personagem — Base 1650v + 80 Ossos) */}
       {playgroundOpen && (
         <div className="fixed inset-0 z-50">
-          <PlaygroundStudio onBackToStudio={() => setPlaygroundOpen(false)} />
+          <Suspense fallback={null}>
+            <PlaygroundStudio onBackToStudio={() => setPlaygroundOpen(false)} />
+          </Suspense>
         </div>
       )}
 
+      {/* Experiments Studio (Estudo 05 · Maya Identidade & Kira Bob) */}
+      {experimentsOpen && (
+        <Suspense fallback={null}>
+          <ExperimentsStage onClose={() => setExperimentsOpen(false)} />
+        </Suspense>
+      )}
+
       {/* Live FPS Counter on Studio Base Showroom (Bottom-Right) */}
-      {!anime2dStudioOpen && !pixelArtModalOpen && !playgroundOpen && !proceduralV2Open && (
+      {!anime2dStudioOpen && !pixelArtModalOpen && !playgroundOpen && !proceduralV2Open && !experimentsOpen && (
         <FpsCounterBadge darkBg={isDark} />
       )}
     </div>

@@ -1,0 +1,98 @@
+{
+  "scales": {
+    "width": {
+      "head": 0.9403,
+      "chest": 1.0,
+      "waist": 1.04,
+      "hip": 1.02,
+      "thigh": 1.02,
+      "calf": 1.0108,
+      "arm": 1.0
+    },
+    "depth": {
+      "head": 1.0226,
+      "chest": 0.97,
+      "waist": 1.0,
+      "hip": 1.0,
+      "thigh": 1.0,
+      "calf": 0.9802,
+      "arm": 1.0
+    }
+  },
+  "measurements": {
+    "warnings": [
+      "width.chest sem medida confiável por sobreposição ou recorte.",
+      "width.waist sem medida confiável por sobreposição ou recorte.",
+      "width.arm sem medida confiável por sobreposição ou recorte.",
+      "depth.arm sem medida confiável por sobreposição ou recorte."
+    ],
+    "bounds_xywh": {
+      "width": [
+        190,
+        135,
+        434,
+        1598
+      ],
+      "depth": [
+        872,
+        134,
+        261,
+        1596
+      ]
+    },
+    "height_px": 708,
+    "width": {
+      "head": 80.636,
+      "chest": null,
+      "waist": null,
+      "hip": 130.701,
+      "thigh": 54.053,
+      "calf": 40.318,
+      "arm": null
+    },
+    "depth": {
+      "head": 96.263,
+      "chest": 82.955,
+      "waist": 47.466,
+      "hip": 87.391,
+      "thigh": 67.429,
+      "calf": 46.135,
+      "arm": null
+    }
+  },
+  "groups": [
+    [
+      "head",
+      0,
+      324606
+    ],
+    [
+      "ear",
+      324606,
+      351246
+    ],
+    [
+      "torso",
+      351246,
+      511942
+    ],
+    [
+      "leg",
+      511942,
+      734890
+    ],
+    [
+      "arm",
+      734890,
+      840608
+    ]
+  ],
+  "inferred": [
+    "chest",
+    "waist",
+    "hip",
+    "thigh",
+    "arm"
+  ],
+  "source": "elianafolha1.webp"
+}

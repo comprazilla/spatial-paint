@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="pt-BR"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Eliana · Cabelo e guarda-roupa V2</title><link rel="icon" href="data:,">
+<style>
+body{background:#22222c;color:#fff4e6;font:14px system-ui}
+#status{position:fixed;top:45%;width:100%;text-align:center}
+#closet{position:fixed;top:122px;left:24px;width:214px;padding:16px;background:#30303b;border:1px solid #ffffff18;border-radius:18px;z-index:2}
+#closet{overflow:auto;max-height:calc(100dvh - 196px);scrollbar-width:thin}
+#wig{display:flex;flex-wrap:wrap;gap:6px}
+#wig select{font:inherit;color:#fff4e6;background:#242430;border:1px solid #ffffff30;border-radius:8px;padding:6px;width:100%}
+#wig label{margin:3px 0}
+#closet summary{cursor:pointer;font-weight:600}
+#closet button{padding:7px 10px;margin:4px 0;font-size:13px}
+#closet .look{display:flex;align-items:center;gap:9px;width:100%;border-radius:10px;text-align:left}
+#closet .look::before{content:'';background:var(--swatch,#928579);height:22px;width:22px;border-radius:6px;border:1px solid #0002}
+#closet label{display:flex;align-items:center;gap:6px;font-size:13px}
+#closet hr{border:0;border-top:1px solid #ffffff19;margin:12px 0}
+#closet summary+div{margin-top:10px}
+#closet a{color:#f2be96;font-size:12px}
+#closet label:has(:disabled){opacity:.5}
+@media(max-width:950px){#closet{left:6px;top:62px;width:165px;padding:10px;max-height:65vh;overflow:auto}}
+@media(max-width:750px){#closet{top:54px;max-height:45vh}#closet:not([open]){width:auto}}
+</style></head><body>
+<div id="status">Preparando as peças…</div>
+<details id="closet" open>
+<summary>Eliana · Camadas</summary>
+<div>
+<section id="wig">
+<small>Cabelo</small>
+<select id="hair" aria-label="Camadas do cabelo">
+<option value="full">Ruivo ondulado</option>
+<option value="short">Base com franja</option>
+<option value="cap">Só a base fixa</option>
+<option value="off">Sem cabelo</option>
+</select>
+<label><input id="flow" type="checkbox" checked>Movimento</label>
+<label><input id="hairOnly" type="checkbox">Isolar cabelo</label>
+<button id="saveHair">Baixar cabelo GLB</button>
+</section>
+<hr>
+<small>Guarda-roupa</small>
+<button class="look" data-look="casual" style="--swatch:#f3eee7">Conjunto branco</button>
+<button class="look" data-look="dress" style="--swatch:linear-gradient(130deg,#a4192d 45%,#edbf63 46% 55%,#760e20 56%)">Vestido de gala</button>
+<button class="look" data-look="base">Manequim</button>
+<hr>
+<small>Peças independentes</small>
+<label><input type="checkbox" id="top">Blusa</label>
+<label><input type="checkbox" id="shorts">Shorts</label>
+<label><input type="checkbox" id="dress">Vestido</label>
+<label><input type="checkbox" id="shoes">Tênis</label>
+<hr>
+<label><input type="checkbox" id="isolate">Isolar roupa</label>
+<button id="export">Baixar peças GLB</button>
+<p><a href="../assets/elianafolha1.webp" target="_blank" rel="noopener">Folha 1 ↗</a>　<a href="../assets/elianafolha2.webp" target="_blank" rel="noopener">Folha 2 ↗</a></p>
+</div>
+</details>
+<script type="module" src="./viewer.js"></script></body></html>

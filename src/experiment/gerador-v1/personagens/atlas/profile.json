@@ -1,0 +1,31 @@
+{
+  "id": "atlas",
+  "name": "Atlas",
+  "base": null,
+  "template": "sora-manequim-v1",
+  "heightMeters": 1.68,
+  "scales": {
+    "width": {
+      "head": 0.93,
+      "chest": 1.16,
+      "waist": 1.14,
+      "hip": 1.02,
+      "thigh": 1.0,
+      "calf": 1.09,
+      "arm": 1.15
+    },
+    "depth": {
+      "head": 0.98,
+      "chest": 1.07,
+      "waist": 1.08,
+      "hip": 1.0,
+      "thigh": 1.0,
+      "calf": 1.06,
+      "arm": 1.12
+    }
+  },
+  "warnings": [],
+  "measurements": null,
+  "guide": null,
+  "sha256": null
+}

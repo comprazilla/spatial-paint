@@ -1,0 +1,20 @@
+{
+  "width": {
+    "head": 1.0,
+    "chest": 1.0,
+    "waist": 1.0,
+    "hip": 1.0,
+    "thigh": 1.0,
+    "calf": 1.0,
+    "arm": 1.0
+  },
+  "depth": {
+    "head": 1.0,
+    "chest": 1.0,
+    "waist": 1.0,
+    "hip": 1.0,
+    "thigh": 1.0,
+    "calf": 1.0,
+    "arm": 1.0
+  }
+}

@@ -1,4 +1,5 @@
 export type EngineStageId =
+  | 'morphoSprayV2'
   | 'ruiva3d'
   | 'soraPintura3dV13'
   | 'soraPintura3dV3'

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sora · Índigo</title>
+<link rel="icon" href="data:,">
+<style>
+body{background:#22222c;color:#fff4e6;font:14px system-ui}
+#status{position:fixed;top:43%;width:100%;text-align:center}
+#layers{position:fixed;top:120px;left:24px;width:194px;padding:16px;background:#30303b;border:1px solid #ffffff18;border-radius:16px;z-index:2;max-height:calc(100dvh - 200px);overflow:auto;scrollbar-width:thin}
+#layers summary{cursor:pointer;font-weight:600}
+#layers button,#layers select{width:100%;padding:7px 9px;margin:4px 0;font:inherit;font-size:13px}
+#layers select{border-radius:9px;background:#242430;color:inherit;border:1px solid #ffffff20}
+#layers label{display:flex;gap:5px;align-items:center;font-size:13px}
+#layers hr{border:0;border-top:1px solid #ffffff20;margin:14px 0}
+#layers a{color:#f2be96;font-size:12px}
+#layers small{display:block;margin:14px 0 6px}
+#layers #avatar{background:#f2be96;color:#251e24}
+#layers output{font-size:12px;display:block}
+#layers .swatch{margin-left:auto;width:27px;height:12px;border-radius:4px;box-shadow:0 0 0 1px #ffffff24}
+@media(max-width:950px){#layers{top:62px;left:6px;max-height:50vh;width:165px;padding:10px}}
+@media(max-width:750px){#layers:not([open]){width:auto}#layers{top:54px;max-height:43vh}}
+</style>
+</head>
+<body>
+<div id="status">Preparando Sora…</div>
+<details id="layers" open>
+<summary>Camadas</summary>
+<label><input type="checkbox" id="hair" checked>Cabelo<span class="swatch" style="background:#57517e"></span></label>
+<label><input type="checkbox" id="flow" checked>Balanço das pontas</label>
+<label><input type="checkbox" id="top" checked>Regata<span class="swatch" style="background:#3456ac"></span></label>
+<label><input type="checkbox" id="shorts" checked>Shorts<span class="swatch" style="background:#344a66"></span></label>
+<select id="show" aria-label="Visualização das camadas">
+<option value="all">Personagem</option>
+<option value="hair">Isolar cabelo</option>
+<option value="outfit">Isolar roupa</option>
+<option value="base">Manequim</option>
+</select>
+<hr>
+<small>Exportar GLB</small>
+<button id="avatar">Sora animada</button>
+<button id="wig">Cabelo</button>
+<button id="clothes">Regata e shorts</button>
+<output id="progress" role="status"></output>
+<p><a href="/src/assets/images/sora_datasheet_3views_1797003051879.jpg" target="_blank" rel="noopener">Corpo ↗</a>　<a href="/src/assets/images/sora_hair_headsheet_3views_1797003054452.jpg" target="_blank" rel="noopener">Cabelo ↗</a></p>
+</details>
+<script type="module" src="./viewer.js"></script>
+</body>
+</html>

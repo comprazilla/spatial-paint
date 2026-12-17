@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Space Painted 3D</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f3f2eb;color:#22232b;font:16px/1.5 system-ui,sans-serif}
+main{width:min(1120px,90%);margin:5vh auto}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:1em}
+header,footer{border-block:1px solid #c8c7c0;padding:14px 0;font:12px monospace;letter-spacing:.08em}
+header{border-top:0}footer{border-bottom:0;margin-top:46px}
+i{display:inline-block;width:12px;height:12px;background:#ed562f;border-radius:50%;box-shadow:6px 0 #ed562f60;margin-right:14px}
+h1{font:500 clamp(42px,8vw,104px)/1 system-ui;letter-spacing:-.075em;margin:6vh 0 16px}
+p{margin:0 0 36px;color:#555563}
+section{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
+a{color:inherit;text-decoration:none}a:focus-visible{outline:3px solid #e94c20;outline-offset:4px}
+.cover{display:block;aspect-ratio:1.12;background-repeat:no-repeat;border-radius:5px;transition:transform .2s}
+a:hover .cover{transform:translateY(-4px)}a:hover{color:#ab3619}
+.maya{background-image:url('experiments/maya-identidade/comparacao.jpg');background-size:305% auto;background-position:right 70%}
+.sora{background-image:url('experiments/sora-final/sora.jpg');background-size:410% auto;background-position:0 96%}
+.homem{background-image:url('experiments/masculino/painel.jpg');background-size:510% auto;background-position:.25% 32.8%}
+.row{font-size:22px;letter-spacing:-.03em;margin:12px 0}
+small{font:12px monospace;color:#565460}
+nav{margin-top:10px;display:flex;gap:15px;font-size:14px;flex-wrap:wrap}
+nav a{border-bottom:1px solid #c8c7c0}
+@media(max-width:690px){section{grid-template-columns:1fr;gap:34px}main{max-width:430px}header,footer{font-size:10px}}
+.machines{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:center;border-top:1px solid #c8c7c0;margin-top:14px;padding-top:28px}
+.machines img{width:100%;border-radius:6px;display:block}
+.machines h2{font-size:clamp(30px,4vw,54px);letter-spacing:-.05em;font-weight:500;line-height:1.03;margin:18px 0}
+.machines p{max-width:370px;margin-bottom:18px}
+@media(max-width:690px){.machines{grid-template-columns:1fr;gap:16px}}
+</style>
+<main>
+<header><span><i></i>PINTURA ESPACIAL</span><span>ESTÚDIO LOCAL / 0.1</span></header>
+<h1>Space Painted 3D</h1>
+<p>Abra um estudo para explorar a pintura em 360°, testar poses e examinar os detalhes.</p>
+<section>
+<article><a href="experiments/maya-identidade/"><span class="cover maya"></span><span class="row">Maya<span>↗</span></span></a>
+<small>01 / Identidade facial</small><nav><a href="experiments/maya-pigment/">Pigmentos</a><a href="experiments/maya-pigment-rig/">Rig</a></nav></article>
+<article><a href="experiments/sora-final/"><span class="cover sora"></span><span class="row">Sora<span>↗</span></span></a>
+<small>02 / Cabelo e vestuário</small><nav><a href="experiments/sora-manequim/">Manequim</a><a href="experiments/sora-final/">Camadas</a></nav></article>
+<article><a href="experiments/masculino/"><span class="cover homem"></span><span class="row">Masculino<span>↗</span></span></a>
+<small>03 / Corpo e visual</small><nav><a href="experiments/masculino/">Duas folhas</a><a href="experiments/masculino/painel.jpg">20 vistas</a></nav></article>
+<article class="machines"><a href="experiments/mechas/"><img src="experiments/mechas/dupla.jpg" alt="Robô industrial amarelo e Atlas de armadura branca"></a>
+<div><small>04 — 05 / Pintura mecânica</small><h2><a href="experiments/mechas/">Industrial e Atlas ↗</a></h2>
+<p>Mova as articulações, marque duas poses e anime a nuvem de pontos com o Space Painted Rig.</p>
+<nav><a href="experiments/mechas/">Industrial</a><a href="experiments/mechas/#atlas">Atlas</a><a href="experiments/mechas/painel.jpg">12 vistas</a></nav></div></article>
+</section>
+<footer><span>05 ESTUDOS</span><span>XYZ + RGB</span></footer>
+</main>
+</html>

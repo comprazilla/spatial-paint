@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.venv*/
+__pycache__/
+*.py[cod]
+.env*
+.personagem.*
+.sora-v1.*
+*.log

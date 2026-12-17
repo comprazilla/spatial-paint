@@ -9,6 +9,7 @@ import {
   type MotionSample,
   buildExperimentExtremities,
   createExperimentMotion,
+  createGpuSkinnedPigmentMesh,
   createPigmentMesh,
 } from './experimentIdentityEngine';
 import type { BoundElfHair, ElfHairMode, ElfHairZone } from './elfHairV2';
@@ -119,36 +120,36 @@ export async function loadSoraNativeAssets(): Promise<SoraNativeAssets> {
 }
 
 // =========================================================================
-// Sora Face Sculpting & Dynamic Amber Iris (ported faithfully from sora-manequim/face.js)
+// Sora Face Sculpting & Dynamic Amber Iris — Zero-Allocation + GPU Head Transform
 // =========================================================================
-const clamp01 = (t: number) => Math.max(0, Math.min(1, t));
+const clamp01 = (t: number) => (t < 0 ? 0 : t > 1 ? 1 : t);
 const smooth01 = (t: number) => {
-  const c = clamp01(t);
+  const c = t < 0 ? 0 : t > 1 ? 1 : t;
   return c * c * (3 - 2 * c);
 };
 const bell = (t: number) => Math.exp(-t * t);
-const mix3 = (
-  a: readonly [number, number, number],
-  b: readonly [number, number, number],
-  t: number
-): [number, number, number] => [
-  a[0] + (b[0] - a[0]) * t,
-  a[1] + (b[1] - a[1]) * t,
-  a[2] + (b[2] - a[2]) * t,
-];
 
-const SORA_SKIN: [number, number, number] = [251, 223, 204];
-const SORA_WARM: [number, number, number] = [227, 173, 150];
-const SORA_DARK: [number, number, number] = [45, 26, 23];
+const EYE_SCALE = 19.85 / 68.3;
+const eyeY = (y: number) => 114.55 + (y - 389) * EYE_SCALE;
+
+// Pre-allocated constant curves (zero per-vertex heap allocations)
+const TOP_EYE_CURVE = [385, 379, 375, 373, 371.6, 371, 371.5, 375, 380].map(eyeY);
+const BOT_EYE_CURVE = [385, 399, 405, 409, 411, 411, 410, 404, 380].map(eyeY);
+const SHUT_EYE_CURVE = [113.4, 116.4, 117.25, 116, 112];
+const LASH_WIDTH_CURVE = [0.04, 1.7, 2.35, 2.53, 2.64, 2.79, 2.82, 2.98, 3.12];
+const FOLD_CURVE = [368, 362, 358, 356, 356, 358].map(eyeY);
+const BROW_Y_CURVE = [342, 335.7, 331.9, 329.8, 329, 329, 330, 332, 335].map(eyeY);
+const BROW_H_CURVE = [0.1, 1.22, 1.36, 1.43, 1.32, 1, 0.74, 0.54, 0.08];
 
 function evalScalarCurve(keys: readonly number[], t: number): number {
-  const p = clamp01(t) * (keys.length - 1);
-  const i = Math.min(Math.floor(p), keys.length - 2);
+  const len = keys.length;
+  const p = clamp01(t) * (len - 1);
+  const i = Math.min(Math.floor(p), len - 2);
   const s = p - i;
-  const a = keys[Math.max(0, i - 1)];
+  const a = keys[i > 0 ? i - 1 : 0];
   const b = keys[i];
   const c = keys[i + 1];
-  const d = keys[Math.min(keys.length - 1, i + 2)];
+  const d = keys[i + 2 < len ? i + 2 : len - 1];
   return b + 0.5 * s * (c - a + s * (2 * a - 5 * b + 4 * c - d + s * (3 * (b - c) + d - a)));
 }
 
@@ -195,23 +196,32 @@ function buildSoraFaceDepth(rest: Float32Array, groups: ExperimentGroup[], unit:
   };
 }
 
-const EYE_SCALE = 19.85 / 68.3;
-const eyeY = (y: number) => 114.55 + (y - 389) * EYE_SCALE;
+// Reusable scratch struct for zero-allocation face sculpting
+const _fOut = new Float64Array(6); // [x, y, d, r, g, b]
+const _mScratch = new Float64Array(4); // [x, arch/f, a, b]
 
-function sampleSoraIris(
+function writeSoraIris(
   paint: Uint8Array,
   x: number,
   y: number,
   side: number,
   gaze: number,
   lid: number
-): [number, number, number] {
+) {
   const dx = side * (x - 19.85) - gaze * 3.25;
   const a = dx / (20 * EYE_SCALE);
   const b = (y - 114.55) / (22 * EYE_SCALE);
   const r = Math.hypot(a, b);
-  const sclera = mix3([187, 179, 179], [252, 248, 242], smooth01((y - lid - 1.96) / 0.64));
-  if (r >= 1.02) return sclera;
+  const scT = smooth01((y - lid - 1.96) / 0.64);
+  const scR = 187 + (252 - 187) * scT;
+  const scG = 179 + (248 - 179) * scT;
+  const scB = 179 + (242 - 179) * scT;
+  if (r >= 1.02) {
+    _fOut[3] = scR;
+    _fOut[4] = scG;
+    _fOut[5] = scB;
+    return;
+  }
   const u = clamp01(0.5 + 0.5 * a) * 39.999;
   const v = clamp01(0.5 + 0.5 * b) * 43.999;
   const i = Math.floor(u);
@@ -219,22 +229,27 @@ function sampleSoraIris(
   const p = 3 * (j * 41 + i);
   const s = u - i;
   const t = v - j;
-  const color: [number, number, number] = [
-    (1 - t) * ((1 - s) * paint[p] + s * paint[p + 3]) +
-      t * ((1 - s) * paint[p + 123] + s * paint[p + 126]),
-    (1 - t) * ((1 - s) * paint[p + 1] + s * paint[p + 4]) +
-      t * ((1 - s) * paint[p + 124] + s * paint[p + 127]),
-    (1 - t) * ((1 - s) * paint[p + 2] + s * paint[p + 5]) +
-      t * ((1 - s) * paint[p + 125] + s * paint[p + 128]),
-  ];
+  const omS = 1 - s;
+  const omT = 1 - t;
+  let cr = omT * (omS * paint[p] + s * paint[p + 3]) + t * (omS * paint[p + 123] + s * paint[p + 126]);
+  let cg = omT * (omS * paint[p + 1] + s * paint[p + 4]) + t * (omS * paint[p + 124] + s * paint[p + 127]);
+  let cb = omT * (omS * paint[p + 2] + s * paint[p + 5]) + t * (omS * paint[p + 125] + s * paint[p + 128]);
+
   const highlight = Math.hypot((a + 0.61) / 0.23, (b + 0.41) / 0.205);
-  const pigment = mix3(color, [255, 255, 244], 1 - smooth01((highlight - 0.73) / 0.4));
-  const rim = mix3(
-    pigment,
-    [52, 30, 19],
-    smooth01((r - 0.84) / 0.1) * (1 - smooth01((b - 0.66) / 0.31) * 0.48)
-  );
-  return mix3(rim, sclera, smooth01((r - 0.96) / 0.06));
+  const hlW = 1 - smooth01((highlight - 0.73) / 0.4);
+  cr += (255 - cr) * hlW;
+  cg += (255 - cg) * hlW;
+  cb += (244 - cb) * hlW;
+
+  const rimW = smooth01((r - 0.84) / 0.1) * (1 - smooth01((b - 0.66) / 0.31) * 0.48);
+  cr += (52 - cr) * rimW;
+  cg += (30 - cg) * rimW;
+  cb += (19 - cb) * rimW;
+
+  const edgeW = smooth01((r - 0.96) / 0.06);
+  _fOut[3] = cr + (scR - cr) * edgeW;
+  _fOut[4] = cg + (scG - cg) * edgeW;
+  _fOut[5] = cb + (scB - cb) * edgeW;
 }
 
 interface SoraFacePose {
@@ -249,7 +264,7 @@ interface SoraFacePatch {
   start: number;
   n: number;
   m: number;
-  point: (u: number, v: number, pose: SoraFacePose) => [number, number, number, [number, number, number]];
+  evalPt: (u: number, v: number, pose: SoraFacePose) => void;
 }
 
 function buildSoraFace(rest: Float32Array, groups: ExperimentGroup[], paint: Uint8Array) {
@@ -264,7 +279,7 @@ function buildSoraFace(rest: Float32Array, groups: ExperimentGroup[], paint: Uin
     name: string,
     n: number,
     m: number,
-    point: (u: number, v: number, pose: SoraFacePose) => [number, number, number, [number, number, number]]
+    evalPt: (u: number, v: number, pose: SoraFacePose) => void
   ) {
     const start = count;
     for (let i = 0; i <= n; i++) {
@@ -273,206 +288,324 @@ function buildSoraFace(rest: Float32Array, groups: ExperimentGroup[], paint: Uin
         if (i && j) indices.push(k - m - 2, k - m - 1, k, k - m - 2, k, k - 1);
       }
     }
-    pieces.push({ name, start, n, m, point });
+    pieces.push({ name, start, n, m, evalPt });
   }
 
-  for (const side of [1, -1]) {
-    const top = [385, 379, 375, 373, 371.6, 371, 371.5, 375, 380].map(eyeY);
-    const bottom = [385, 399, 405, 409, 411, 411, 410, 404, 380].map(eyeY);
-    const margins = (u: number, blink: number): [number, number, number, number] => {
-      const x = (35.5 + 68 * u) * EYE_SCALE;
-      const arch = 4 * u * (1 - u);
-      const shut = evalScalarCurve([113.4, 116.4, 117.25, 116, 112], u);
-      const upper = evalScalarCurve(top, u);
-      const lower = evalScalarCurve(bottom, u);
-      return [
-        x,
-        arch,
-        upper + (shut - upper) * blink - 0.35 * arch * grin,
-        lower + (shut - lower) * blink - arch * grin * (1.65 - 1.3 * blink),
-      ];
-    };
-    const widthAt = (t: number, b: number) =>
-      evalScalarCurve([0.04, 1.7, 2.35, 2.53, 2.64, 2.79, 2.82, 2.98, 3.12], t) * (1 - 0.54 * b);
+  const evalMargins = (u: number, blink: number) => {
+    const x = (35.5 + 68 * u) * EYE_SCALE;
+    const arch = 4 * u * (1 - u);
+    const shut = evalScalarCurve(SHUT_EYE_CURVE, u);
+    const upper = evalScalarCurve(TOP_EYE_CURVE, u);
+    const lower = evalScalarCurve(BOT_EYE_CURVE, u);
+    _mScratch[0] = x;
+    _mScratch[1] = arch;
+    _mScratch[2] = upper + (shut - upper) * blink - 0.35 * arch * grin;
+    _mScratch[3] = lower + (shut - lower) * blink - arch * grin * (1.65 - 1.3 * blink);
+  };
+  const widthAt = (t: number, b: number) => evalScalarCurve(LASH_WIDTH_CURVE, t) * (1 - 0.54 * b);
 
-    patch('olho', 148, 72, (u, v, { blink, gaze }) => {
-      const [x, f, a, b] = margins(u, blink);
+  for (const side of [1, -1]) {
+    patch('olho', 148, 72, (u, v, pose) => {
+      evalMargins(u, pose.blink);
+      const x = _mScratch[0];
+      const f = _mScratch[1];
+      const a = _mScratch[2];
+      const b = _mScratch[3];
       const y = a + (b - a) * v;
-      return [
-        side * x,
-        y,
-        -0.15 + f * (0.65 * 4 * v * (1 - v) * (1 - blink) - 0.24),
-        sampleSoraIris(paint, x, y, side, gaze, a),
-      ];
+      _fOut[0] = side * x;
+      _fOut[1] = y;
+      _fOut[2] = -0.15 + f * (0.65 * 4 * v * (1 - v) * (1 - pose.blink) - 0.24);
+      writeSoraIris(paint, x, y, side, pose.gaze, a);
     });
 
     for (const up of [true, false]) {
-      patch(up ? 'pálpebra superior' : 'pálpebra inferior', 58, 14, (u, v, { blink }) => {
-        const [x, f, a, b] = margins(u, blink);
-        const edge = up ? a : b;
+      patch(up ? 'pálpebra superior' : 'pálpebra inferior', 58, 14, (u, v, pose) => {
+        evalMargins(u, pose.blink);
+        const x = _mScratch[0];
+        const f = _mScratch[1];
+        const edge = up ? _mScratch[2] : _mScratch[3];
         const y = edge + ((up ? 103 : 126) - edge) * v;
         const lip = bell((v - 0.13) / 0.22);
         const crease = bell((v - 0.63) / 0.105);
-        const z = 0.04 + f * ((up ? 0.85 : 0.54) * lip + (up ? 0.48 : 0.15) * (1 - crease)) * (1 - v);
-        const base = mix3(
-          SORA_SKIN,
-          [216, 148, 126],
+        _fOut[0] = side * x;
+        _fOut[1] = y;
+        _fOut[2] = 0.04 + f * ((up ? 0.85 : 0.54) * lip + (up ? 0.48 : 0.15) * (1 - crease)) * (1 - v);
+        const bt =
           0.18 * bell((x - 20) / 11) * bell((y - 114) / 7) +
-            0.17 * bell((x - 24) / 10) * bell((y - 126) / 6)
-        );
-        const color = mix3(base, SORA_WARM, f * (0.22 * lip + (up ? 0.54 : 0.12) * crease) * (1 - v));
-        return [side * x, y, z, color];
+          0.17 * bell((x - 24) / 10) * bell((y - 126) / 6);
+        const br = 251 + (216 - 251) * bt;
+        const bg = 223 + (148 - 223) * bt;
+        const bb = 204 + (126 - 204) * bt;
+        const wt = f * (0.22 * lip + (up ? 0.54 : 0.12) * crease) * (1 - v);
+        _fOut[3] = br + (227 - br) * wt;
+        _fOut[4] = bg + (173 - bg) * wt;
+        _fOut[5] = bb + (150 - bb) * wt;
       });
 
-      patch('margem', 58, 4, (u, v, { blink }) => {
-        const [x, f, a, b] = margins(u, blink);
-        return [side * x, up ? a : b, -0.27 + v * (0.36 + 0.8 * f), mix3(SORA_WARM, up ? SORA_DARK : [152, 91, 68], v)];
+      patch('margem', 58, 4, (u, v, pose) => {
+        evalMargins(u, pose.blink);
+        const x = _mScratch[0];
+        const f = _mScratch[1];
+        _fOut[0] = side * x;
+        _fOut[1] = up ? _mScratch[2] : _mScratch[3];
+        _fOut[2] = -0.27 + v * (0.36 + 0.8 * f);
+        const tr = up ? 45 : 152;
+        const tg = up ? 26 : 91;
+        const tb = up ? 23 : 68;
+        _fOut[3] = 227 + (tr - 227) * v;
+        _fOut[4] = 173 + (tg - 173) * v;
+        _fOut[5] = 150 + (tb - 150) * v;
       });
 
-      patch(up ? 'cílios' : 'linha inferior', 64, 5, (u, v, { blink }) => {
-        const [x, f, a, b] = margins(u, blink);
-        const thickness = up ? widthAt(u, blink) : 0.36 * bell((u - 0.51) / 0.26) + 0.05;
-        const y = (up ? a : b) + (up ? -1 : 1) * thickness * v;
-        return [
-          side * x,
-          y,
-          0.37 + f * 0.98,
-          up
-            ? mix3(SORA_DARK, [92, 54, 39], 0.36 * v)
-            : mix3(SORA_SKIN, [61, 34, 27], smooth01((u - 0.18) / 0.14) * smooth01((0.76 - u) / 0.08)),
-        ];
+      patch(up ? 'cílios' : 'linha inferior', 64, 5, (u, v, pose) => {
+        evalMargins(u, pose.blink);
+        const x = _mScratch[0];
+        const f = _mScratch[1];
+        const thickness = up ? widthAt(u, pose.blink) : 0.36 * bell((u - 0.51) / 0.26) + 0.05;
+        _fOut[0] = side * x;
+        _fOut[1] = (up ? _mScratch[2] : _mScratch[3]) + (up ? -1 : 1) * thickness * v;
+        _fOut[2] = 0.37 + f * 0.98;
+        if (up) {
+          const t = 0.36 * v;
+          _fOut[3] = 45 + (92 - 45) * t;
+          _fOut[4] = 26 + (54 - 26) * t;
+          _fOut[5] = 23 + (39 - 23) * t;
+        } else {
+          const t = smooth01((u - 0.18) / 0.14) * smooth01((0.76 - u) / 0.08);
+          _fOut[3] = 251 + (61 - 251) * t;
+          _fOut[4] = 223 + (34 - 223) * t;
+          _fOut[5] = 204 + (27 - 204) * t;
+        }
       });
     }
 
-    patch('dobra superior', 44, 4, (u, v, { blink }) => {
+    patch('dobra superior', 44, 4, (u, v, pose) => {
       const x = (37.5 + 47 * u) * EYE_SCALE;
-      const y = eyeY(evalScalarCurve([368, 362, 358, 356, 356, 358], u)) + blink * 2.4 + v * 0.54;
-      return [side * x, y, 0.65, mix3(SORA_SKIN, [112, 59, 45], 0.74 * (1 - u ** 2) * (1 - 0.65 * blink))];
+      const y = evalScalarCurve(FOLD_CURVE, u) + pose.blink * 2.4 + v * 0.54;
+      const t = 0.74 * (1 - u * u) * (1 - 0.65 * pose.blink);
+      _fOut[0] = side * x;
+      _fOut[1] = y;
+      _fOut[2] = 0.65;
+      _fOut[3] = 251 + (112 - 251) * t;
+      _fOut[4] = 223 + (59 - 223) * t;
+      _fOut[5] = 204 + (45 - 204) * t;
     });
 
-    patch('canto externo', 28, 6, (u, v, { blink }) => {
-      const [x, , y] = margins(0.986, blink);
-      const h = widthAt(0.986, blink);
+    patch('canto externo', 28, 6, (u, v, pose) => {
+      evalMargins(0.986, pose.blink);
+      const x = _mScratch[0];
+      const y = _mScratch[2];
+      const h = widthAt(0.986, pose.blink);
       const tip = y - 0.68 * h;
       const upper = y - h - 0.15 + 0.4 * u;
-      const lower = y + 1.18 * (1 - blink) - 0.38 * u;
+      const lower = y + 1.18 * (1 - pose.blink) - 0.38 * u;
       const t = u ** 0.78;
-      return [side * (x + 3.68 * u), ((1 - v) * upper + v * lower) * (1 - t) + tip * t, 1.22 - 0.31 * u, SORA_DARK];
+      _fOut[0] = side * (x + 3.68 * u);
+      _fOut[1] = ((1 - v) * upper + v * lower) * (1 - t) + tip * t;
+      _fOut[2] = 1.22 - 0.31 * u;
+      _fOut[3] = 45;
+      _fOut[4] = 26;
+      _fOut[5] = 23;
     });
 
-    patch('retorno externo', 20, 4, (u, v, { blink }) => {
-      const [x, , a, b] = margins(0.89 + 0.11 * u, blink);
+    patch('retorno externo', 20, 4, (u, v, pose) => {
+      evalMargins(0.89 + 0.11 * u, pose.blink);
+      const x = _mScratch[0];
+      const a = _mScratch[2];
+      const b = _mScratch[3];
       const width = 0.18 + 1.42 * u;
-      return [side * (x + width * v), b - (b - a) * v * u - 0.16, 1.08, mix3(SORA_DARK, SORA_SKIN, blink)];
+      const t = pose.blink;
+      _fOut[0] = side * (x + width * v);
+      _fOut[1] = b - (b - a) * v * u - 0.16;
+      _fOut[2] = 1.08;
+      _fOut[3] = 45 + (251 - 45) * t;
+      _fOut[4] = 26 + (223 - 26) * t;
+      _fOut[5] = 23 + (204 - 23) * t;
     });
 
     for (const k of [0, 1]) {
-      patch('ponta de cílio', 16, 4, (u, v, { blink }) => {
+      patch('ponta de cílio', 16, 4, (u, v, pose) => {
         const t = 0.715 + 0.166 * k;
-        const [x, f, y] = margins(t, blink);
-        const root = y - widthAt(t, blink);
-        const arc = 1.08 * u * u * (1 - 0.48 * blink);
-        return [side * (x + 2.48 * u), root + 0.04 - arc + v * 1.45 * (1 - u), 1.04 + f - 0.24 * u, SORA_DARK];
+        evalMargins(t, pose.blink);
+        const x = _mScratch[0];
+        const f = _mScratch[1];
+        const y = _mScratch[2];
+        const root = y - widthAt(t, pose.blink);
+        const arc = 1.08 * u * u * (1 - 0.48 * pose.blink);
+        _fOut[0] = side * (x + 2.48 * u);
+        _fOut[1] = root + 0.04 - arc + v * 1.45 * (1 - u);
+        _fOut[2] = 1.04 + f - 0.24 * u;
+        _fOut[3] = 45;
+        _fOut[4] = 26;
+        _fOut[5] = 23;
       });
 
-      patch('cílio inferior', 8, 3, (u, v, { blink }) => {
+      patch('cílio inferior', 8, 3, (u, v, pose) => {
         const x = (84 + 5 * k + 3 * u) * EYE_SCALE;
-        const y = eyeY(408 - 3 * k + 2 * u) + 0.38 * v - 4.2 * blink;
-        return [side * x, y, 0.83, mix3(SORA_DARK, SORA_SKIN, 0.13 + blink * 0.87)];
+        const y = eyeY(408 - 3 * k + 2 * u) + 0.38 * v - 4.2 * pose.blink;
+        const t = 0.13 + pose.blink * 0.87;
+        _fOut[0] = side * x;
+        _fOut[1] = y;
+        _fOut[2] = 0.83;
+        _fOut[3] = 45 + (251 - 45) * t;
+        _fOut[4] = 26 + (223 - 26) * t;
+        _fOut[5] = 23 + (204 - 23) * t;
       });
     }
 
-    patch('sobrancelha', 60, 6, (u, v, { brow }) => {
+    patch('sobrancelha', 60, 6, (u, v, pose) => {
       const x = (33.5 + 80 * u) * EYE_SCALE;
-      const y =
-        eyeY(evalScalarCurve([342, 335.7, 331.9, 329.8, 329, 329, 330, 332, 335], u)) -
-        3 * brow * (1 - 0.6 * u);
-      const height = evalScalarCurve([0.1, 1.22, 1.36, 1.43, 1.32, 1, 0.74, 0.54, 0.08], u);
-      return [
-        side * x,
-        y + v * height,
-        0.23 + 0.34 * 4 * v * (1 - v),
-        mix3([34, 26, 35], [71, 60, 72], 4 * v * (1 - v)),
-      ];
+      const y = evalScalarCurve(BROW_Y_CURVE, u) - 3 * pose.brow * (1 - 0.6 * u);
+      const height = evalScalarCurve(BROW_H_CURVE, u);
+      const t = 4 * v * (1 - v);
+      _fOut[0] = side * x;
+      _fOut[1] = y + v * height;
+      _fOut[2] = 0.23 + 0.34 * t;
+      _fOut[3] = 34 + (71 - 34) * t;
+      _fOut[4] = 26 + (60 - 26) * t;
+      _fOut[5] = 35 + (72 - 35) * t;
     });
   }
 
-  const lips = (u: number, mouth: number): [number, number, number, number] => {
+  const evalLips = (u: number, mouth: number) => {
     const k = 2 * u - 1;
     const f = 1 - k * k;
     const y = 138.35 + 1.53 * f - grin * (2.08 - 1.32 * f);
-    return [(7.6 + 2.35 * grin) * k, f, y - mouth * 1.25 * f, y + mouth * 6.25 * f];
+    _mScratch[0] = (7.6 + 2.35 * grin) * k;
+    _mScratch[1] = f;
+    _mScratch[2] = y - mouth * 1.25 * f;
+    _mScratch[3] = y + mouth * 6.25 * f;
   };
 
   for (const up of [true, false]) {
-    patch(up ? 'lábio superior' : 'lábio inferior', 50, 18, (u, v, { mouth }) => {
-      const [x, f, a, b] = lips(u, mouth);
-      const edge = up ? a : b;
+    patch(up ? 'lábio superior' : 'lábio inferior', 50, 18, (u, v, pose) => {
+      evalLips(u, pose.mouth);
+      const x = _mScratch[0];
+      const f = _mScratch[1];
+      const edge = up ? _mScratch[2] : _mScratch[3];
       const y = edge + ((up ? 134.5 : 147.8) - edge) * v;
       const peak = bell((v - 0.18) / 0.21);
       const bow = up ? 0.3 * bell((Math.abs(x) - 2) / 1.7) : 0.12;
-      const color = mix3(SORA_SKIN, [222, 132, 119], f * (up ? 0.25 : 0.19) * peak);
-      return [
-        x,
-        y,
-        0.07 + f * (0.6 + bow) * peak,
-        mix3(
-          color,
-          [66, 33, 24],
-          (1 - smooth01(v / 0.086)) * (0.36 + 0.64 * smooth01(Math.abs(x) / 3)) * smooth01(f / 0.15)
-        ),
-      ];
+      const t1 = f * (up ? 0.25 : 0.19) * peak;
+      const cr = 251 + (222 - 251) * t1;
+      const cg = 223 + (132 - 223) * t1;
+      const cb = 204 + (119 - 204) * t1;
+      const t2 = (1 - smooth01(v / 0.086)) * (0.36 + 0.64 * smooth01(Math.abs(x) / 3)) * smooth01(f / 0.15);
+      _fOut[0] = x;
+      _fOut[1] = y;
+      _fOut[2] = 0.07 + f * (0.6 + bow) * peak;
+      _fOut[3] = cr + (66 - cr) * t2;
+      _fOut[4] = cg + (33 - cg) * t2;
+      _fOut[5] = cb + (24 - cb) * t2;
     });
 
-    patch('borda interna', 50, 5, (u, v, { mouth }) => {
-      const [x, f, a, b] = lips(u, mouth);
-      return [x, up ? a : b, 0.04 + f * (0.25 - 2.05 * v), mix3(SORA_SKIN, [116, 55, 49], smooth01(f / 0.35))];
+    patch('borda interna', 50, 5, (u, v, pose) => {
+      evalLips(u, pose.mouth);
+      const x = _mScratch[0];
+      const f = _mScratch[1];
+      const t = smooth01(f / 0.35);
+      _fOut[0] = x;
+      _fOut[1] = up ? _mScratch[2] : _mScratch[3];
+      _fOut[2] = 0.04 + f * (0.25 - 2.05 * v);
+      _fOut[3] = 251 + (116 - 251) * t;
+      _fOut[4] = 223 + (55 - 223) * t;
+      _fOut[5] = 204 + (49 - 204) * t;
     });
   }
 
-  patch('cavidade oral', 50, 22, (u, v, { mouth }) => {
-    const [x, f, a, b] = lips(u, mouth);
-    return [x, a + (b - a) * v, -1.65 * f, [86, 35, 42]];
+  patch('cavidade oral', 50, 22, (u, v, pose) => {
+    evalLips(u, pose.mouth);
+    const a = _mScratch[2];
+    const b = _mScratch[3];
+    _fOut[0] = _mScratch[0];
+    _fOut[1] = a + (b - a) * v;
+    _fOut[2] = -1.65 * _mScratch[1];
+    _fOut[3] = 86;
+    _fOut[4] = 35;
+    _fOut[5] = 42;
   });
 
-  patch('dentes', 36, 4, (u, v, { mouth }) => {
-    const [x, f, a, b] = lips(0.105 + 0.79 * u, mouth);
-    return [x, a + (b - a) * v * (0.21 + 0.15 * grin), -0.57 * f, [255, 236, 216]];
+  patch('dentes', 36, 4, (u, v, pose) => {
+    evalLips(0.105 + 0.79 * u, pose.mouth);
+    const a = _mScratch[2];
+    const b = _mScratch[3];
+    _fOut[0] = _mScratch[0];
+    _fOut[1] = a + (b - a) * v * (0.21 + 0.15 * grin);
+    _fOut[2] = -0.57 * _mScratch[1];
+    _fOut[3] = 255;
+    _fOut[4] = 236;
+    _fOut[5] = 216;
   });
 
-  patch('língua', 32, 6, (u, v, { mouth }) => {
-    const [x, f, a, b] = lips(0.09 + 0.82 * u, mouth);
-    return [x, b - (b - a) * v * 0.38 * 4 * u * (1 - u), -0.74 * f, mix3([196, 85, 86], [244, 147, 143], v)];
+  patch('língua', 32, 6, (u, v, pose) => {
+    evalLips(0.09 + 0.82 * u, pose.mouth);
+    const a = _mScratch[2];
+    const b = _mScratch[3];
+    _fOut[0] = _mScratch[0];
+    _fOut[1] = b - (b - a) * v * 0.38 * 4 * u * (1 - u);
+    _fOut[2] = -0.74 * _mScratch[1];
+    _fOut[3] = 196 + (244 - 196) * v;
+    _fOut[4] = 85 + (147 - 85) * v;
+    _fOut[5] = 86 + (143 - 86) * v;
   });
 
-  const xyz = new Float32Array(count * 3);
+  const localXyz = new Float32Array(count * 3);
+  const worldXyz = new Float32Array(count * 3);
   const colors = new Uint8Array(count * 3);
-  const mesh = createPigmentMesh(xyz, colors, indices);
+  const mesh = createPigmentMesh(localXyz, colors, indices);
+  mesh.matrixAutoUpdate = false;
   const { geometry } = mesh;
 
+  let initialized = false;
+  let lastBlink = Number.NaN;
+  let lastGaze = Number.NaN;
+  let lastOpen = Number.NaN;
+  let lastSmile = Number.NaN;
+  const poseScratch: SoraFacePose = { blink: 0, gaze: 0, brow: 0, mouth: 0 };
+
   function update(s: FaceSculptState, head: THREE.Matrix4) {
+    // GPU handles the head matrix transform for all 32,000 face vertices (0 CPU work per frame!)
+    mesh.matrix.copy(head);
+    mesh.matrixWorldNeedsUpdate = true;
+
+    if (
+      initialized &&
+      Math.abs(s.blink - lastBlink) < 1e-4 &&
+      Math.abs(s.gaze - lastGaze) < 1e-4 &&
+      Math.abs(s.open - lastOpen) < 1e-4 &&
+      Math.abs(s.smile - lastSmile) < 1e-4
+    ) {
+      return;
+    }
+    initialized = true;
+    lastBlink = s.blink;
+    lastGaze = s.gaze;
+    lastOpen = s.open;
+    lastSmile = s.smile;
+
     grin = s.smile;
-    const pose: SoraFacePose = {
-      blink: s.blink,
-      gaze: s.gaze,
-      brow: 0,
-      mouth: s.open + s.smile * (1 - s.open) * 0.5,
-    };
-    const e = head.elements;
-    for (const { start, n, m, point } of pieces) {
+    poseScratch.blink = s.blink;
+    poseScratch.gaze = s.gaze;
+    poseScratch.brow = 0;
+    poseScratch.mouth = s.open + s.smile * (1 - s.open) * 0.5;
+
+    for (let pi = 0; pi < pieces.length; pi++) {
+      const { start, n, m, evalPt } = pieces[pi];
       let k = start * 3;
+      const invN = 1 / n;
+      const invM = 1 / m;
       for (let i = 0; i <= n; i++) {
+        const u = i * invN;
         for (let j = 0; j <= m; j++) {
-          const [x, y, d, col] = point(i / n, j / m, pose);
-          const a = SORA_UNIT * x;
-          const b = SORA_UNIT * (SORA_FLOOR - y);
-          const c = SORA_UNIT * (depth(x, y) + d);
-          xyz[k] = e[0] * a + e[4] * b + e[8] * c + e[12];
-          xyz[k + 1] = e[1] * a + e[5] * b + e[9] * c + e[13];
-          xyz[k + 2] = e[2] * a + e[6] * b + e[10] * c + e[14];
-          colors[k] = Math.round(col[0]);
-          colors[k + 1] = Math.round(col[1]);
-          colors[k + 2] = Math.round(col[2]);
+          evalPt(u, j * invM, poseScratch);
+          const x = _fOut[0];
+          const y = _fOut[1];
+          localXyz[k] = SORA_UNIT * x;
+          localXyz[k + 1] = SORA_UNIT * (SORA_FLOOR - y);
+          localXyz[k + 2] = SORA_UNIT * (depth(x, y) + _fOut[2]);
+          colors[k] = Math.round(_fOut[3]);
+          colors[k + 1] = Math.round(_fOut[4]);
+          colors[k + 2] = Math.round(_fOut[5]);
           k += 3;
         }
       }
@@ -481,12 +614,70 @@ function buildSoraFace(rest: Float32Array, groups: ExperimentGroup[], paint: Uin
     geometry.attributes.pigment.needsUpdate = true;
   }
 
-  return { mesh, xyz, colors, update, pieces, dynamic: true };
+  function syncWorldXyz(head: THREE.Matrix4): Float32Array {
+    const e = head.elements;
+    for (let k = 0; k < localXyz.length; k += 3) {
+      const a = localXyz[k];
+      const b = localXyz[k + 1];
+      const c = localXyz[k + 2];
+      worldXyz[k] = e[0] * a + e[4] * b + e[8] * c + e[12];
+      worldXyz[k + 1] = e[1] * a + e[5] * b + e[9] * c + e[13];
+      worldXyz[k + 2] = e[2] * a + e[6] * b + e[10] * c + e[14];
+    }
+    return worldXyz;
+  }
+
+  return { mesh, xyz: worldXyz, colors, update, syncWorldXyz, pieces, dynamic: true };
 }
 
 // =========================================================================
-// Full Native Assembly (Body + Extremities + Face + Wardrobe + Spring Hair)
+// GPU Vertex Shader for Sora Bob Spring-Physics Sway (Zero CPU Vertex Loops)
 // =========================================================================
+function createSoraBobGpuMaterial(bobParams: THREE.Vector4): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    uniforms: {
+      uBobParams: { value: bobParams },
+    },
+    vertexShader: `attribute vec3 pigment;
+    attribute float aBobWeight;
+    uniform vec4 uBobParams;
+    varying vec3 ink;
+    void main() {
+      ink = pigment;
+      vec3 pos = position;
+      float w = aBobWeight;
+      if (w > 0.0) {
+        float lag = uBobParams.x;
+        float phase = uBobParams.y;
+        float walkFlag = uBobParams.z;
+        float lean = uBobParams.w;
+        float side = sign(pos.x);
+        float pulse = phase - 1.1 * w + 0.29 * side;
+        pos.x += w * (lag * 0.032 + walkFlag * 0.008 * sin(pulse));
+        pos.y += w * (0.002 * abs(lag) + walkFlag * 0.002 * (1.0 + cos(2.0 * pulse)));
+        pos.z += w * (0.013 * lean - lag * pos.x * 0.19 + walkFlag * 0.005 * cos(pulse));
+      }
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+    }`,
+    fragmentShader: `varying vec3 ink;
+    void main() {
+      gl_FragColor = vec4(ink, 1.0);
+    }`,
+  });
+}
+
+// =========================================================================
+// Full Native Assembly (100% GPU Skinned Body + Wardrobe + GPU Spring Hair)
+// =========================================================================
+export interface SoraGpuWardrobePiece extends BoundElfWardrobePiece {
+  bakeCurrentPose: () => Float32Array;
+}
+
+export interface SoraGpuHairWig extends BoundElfHair {
+  bakePiecePose: (mesh: THREE.Mesh) => Float32Array;
+}
+
 export function buildSoraNativeCharacter(scene: THREE.Scene, assets: SoraNativeAssets) {
   const { pigment, groups, iris, layers } = assets;
   const n = pigment.byteLength / 10;
@@ -505,7 +696,7 @@ export function buildSoraNativeCharacter(scene: THREE.Scene, assets: SoraNativeA
     bodySize[i] = pigment.getUint8(i * 10 + 9) / 80;
   }
 
-  // Scale Maya extremities into Sora's proportions & skin brightness (exact sora-manequim/body.js match)
+  // Scale Maya extremities into Sora's proportions & skin brightness
   const extra = buildExperimentExtremities([242, 206, 179], [207, 146, 122]);
   const tipRest = extra.rest;
   for (const [tag, a, b] of extra.groups) {
@@ -573,53 +764,88 @@ export function buildSoraNativeCharacter(scene: THREE.Scene, assets: SoraNativeA
     }
   }
 
-  // Bind Wardrobe pieces (Regata & Shorts) to Sora's arm/body rig
-  const wardrobePieces: BoundElfWardrobePiece[] = [];
-  for (const part of layers) {
-    if (part.slot === 'hair') continue;
-    const mesh = createPigmentMesh(part.rest.slice(), part.colors, part.indices);
-    mesh.name = `sora-${part.slot}-${part.zone}`;
-    scene.add(mesh);
-    const pieceRig = createExperimentMotion(
-      part.rest,
-      [[part.zone, 0, part.rest.length / 3]],
-      SORA_ARM_GUIDE
-    );
-    const posAttr = mesh.geometry.attributes.position as THREE.BufferAttribute;
-    const xyz = posAttr.array as Float32Array;
-    const slot: ElfWardrobeSlot = part.slot === 'top' ? 'top' : 'shorts';
-    wardrobePieces.push({
-      slot,
-      zone: part.zone,
-      mesh,
-      pose: (state: ExperimentRigPoseState, movement: MotionSample) => {
-        if (!mesh.visible) return;
-        pieceRig.pose(state, part.rest, xyz, movement);
-        posAttr.needsUpdate = true;
-      },
-      dispose: () => {
-        scene.remove(mesh);
-        mesh.geometry.dispose();
-        mesh.material.dispose();
-      },
-    });
+  // Bind Wardrobe pieces (Regata & Shorts) directly onto the main rig's GPU boneTex (0 CPU work/frame!)
+  const clothParts = layers.filter((p) => p.slot !== 'hair');
+  function bindWardrobeGpu(
+    boneTex: THREE.DataTexture,
+    sitParams: THREE.Vector4
+  ): SoraGpuWardrobePiece[] {
+    const pieces: SoraGpuWardrobePiece[] = [];
+    for (const part of clothParts) {
+      const pieceRig = createExperimentMotion(
+        part.rest,
+        [[part.zone, 0, part.rest.length / 3]],
+        SORA_ARM_GUIDE
+      );
+      // Share main rig's boneTex on GPU — immediately release this piece's unused DataTexture
+      pieceRig.disposeGpu();
+      const mesh = createGpuSkinnedPigmentMesh(
+        part.rest,
+        part.colors,
+        part.indices,
+        pieceRig.skinData,
+        boneTex,
+        sitParams
+      );
+      mesh.name = `sora-${part.slot}-${part.zone}`;
+      scene.add(mesh);
+
+      let lastState: ExperimentRigPoseState | null = null;
+      let lastMovement: MotionSample | undefined;
+      const slot: ElfWardrobeSlot = part.slot === 'top' ? 'top' : 'shorts';
+      pieces.push({
+        slot,
+        zone: part.zone,
+        mesh,
+        pose: (state: ExperimentRigPoseState, movement: MotionSample) => {
+          // 100% GPU skinned via shared boneTex — zero CPU vertex loops!
+          lastState = state;
+          lastMovement = movement;
+        },
+        bakeCurrentPose: () => {
+          const out = new Float32Array(part.rest.length);
+          if (lastState) {
+            pieceRig.pose(lastState, part.rest, out, lastMovement);
+          } else {
+            out.set(part.rest);
+          }
+          return out;
+        },
+        dispose: () => {
+          scene.remove(mesh);
+          mesh.geometry.dispose();
+          mesh.material.dispose();
+        },
+      });
+    }
+    return pieces;
   }
 
-  // Bind Indigo Hair (cap, fringe, bob) with spring-physics tip sway
+  // Bind Indigo Hair (cap, fringe, bob) 100% on GPU (head matrix + bob spring shader)
+  const bobParams = new THREE.Vector4(0, 0, 0, 0);
   const hairParts = layers.filter((p) => p.slot === 'hair');
   const hairEntries = hairParts.map((part) => {
-    const mesh = createPigmentMesh(part.rest.slice(), part.colors, part.indices);
+    let mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+    let weights: Float32Array | null = null;
+    if (part.zone === 'bob') {
+      weights = Float32Array.from({ length: part.rest.length / 3 }, (_, i) =>
+        THREE.MathUtils.smoothstep(SORA_FLOOR - part.rest[i * 3 + 1] / SORA_UNIT, 108, 171)
+      );
+      const geometry = new THREE.BufferGeometry();
+      geometry.setIndex(part.indices);
+      geometry.setAttribute('position', new THREE.BufferAttribute(part.rest, 3));
+      geometry.setAttribute('pigment', new THREE.BufferAttribute(part.colors, 3, true));
+      geometry.setAttribute('aBobWeight', new THREE.BufferAttribute(weights, 1));
+      mesh = new THREE.Mesh(geometry, createSoraBobGpuMaterial(bobParams));
+      mesh.frustumCulled = false;
+    } else {
+      mesh = createPigmentMesh(part.rest, part.colors, part.indices);
+    }
+    mesh.matrixAutoUpdate = false;
     mesh.name = `sora-hair-${part.zone}`;
     scene.add(mesh);
-    const posAttr = mesh.geometry.attributes.position as THREE.BufferAttribute;
-    const weights =
-      part.zone === 'bob'
-        ? Float32Array.from({ length: part.rest.length / 3 }, (_, i) =>
-            THREE.MathUtils.smoothstep(SORA_FLOOR - part.rest[i * 3 + 1] / SORA_UNIT, 108, 171)
-          )
-        : null;
     const zone: ElfHairZone = part.zone === 'cap' ? 'cap' : part.zone === 'fringe' ? 'fringe' : 'waves';
-    return { zone, rawZone: part.zone, rest: part.rest, mesh, posAttr, weights };
+    return { zone, rawZone: part.zone, rest: part.rest, mesh, weights };
   });
 
   const headMat = new THREE.Matrix4();
@@ -629,37 +855,20 @@ export function buildSoraNativeCharacter(scene: THREE.Scene, assets: SoraNativeA
   let flowEnabled = true;
   let lastMovement: MotionSample | null = null;
 
-  const drawHair = (tipsOnly: boolean) => {
+  const updateBobUniforms = () => {
+    if (!flowEnabled) {
+      bobParams.set(0, 0, 0, 0);
+      return;
+    }
     const lag = THREE.MathUtils.clamp(angle - target, -0.4, 0.4);
     const m = lastMovement;
-    const phase = m ? (2 * Math.PI * m.travel) / EXPERIMENT_STRIDE : 0;
-    const walk = m ? m.feet.some(([z, y, r]) => z || y || r) : false;
+    const phase = m ? (Math.PI * 2 * m.travel) / EXPERIMENT_STRIDE : 0;
+    const walkFlag = m && m.feet.some(([z, y, r]) => z || y || r) ? 1 : 0;
     const lean = m ? m.lean : 0;
-
-    for (const entry of hairEntries) {
-      if (!entry.mesh.visible) continue;
-      if (tipsOnly && entry.rawZone !== 'bob') continue;
-      const xyz = entry.posAttr.array as Float32Array;
-      xyz.set(entry.rest);
-      if (entry.weights && flowEnabled) {
-        const wArr = entry.weights;
-        for (let k = 0; k < wArr.length; k++) {
-          const w = wArr[k];
-          if (!w) continue;
-          const i = 3 * k;
-          const side = Math.sign(entry.rest[i]);
-          const pulse = phase - 1.1 * w + 0.29 * side;
-          xyz[i] += w * (lag * 0.032 + (walk ? 0.008 * Math.sin(pulse) : 0));
-          xyz[i + 1] += w * (0.002 * Math.abs(lag) + (walk ? 0.002 * (1 + Math.cos(2 * pulse)) : 0));
-          xyz[i + 2] += w * (0.013 * lean - lag * entry.rest[i] * 0.19 + (walk ? 0.005 * Math.cos(pulse) : 0));
-        }
-      }
-      entry.posAttr.applyMatrix4(headMat);
-      entry.posAttr.needsUpdate = true;
-    }
+    bobParams.set(lag, phase, walkFlag, lean);
   };
 
-  const hairWig: BoundElfHair = {
+  const hairWig: SoraGpuHairWig = {
     pieces: hairEntries.map((e) => ({ zone: e.zone, mesh: e.mesh })),
     show: (mode: ElfHairMode, flow: boolean) => {
       flowEnabled = flow;
@@ -669,6 +878,7 @@ export function buildSoraNativeCharacter(scene: THREE.Scene, assets: SoraNativeA
         else if (mode === 'short') entry.mesh.visible = entry.rawZone === 'cap' || entry.rawZone === 'fringe';
         else entry.mesh.visible = true;
       }
+      updateBobUniforms();
     },
     pose: (state, movement, rig) => {
       lastMovement = movement;
@@ -678,7 +888,11 @@ export function buildSoraNativeCharacter(scene: THREE.Scene, assets: SoraNativeA
         angle = target;
         velocity = 0;
       }
-      drawHair(false);
+      for (const entry of hairEntries) {
+        entry.mesh.matrix.copy(headMat);
+        entry.mesh.matrixWorldNeedsUpdate = true;
+      }
+      updateBobUniforms();
     },
     tick: (dt: number) => {
       if (!flowEnabled || (angle === target && velocity === 0)) return false;
@@ -692,14 +906,44 @@ export function buildSoraNativeCharacter(scene: THREE.Scene, assets: SoraNativeA
         angle = target;
         velocity = 0;
       }
-      drawHair(true);
+      updateBobUniforms();
       return true;
+    },
+    bakePiecePose: (mesh: THREE.Mesh) => {
+      const entry = hairEntries.find((e) => e.mesh === mesh);
+      if (!entry) return new Float32Array(0);
+      const out = new Float32Array(entry.rest.length);
+      const lag = bobParams.x;
+      const phase = bobParams.y;
+      const walkFlag = bobParams.z;
+      const lean = bobParams.w;
+      const e = headMat.elements;
+      const wArr = entry.weights;
+      for (let k = 0; k < entry.rest.length; k += 3) {
+        let x = entry.rest[k];
+        let y = entry.rest[k + 1];
+        let z = entry.rest[k + 2];
+        if (wArr && flowEnabled) {
+          const w = wArr[k / 3];
+          if (w > 0) {
+            const side = Math.sign(x);
+            const pulse = phase - 1.1 * w + 0.29 * side;
+            x += w * (lag * 0.032 + walkFlag * 0.008 * Math.sin(pulse));
+            y += w * (0.002 * Math.abs(lag) + walkFlag * 0.002 * (1 + Math.cos(2 * pulse)));
+            z += w * (0.013 * lean - lag * entry.rest[k] * 0.19 + walkFlag * 0.005 * Math.cos(pulse));
+          }
+        }
+        out[k] = e[0] * x + e[4] * y + e[8] * z + e[12];
+        out[k + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+        out[k + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+      }
+      return out;
     },
     dispose: () => {
       for (const entry of hairEntries) {
         scene.remove(entry.mesh);
         entry.mesh.geometry.dispose();
-        entry.mesh.material.dispose();
+        (entry.mesh.material as THREE.Material).dispose();
       }
     },
   };
@@ -707,7 +951,7 @@ export function buildSoraNativeCharacter(scene: THREE.Scene, assets: SoraNativeA
   return {
     detail: { rest, base, size, extra, start: n, bones },
     features,
-    wardrobePieces,
+    bindWardrobeGpu,
     hairWig,
     underMask,
   };

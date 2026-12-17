@@ -1746,6 +1746,168 @@ export function createPigmentMesh(xyz: Float32Array, colors: Uint8Array, triangl
   return mesh;
 }
 
+const GPU_SKIN_TEX_H = 320;
+
+export const GPU_SKIN_GLSL = `
+uniform sampler2D uBoneTex;
+uniform vec4 uSitParams;
+attribute vec4 aSkin;
+
+mat4 readBoneRow(float row) {
+  float v = (row + 0.5) / 320.0;
+  return mat4(
+    texture2D(uBoneTex, vec2(0.125, v)),
+    texture2D(uBoneTex, vec2(0.375, v)),
+    texture2D(uBoneTex, vec2(0.625, v)),
+    texture2D(uBoneTex, vec2(0.875, v))
+  );
+}
+
+vec3 evalSkinTable(float baseRow, float steps, float t, vec4 p) {
+  float f = clamp(t, 0.0, 1.0) * steps;
+  float k0 = floor(f);
+  float k1 = min(steps, k0 + 1.0);
+  float frac = f - k0;
+  vec3 p0 = (readBoneRow(baseRow + k0) * p).xyz;
+  if (frac < 0.0001) return p0;
+  vec3 p1 = (readBoneRow(baseRow + k1) * p).xyz;
+  return mix(p0, p1, frac);
+}
+
+vec3 evalGpuSkin(vec3 pos, vec4 sk) {
+  vec4 p = vec4(pos, 1.0);
+  float mode = floor(sk.w + 0.0001);
+  float aux = clamp((sk.w - mode) / 0.995, 0.0, 1.0);
+  vec3 outPos;
+  if (mode < 0.5) {
+    vec3 pa = (readBoneRow(sk.x) * p).xyz;
+    outPos = sk.z < 0.0001 ? pa : mix(pa, (readBoneRow(sk.y) * p).xyz, sk.z);
+  } else if (mode < 1.5) {
+    outPos = evalSkinTable(162.0, 16.0, aux, p);
+  } else if (mode < 2.5) {
+    outPos = evalSkinTable(179.0, 16.0, aux, p);
+  } else if (mode < 3.5) {
+    outPos = evalSkinTable(128.0, 16.0, sk.z, p);
+  } else if (mode < 4.5) {
+    outPos = evalSkinTable(145.0, 16.0, sk.z, p);
+  } else if (mode < 5.5) {
+    outPos = evalSkinTable(196.0, 16.0, sk.z, p);
+  } else if (mode < 6.5) {
+    outPos = evalSkinTable(213.0, 16.0, sk.z, p);
+  } else if (mode < 7.5) {
+    outPos = evalSkinTable(230.0, 16.0, sk.z, p);
+  } else if (mode < 8.5) {
+    outPos = evalSkinTable(247.0, 16.0, sk.z, p);
+  } else if (mode < 9.5) {
+    outPos = evalSkinTable(264.0, 8.0, sk.z, p);
+  } else if (mode < 10.5) {
+    outPos = evalSkinTable(273.0, 8.0, sk.z, p);
+  } else if (mode < 11.5) {
+    outPos = evalSkinTable(282.0, 8.0, sk.z, p);
+  } else if (mode < 12.5) {
+    outPos = evalSkinTable(291.0, 8.0, sk.z, p);
+  } else {
+    vec3 pa = (readBoneRow(sk.x) * p).xyz;
+    outPos = sk.z < 0.0001 ? pa : mix(pa, (readBoneRow(sk.y) * p).xyz, sk.z);
+    if (uSitParams.x > 0.001) {
+      vec3 pPelvis = (readBoneRow(0.0) * p).xyz;
+      vec3 pHipL = (readBoneRow(10.0) * p).xyz;
+      vec3 pHipR = (readBoneRow(13.0) * p).xyz;
+      vec3 pLap = pPelvis + (aux * uSitParams.x) * (0.5 * (pHipL + pHipR) - pPelvis);
+      outPos = mix(outPos, pLap, uSitParams.x);
+    }
+  }
+  if (uSitParams.y > 0.001 && pos.y > 0.63 && pos.y < 0.99) {
+    float ax = abs(outPos.x);
+    float h = outPos.y - uSitParams.z;
+    float zz = outPos.z;
+    if (h <= 0.156 && zz <= -0.24) {
+      float side = smoothstep(0.0, 1.0, (ax - 0.097) / 0.066);
+      float rear = smoothstep(0.0, 1.0, (-zz - 0.387) / 0.093);
+      float inner = smoothstep(0.0, 1.0, (0.067 - ax) / 0.065);
+      float front = smoothstep(0.0, 1.0, (zz + 0.338) / 0.085);
+      float w = uSitParams.y * smoothstep(0.0, 1.0, (0.12 - h) / 0.08) * smoothstep(0.0, 1.0, (0.173 - ax) / 0.028) * smoothstep(0.0, 1.0, (-0.243 - zz) / 0.055);
+      float gap = h - 0.022 - 0.012 * rear + 0.038 * side - 0.001 * inner + 0.022 * front;
+      float yy = gap < -0.008 ? 0.0 : (gap > 0.008 ? gap : ((gap + 0.008) * (gap + 0.008)) / 0.032);
+      outPos.y += w * (yy - h);
+      float roll = smoothstep(0.0, 1.0, (h - 0.022) / 0.056) * smoothstep(0.0, 1.0, (0.156 - h) / 0.068);
+      outPos.x -= sign(outPos.x) * 0.014 * uSitParams.y * roll * smoothstep(0.0, 1.0, (ax - 0.133) / 0.045) * smoothstep(0.0, 1.0, (-0.2 - zz) / 0.09);
+    }
+  }
+  return outPos;
+}
+`;
+
+export function createGpuSkinnedPointMaterial(
+  boneTex: THREE.DataTexture,
+  sitParams: THREE.Vector4
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      scale: { value: 1 },
+      uBoneTex: { value: boneTex },
+      uSitParams: { value: sitParams },
+    },
+    vertexShader: `attribute float diameter; attribute vec3 pigment; uniform float scale; varying vec3 ink;
+    ${GPU_SKIN_GLSL}
+    void main(){
+      ink = pigment;
+      vec3 skinned = evalGpuSkin(position, aSkin);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(skinned, 1.0);
+      gl_PointSize = max(1.8, diameter * scale + 0.65);
+    }`,
+    fragmentShader: `varying vec3 ink;
+    void main(){
+      vec2 uv = gl_PointCoord - 0.5;
+      if(dot(uv, uv) > 0.25) discard;
+      gl_FragColor = vec4(ink, 1.0);
+    }`,
+  });
+}
+
+export function createGpuSkinnedPigmentMaterial(
+  boneTex: THREE.DataTexture,
+  sitParams: THREE.Vector4
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
+    uniforms: {
+      uBoneTex: { value: boneTex },
+      uSitParams: { value: sitParams },
+    },
+    vertexShader: `attribute vec3 pigment; varying vec3 ink;
+    ${GPU_SKIN_GLSL}
+    void main(){
+      ink = pigment;
+      vec3 skinned = evalGpuSkin(position, aSkin);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(skinned, 1.0);
+    }`,
+    fragmentShader: `varying vec3 ink;
+    void main(){
+      gl_FragColor = vec4(ink, 1.0);
+    }`,
+  });
+}
+
+export function createGpuSkinnedPigmentMesh(
+  rest: Float32Array,
+  colors: Uint8Array,
+  triangles: number[],
+  skinData: Float32Array,
+  boneTex: THREE.DataTexture,
+  sitParams: THREE.Vector4
+) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setIndex(triangles);
+  geometry.setAttribute('position', new THREE.BufferAttribute(rest, 3));
+  geometry.setAttribute('pigment', new THREE.BufferAttribute(colors, 3, true));
+  geometry.setAttribute('aSkin', new THREE.BufferAttribute(skinData, 4));
+  const material = createGpuSkinnedPigmentMaterial(boneTex, sitParams);
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
 export function sculptExperimentFace(Z: DepthSampler, profile: ExperimentCharacterProfile) {
   if (profile.isMecha) {
     const emptyXyz = new Float32Array(0);
@@ -1756,6 +1918,7 @@ export function sculptExperimentFace(Z: DepthSampler, profile: ExperimentCharact
       xyz: emptyXyz,
       colors: emptyColors,
       update: () => {},
+      syncWorldXyz: () => emptyXyz,
       pieces: [] as SculptedFacePatch[],
       dynamic: false,
     };
@@ -2137,29 +2300,60 @@ export function sculptExperimentFace(Z: DepthSampler, profile: ExperimentCharact
       }
     );
 
-    const xyz = new Float32Array(count * 3);
+    const localXyz = new Float32Array(count * 3);
+    const worldXyz = new Float32Array(count * 3);
     const colors = new Uint8Array(rgb.map((v) => Math.max(0, Math.min(255, Math.round(v)))));
-    const mesh = createPigmentMesh(xyz, colors, triangles);
+    const mesh = createPigmentMesh(localXyz, colors, triangles);
+    mesh.matrixAutoUpdate = false;
     const { geometry } = mesh;
+    let lastBlink = Number.NaN;
+    let lastGaze = Number.NaN;
+    let lastOpen = Number.NaN;
+    let lastSmile = Number.NaN;
 
     function updatePhotoFace(s: FaceSculptState, head: THREE.Matrix4) {
-      const e = head.elements;
+      mesh.matrix.copy(head);
+      mesh.matrixWorldNeedsUpdate = true;
+      if (
+        Math.abs(s.blink - lastBlink) < 1e-4 &&
+        Math.abs(s.gaze - lastGaze) < 1e-4 &&
+        Math.abs(s.open - lastOpen) < 1e-4 &&
+        Math.abs(s.smile - lastSmile) < 1e-4
+      ) {
+        return;
+      }
+      lastBlink = s.blink;
+      lastGaze = s.gaze;
+      lastOpen = s.open;
+      lastSmile = s.smile;
       for (const { start, n, m, move } of pieces) {
         let idx = start * 3;
         for (let i = 0; i <= n; i++) {
           for (let j = 0; j <= m; j++) {
             const [gx, gy, gz] = move(i / n, j / m, s);
-            const a = gx * EXPERIMENT_UNIT;
-            const b = (floorY - gy) * EXPERIMENT_UNIT;
-            const c = gz * EXPERIMENT_UNIT;
-            for (let k = 0; k < 3; k++) xyz[idx++] = e[k] * a + e[k + 4] * b + e[k + 8] * c + e[k + 12];
+            localXyz[idx++] = gx * EXPERIMENT_UNIT;
+            localXyz[idx++] = (floorY - gy) * EXPERIMENT_UNIT;
+            localXyz[idx++] = gz * EXPERIMENT_UNIT;
           }
         }
       }
       geometry.attributes.position.needsUpdate = true;
     }
 
-    return { mesh, xyz, colors, update: updatePhotoFace, pieces, dynamic: true };
+    function syncWorldXyz(head: THREE.Matrix4): Float32Array {
+      const e = head.elements;
+      for (let i = 0; i < localXyz.length; i += 3) {
+        const a = localXyz[i];
+        const b = localXyz[i + 1];
+        const c = localXyz[i + 2];
+        worldXyz[i] = e[0] * a + e[4] * b + e[8] * c + e[12];
+        worldXyz[i + 1] = e[1] * a + e[5] * b + e[9] * c + e[13];
+        worldXyz[i + 2] = e[2] * a + e[6] * b + e[10] * c + e[14];
+      }
+      return worldXyz;
+    }
+
+    return { mesh, xyz: worldXyz, colors, update: updatePhotoFace, syncWorldXyz, pieces, dynamic: true };
   }
   const pieces: SculptedFacePatch[] = [];
   const triangles: number[] = [];
@@ -2699,29 +2893,60 @@ export function sculptExperimentFace(Z: DepthSampler, profile: ExperimentCharact
     );
   }
 
-  const xyz = new Float32Array(count * 3);
+  const localXyz = new Float32Array(count * 3);
+  const worldXyz = new Float32Array(count * 3);
   const colors = new Uint8Array(rgb.map(Math.round));
-  const mesh = createPigmentMesh(xyz, colors, triangles);
+  const mesh = createPigmentMesh(localXyz, colors, triangles);
+  mesh.matrixAutoUpdate = false;
   const { geometry } = mesh;
+  let lastBlink = Number.NaN;
+  let lastGaze = Number.NaN;
+  let lastOpen = Number.NaN;
+  let lastSmile = Number.NaN;
 
   function update(s: FaceSculptState, head: THREE.Matrix4) {
-    const e = head.elements;
+    mesh.matrix.copy(head);
+    mesh.matrixWorldNeedsUpdate = true;
+    if (
+      Math.abs(s.blink - lastBlink) < 1e-4 &&
+      Math.abs(s.gaze - lastGaze) < 1e-4 &&
+      Math.abs(s.open - lastOpen) < 1e-4 &&
+      Math.abs(s.smile - lastSmile) < 1e-4
+    ) {
+      return;
+    }
+    lastBlink = s.blink;
+    lastGaze = s.gaze;
+    lastOpen = s.open;
+    lastSmile = s.smile;
     for (const { start, n, m, move } of pieces) {
       let idx = start * 3;
       for (let i = 0; i <= n; i++) {
         for (let j = 0; j <= m; j++) {
           const [x, v, z] = move(i / n, j / m, s);
-          const a = x * 0.842 * EXPERIMENT_UNIT;
-          const b = (971 - faceOffsetY - (v - 119) / 1.184) * EXPERIMENT_UNIT;
-          const c = z * EXPERIMENT_UNIT;
-          for (let k = 0; k < 3; k++) xyz[idx++] = e[k] * a + e[k + 4] * b + e[k + 8] * c + e[k + 12];
+          localXyz[idx++] = x * 0.842 * EXPERIMENT_UNIT;
+          localXyz[idx++] = (971 - faceOffsetY - (v - 119) / 1.184) * EXPERIMENT_UNIT;
+          localXyz[idx++] = z * EXPERIMENT_UNIT;
         }
       }
     }
     geometry.attributes.position.needsUpdate = true;
   }
 
-  return { mesh, xyz, colors, update, pieces, dynamic: true };
+  function syncWorldXyz(head: THREE.Matrix4): Float32Array {
+    const e = head.elements;
+    for (let i = 0; i < localXyz.length; i += 3) {
+      const a = localXyz[i];
+      const b = localXyz[i + 1];
+      const c = localXyz[i + 2];
+      worldXyz[i] = e[0] * a + e[4] * b + e[8] * c + e[12];
+      worldXyz[i + 1] = e[1] * a + e[5] * b + e[9] * c + e[13];
+      worldXyz[i + 2] = e[2] * a + e[6] * b + e[10] * c + e[14];
+    }
+    return worldXyz;
+  }
+
+  return { mesh, xyz: worldXyz, colors, update, syncWorldXyz, pieces, dynamic: true };
 }
 
 export interface MotionSample {
@@ -4537,7 +4762,68 @@ export function createExperimentMotion(
     for (let i = 0; i < count; i++) link(i, idxA, idxB, w);
   }
 
-  function pose(state: ExperimentRigPoseState, local: Float32Array, out: Float32Array, s: MotionSample = neutralMotion()) {
+  // Pack static GPU vertex-skinning attribute `aSkin = vec4(from, to, weight, mode + aux * 0.995)` ONCE
+  const skinData = new Float32Array(count * 4);
+  const skirtSitMap = new Float32Array(count);
+  for (let idx = 0; idx < skirtSit.length; idx++) skirtSitMap[skirtSit[idx]] = skirtSitW[idx];
+  for (let i = 0; i < count; i++) {
+    const fIdx = from[i];
+    const tIdx = to[i];
+    const w = weight[i];
+    let modeAux = 0;
+    if (upperArmSide[i] > 0) {
+      modeAux = upperArmSide[i] + upperArmTwistW[i] * 0.995;
+    } else if (fIdx === chestIdx && (tIdx === 4 || tIdx === 7)) {
+      modeAux = tIdx === 4 ? 3 : 4;
+    } else if ((fIdx === 4 && tIdx === 5) || (fIdx === 7 && tIdx === 8)) {
+      modeAux = w > 0 && w < 1 ? (tIdx === 5 ? 5 : 6) : 0;
+    } else if (fIdx !== tIdx && (tIdx === 6 || tIdx === 9)) {
+      modeAux = tIdx === 6 ? 7 : 8;
+    } else if (((fIdx === 11 && tIdx === 12) || (fIdx === 14 && tIdx === 15)) && w > 0 && w < 1) {
+      modeAux = tIdx === 12 ? 9 : 10;
+    } else if (
+      ((fIdx === 12 && tIdx === footBallIndices[0]) || (fIdx === 15 && tIdx === footBallIndices[1])) &&
+      w > 0 &&
+      w < 1
+    ) {
+      modeAux = tIdx === footBallIndices[0] ? 11 : 12;
+    } else if (skirtSitMap[i] > 0.001) {
+      modeAux = 13 + skirtSitMap[i] * 0.995;
+    }
+    const o = i * 4;
+    skinData[o] = fIdx;
+    skinData[o + 1] = tIdx;
+    skinData[o + 2] = w;
+    skinData[o + 3] = modeAux;
+  }
+
+  // Tiny 4x320 RGBA32F GPU Bone & SLERP Palette Texture (only 20 KB uploaded per frame!)
+  const boneTexData = new Float32Array(4 * GPU_SKIN_TEX_H * 4);
+  const boneTex = new THREE.DataTexture(boneTexData, 4, GPU_SKIN_TEX_H, THREE.RGBAFormat, THREE.FloatType);
+  boneTex.minFilter = THREE.NearestFilter;
+  boneTex.magFilter = THREE.NearestFilter;
+  boneTex.generateMipmaps = false;
+  boneTex.flipY = false;
+  boneTex.needsUpdate = true;
+  const sitParams = new THREE.Vector4(0, 0, EXPERIMENT_SEAT.height, 0);
+
+  let lastPoseUseAnyArmTwist = false;
+  let lastPoseUseAnyForearmTwist = false;
+  let lastPoseUseAnkleSlerp = false;
+  let lastPoseUseToeSlerp = false;
+  let lastPoseMotion: MotionSample = neutralMotion();
+
+  const writeTexRow = (row: number, elems: ArrayLike<number>) => {
+    const base = row * 16;
+    for (let k = 0; k < 16; k++) boneTexData[base + k] = elems[k];
+  };
+  const writeTexBlendRow = (row: number, a: ArrayLike<number>, b: ArrayLike<number>, t: number) => {
+    const base = row * 16;
+    for (let k = 0; k < 16; k++) boneTexData[base + k] = a[k] + (b[k] - a[k]) * t;
+  };
+
+  function updateBonePalette(state: ExperimentRigPoseState, s: MotionSample = neutralMotion()) {
+    lastPoseMotion = s;
     const adduct = maxLegAdduction > 0 ? THREE.MathUtils.clamp(state.closeLegs ?? 0, 0, 1) * maxLegAdduction : 0;
     const effLegDy = adduct > 0 ? legSpreadDx * Math.sin(adduct) + legRestDy * Math.cos(adduct) : legRestDy;
     const legLift = adduct > 0 ? (effLegDy - legRestDy) * EXPERIMENT_UNIT : 0;
@@ -4854,9 +5140,12 @@ export function createExperimentMotion(
     }
 
     bones[0].updateMatrixWorld(true);
-    for (let i = 0; i < bones.length; i++) matrices[i].multiplyMatrices(bones[i].matrixWorld, skeleton.boneInverses[i]);
+    for (let i = 0; i < bones.length; i++) {
+      matrices[i].multiplyMatrices(bones[i].matrixWorld, skeleton.boneInverses[i]);
+      writeTexRow(i, matrices[i].elements);
+    }
 
-    // 1. Precompute volume-preserving Quaternion SLERP across Shoulder (relative to Peito / chestIdx!)
+    // 1. Volume-preserving Quaternion SLERP across Shoulder & Upper-Arm Twist (17 GPU-interpolated steps)
     invChest.copy(bones[chestIdx].matrixWorld).invert();
     bones[chestIdx].getWorldQuaternion(qChestInv).invert();
     for (let i = 0; i < 2; i++) {
@@ -4869,48 +5158,59 @@ export function createExperimentMotion(
       clavDelta[i].copy(shInChest).sub(shRestInChest[i]);
       bones[clavIdx].getWorldQuaternion(qShoulderRel).multiply(qShoulderNoTwist[i]).premultiply(qChestInv);
       back.makeTranslation(-shPivot.x, -shPivot.y, -shPivot.z);
-      for (let k = 0; k <= 128; k++) {
-        const w = k / 128;
+      const shBaseRow = 128 + i * 17;
+      for (let k = 0; k <= 16; k++) {
+        const w = k / 16;
         q.copy(idQuat).slerp(qShoulderRel, w);
         clavPos.copy(shPivot).addScaledVector(clavDelta[i], w);
-        shoulderSlerp[i][k].compose(clavPos, q, unitScale).multiply(back).premultiply(matrices[chestIdx]);
+        const m = shoulderSlerp[i][k * 8];
+        m.compose(clavPos, q, unitScale).multiply(back).premultiply(matrices[chestIdx]);
+        writeTexRow(shBaseRow + k, m.elements);
       }
-
+      mShNoTwist[i].copy(shoulderSlerp[i][128]);
+      const uaBaseRow = 162 + i * 17;
       if (Math.abs(effArmTwists[i]) > 0.001) {
-        mShNoTwist[i].copy(shoulderSlerp[i][128]);
-        for (let k = 0; k <= 128; k++) {
-          const t = k / 128;
+        for (let k = 0; k <= 16; k++) {
+          const t = k / 16;
           q.setFromAxisAngle(humerusAxis[i], side * effArmTwists[i] * t);
-          upperArmTwist[i][k].compose(shPivot, q, unitScale).multiply(back).premultiply(mShNoTwist[i]);
+          const m = upperArmTwist[i][k * 8];
+          m.compose(shPivot, q, unitScale).multiply(back).premultiply(mShNoTwist[i]);
+          writeTexRow(uaBaseRow + k, m.elements);
         }
+      } else {
+        for (let k = 0; k <= 16; k++) writeTexRow(uaBaseRow + k, matrices[shIdx].elements);
       }
     }
 
-    // 2. Precompute volume-preserving Quaternion SLERP across Elbow
+    // 2. Volume-preserving Quaternion SLERP across Elbow (17 GPU-interpolated steps)
     for (let i = 0; i < 2; i++) {
       const shIdx = 4 + 3 * i;
       const elIdx = 5 + 3 * i;
       const elPivot = origin[elIdx];
       const elQuat = bones[elIdx].quaternion;
       back.makeTranslation(-elPivot.x, -elPivot.y, -elPivot.z);
-      for (let k = 0; k <= 128; k++) {
-        const w = k / 128;
+      const elBaseRow = 196 + i * 17;
+      for (let k = 0; k <= 16; k++) {
+        const w = k / 16;
         q.copy(idQuat).slerp(elQuat, w);
-        elbowSlerp[i][k].compose(elPivot, q, unitScale).multiply(back).premultiply(matrices[shIdx]);
+        const m = elbowSlerp[i][k * 8];
+        m.compose(elPivot, q, unitScale).multiply(back).premultiply(matrices[shIdx]);
+        writeTexRow(elBaseRow + k, m.elements);
       }
     }
 
-    // 3. Universal Radius-over-Ulna Forearm Pronation/Supination SLERP (exact wrist pitch/yaw/roll continuity!)
-    if (useAnyForearmTwist) {
-      for (const [sideIdx, wrist] of [
-        [0, 6],
-        [1, 9],
-      ] as const) {
+    // 3. Universal Radius-over-Ulna Forearm Pronation/Supination SLERP (17 GPU-interpolated steps)
+    for (const [sideIdx, wrist] of [
+      [0, 6],
+      [1, 9],
+    ] as const) {
+      const faBaseRow = 230 + sideIdx * 17;
+      if (useAnyForearmTwist) {
         const sign = sideIdx ? -1 : 1;
         const center = origin[wrist];
         back.makeTranslation(-center.x, -center.y, -center.z);
-        for (let k = 0; k <= 128; k++) {
-          const t = k / 128;
+        for (let k = 0; k <= 16; k++) {
+          const t = k / 16;
           const flex = smooth((t - (isMaleRig ? 0.78 : 0.62)) / (isMaleRig ? 0.22 : 0.38));
           wristEuler.set(
             effWristPitches[sideIdx] * flex,
@@ -4919,7 +5219,7 @@ export function createExperimentMotion(
           );
           wristAngle.setFromEuler(wristEuler);
           q.setFromAxisAngle(axis[sideIdx], sign * effForearmTwists[sideIdx] * t).multiply(wristAngle);
-          const m = twist[sideIdx][k].compose(center, q, unitScale).multiply(back);
+          const m = twist[sideIdx][k * 8].compose(center, q, unitScale).multiply(back);
           if (!isMaleRig) {
             const v = 0.5 - Math.sin(Math.asin(1 - 2 * t) / 3);
             localCenter
@@ -4936,77 +5236,137 @@ export function createExperimentMotion(
             m.elements[14] += shift.z;
           }
           m.premultiply(matrices[wrist - 1]);
+          writeTexRow(faBaseRow + k, m.elements);
+        }
+      } else {
+        for (let k = 0; k <= 16; k++) {
+          writeTexBlendRow(faBaseRow + k, matrices[wrist - 1].elements, matrices[wrist].elements, k / 16);
         }
       }
     }
 
-    // 4. Volume-preserving Quaternion SLERP across Ankle & Metatarsal / Ball-of-Foot hinges
+    // 4. Volume-preserving Quaternion SLERP across Ankle & Metatarsal / Ball-of-Foot hinges (9 GPU-interpolated steps)
     let useAnkleSlerp = false;
     for (let i = 0; i < 2; i++) {
       const shIdx = 11 + 3 * i;
       const anIdx = 12 + 3 * i;
+      const anBaseRow = 264 + i * 9;
       if (Math.abs(bones[anIdx].rotation.x) > 0.015 || Math.abs(bones[anIdx].rotation.z) > 0.015) {
         useAnkleSlerp = true;
         const anPivot = origin[anIdx];
         const anQuat = bones[anIdx].quaternion;
         back.makeTranslation(-anPivot.x, -anPivot.y, -anPivot.z);
-        for (let k = 0; k <= 64; k++) {
-          const w = k / 64;
+        for (let k = 0; k <= 8; k++) {
+          const w = k / 8;
           q.copy(idQuat).slerp(anQuat, w);
-          ankleSlerp[i][k].compose(anPivot, q, unitScale).multiply(back).premultiply(matrices[shIdx]);
+          const m = ankleSlerp[i][k * 8];
+          m.compose(anPivot, q, unitScale).multiply(back).premultiply(matrices[shIdx]);
+          writeTexRow(anBaseRow + k, m.elements);
+        }
+      } else {
+        for (let k = 0; k <= 8; k++) {
+          writeTexBlendRow(anBaseRow + k, matrices[shIdx].elements, matrices[anIdx].elements, k / 8);
         }
       }
     }
-    if (useToeSlerp) {
-      for (let i = 0; i < 2; i++) {
-        const anIdx = 12 + 3 * i;
-        const fbIdx = footBallIndices[i];
+    for (let i = 0; i < 2; i++) {
+      const anIdx = 12 + 3 * i;
+      const fbIdx = footBallIndices[i];
+      const toeBaseRow = 282 + i * 9;
+      if (useToeSlerp) {
         const fbPivot = origin[fbIdx];
         const fbQuat = bones[fbIdx].quaternion;
         back.makeTranslation(-fbPivot.x, -fbPivot.y, -fbPivot.z);
-        for (let k = 0; k <= 64; k++) {
-          const w = k / 64;
+        for (let k = 0; k <= 8; k++) {
+          const w = k / 8;
           q.copy(idQuat).slerp(fbQuat, w);
-          toeSlerp[i][k].compose(fbPivot, q, unitScale).multiply(back).premultiply(matrices[anIdx]);
+          const m = toeSlerp[i][k * 8];
+          m.compose(fbPivot, q, unitScale).multiply(back).premultiply(matrices[anIdx]);
+          writeTexRow(toeBaseRow + k, m.elements);
+        }
+      } else {
+        for (let k = 0; k <= 8; k++) {
+          writeTexBlendRow(toeBaseRow + k, matrices[anIdx].elements, matrices[fbIdx].elements, k / 8);
         }
       }
     }
 
+    lastPoseUseAnyArmTwist = useAnyArmTwist;
+    lastPoseUseAnyForearmTwist = useAnyForearmTwist;
+    lastPoseUseAnkleSlerp = useAnkleSlerp;
+    lastPoseUseToeSlerp = useToeSlerp;
+    sitParams.set(
+      s.sit,
+      !isMecha && s.sit > 0.75 ? smooth((s.sit - 0.75) / 0.25) : 0,
+      EXPERIMENT_SEAT.height,
+      0
+    );
+    boneTex.needsUpdate = true;
+  }
+
+  function evalTableCpu(baseRow: number, steps: number, t: number, x: number, y: number, z: number, out: Float32Array, j: number) {
+    const f = Math.max(0, Math.min(1, t)) * steps;
+    const k0 = Math.floor(f);
+    const k1 = Math.min(steps, k0 + 1);
+    const frac = f - k0;
+    const b0 = (baseRow + k0) * 16;
+    const x0 = x * boneTexData[b0] + y * boneTexData[b0 + 4] + z * boneTexData[b0 + 8] + boneTexData[b0 + 12];
+    const y0 = x * boneTexData[b0 + 1] + y * boneTexData[b0 + 5] + z * boneTexData[b0 + 9] + boneTexData[b0 + 13];
+    const z0 = x * boneTexData[b0 + 2] + y * boneTexData[b0 + 6] + z * boneTexData[b0 + 10] + boneTexData[b0 + 14];
+    if (frac < 0.0001) {
+      out[j] = x0;
+      out[j + 1] = y0;
+      out[j + 2] = z0;
+      return;
+    }
+    const b1 = (baseRow + k1) * 16;
+    const x1 = x * boneTexData[b1] + y * boneTexData[b1 + 4] + z * boneTexData[b1 + 8] + boneTexData[b1 + 12];
+    const y1 = x * boneTexData[b1 + 1] + y * boneTexData[b1 + 5] + z * boneTexData[b1 + 9] + boneTexData[b1 + 13];
+    const z1 = x * boneTexData[b1 + 2] + y * boneTexData[b1 + 6] + z * boneTexData[b1 + 10] + boneTexData[b1 + 14];
+    out[j] = x0 + (x1 - x0) * frac;
+    out[j + 1] = y0 + (y1 - y0) * frac;
+    out[j + 2] = z0 + (z1 - z0) * frac;
+  }
+
+  function syncCpu(local: Float32Array, out: Float32Array) {
+    const s = lastPoseMotion;
     for (let i = 0, j = 0; i < count; i++, j += 3) {
       const fIdx = from[i];
       const tIdx = to[i];
-      let a = transforms[fIdx];
-      let b = transforms[tIdx];
       const w = weight[i];
-      if (useAnyArmTwist && upperArmSide[i] > 0 && Math.abs(effArmTwists[upperArmSide[i] - 1]) > 0.001) {
-        a = b = upperArmTwist[upperArmSide[i] - 1][Math.round(upperArmTwistW[i] * 128)].elements;
+      const x = local[j];
+      const y = local[j + 1];
+      const z = local[j + 2];
+      if (lastPoseUseAnyArmTwist && upperArmSide[i] > 0 && Math.abs(effArmTwists[upperArmSide[i] - 1]) > 0.001) {
+        evalTableCpu(162 + (upperArmSide[i] - 1) * 17, 16, upperArmTwistW[i], x, y, z, out, j);
       } else if (fIdx === chestIdx && (tIdx === 4 || tIdx === 7) && w > 0 && w < 1) {
-        a = b = shoulderSlerp[tIdx === 4 ? 0 : 1][Math.round(w * 128)].elements;
-      } else if (useAnyArmTwist && fIdx === chestIdx && (tIdx === 4 || tIdx === 7) && w === 0) {
-        // Pure chest when w === 0
-      } else if (fIdx === chestIdx && (tIdx === 4 || tIdx === 7)) {
+        evalTableCpu(128 + (tIdx === 4 ? 0 : 17), 16, w, x, y, z, out, j);
+      } else if (fIdx === chestIdx && (tIdx === 4 || tIdx === 7) && w >= 1) {
         const sIdx = tIdx === 4 ? 0 : 1;
-        if (Math.abs(effArmTwists[sIdx]) > 0.001) a = b = mShNoTwist[sIdx].elements;
+        const a = Math.abs(effArmTwists[sIdx]) > 0.001 ? mShNoTwist[sIdx].elements : transforms[tIdx];
+        out[j] = x * a[0] + y * a[4] + z * a[8] + a[12];
+        out[j + 1] = x * a[1] + y * a[5] + z * a[9] + a[13];
+        out[j + 2] = x * a[2] + y * a[6] + z * a[10] + a[14];
       } else if (((fIdx === 4 && tIdx === 5) || (fIdx === 7 && tIdx === 8)) && w > 0 && w < 1) {
-        a = b = elbowSlerp[tIdx === 5 ? 0 : 1][Math.round(w * 128)].elements;
-      } else if (useAnyForearmTwist && a !== b && (tIdx === 6 || tIdx === 9)) {
-        a = b = twist[tIdx === 6 ? 0 : 1][Math.round(w * 128)].elements;
-      } else if (useAnkleSlerp && ((fIdx === 11 && tIdx === 12) || (fIdx === 14 && tIdx === 15)) && w > 0 && w < 1) {
-        a = b = ankleSlerp[tIdx === 12 ? 0 : 1][Math.round(w * 64)].elements;
+        evalTableCpu(196 + (tIdx === 5 ? 0 : 17), 16, w, x, y, z, out, j);
+      } else if (lastPoseUseAnyForearmTwist && fIdx !== tIdx && (tIdx === 6 || tIdx === 9)) {
+        evalTableCpu(230 + (tIdx === 6 ? 0 : 17), 16, w, x, y, z, out, j);
+      } else if (lastPoseUseAnkleSlerp && ((fIdx === 11 && tIdx === 12) || (fIdx === 14 && tIdx === 15)) && w > 0 && w < 1) {
+        evalTableCpu(264 + (tIdx === 12 ? 0 : 9), 8, w, x, y, z, out, j);
       } else if (
-        useToeSlerp &&
+        lastPoseUseToeSlerp &&
         ((fIdx === 12 && tIdx === footBallIndices[0]) || (fIdx === 15 && tIdx === footBallIndices[1])) &&
         w > 0 &&
         w < 1
       ) {
-        a = b = toeSlerp[tIdx === footBallIndices[0] ? 0 : 1][Math.round(w * 64)].elements;
-      }
-      const x = local[j];
-      const y = local[j + 1];
-      const z = local[j + 2];
-      for (let k = 0; k < 3; k++) {
-        const val = x * a[k] + y * a[k + 4] + z * a[k + 8] + a[k + 12];
-        out[j + k] = a === b ? val : val + w * (x * b[k] + y * b[k + 4] + z * b[k + 8] + b[k + 12] - val);
+        evalTableCpu(282 + (tIdx === footBallIndices[0] ? 0 : 9), 8, w, x, y, z, out, j);
+      } else {
+        const a = transforms[fIdx];
+        const b = transforms[tIdx];
+        for (let k = 0; k < 3; k++) {
+          const val = x * a[k] + y * a[k + 4] + z * a[k + 8] + a[k + 12];
+          out[j + k] = a === b ? val : val + w * (x * b[k] + y * b[k + 4] + z * b[k + 8] + b[k + 12] - val);
+        }
       }
     }
     if (s.sit > 0.001 && skirtSit.length > 0) {
@@ -5033,7 +5393,51 @@ export function createExperimentMotion(
     if (!isMecha && s.sit > 0.75) support(out, smooth((s.sit - 0.75) / 0.25));
   }
 
-  return { bones, skeleton, pose, rebindSpineY, head: matrices[3] };
+  const _singlePtOut = new Float32Array(3);
+  function evalPoint(i: number, local: Float32Array, dest: THREE.Vector3): THREE.Vector3 {
+    const j = i * 3;
+    const fIdx = from[i];
+    const tIdx = to[i];
+    const w = weight[i];
+    const x = local[j];
+    const y = local[j + 1];
+    const z = local[j + 2];
+    const a = transforms[fIdx];
+    const b = transforms[tIdx];
+    for (let k = 0; k < 3; k++) {
+      const val = x * a[k] + y * a[k + 4] + z * a[k + 8] + a[k + 12];
+      _singlePtOut[k] = a === b ? val : val + w * (x * b[k] + y * b[k + 4] + z * b[k + 8] + b[k + 12] - val);
+    }
+    return dest.set(_singlePtOut[0], _singlePtOut[1], _singlePtOut[2]);
+  }
+
+  function poseGpu(state: ExperimentRigPoseState, s: MotionSample = neutralMotion()) {
+    updateBonePalette(state, s);
+  }
+
+  function pose(state: ExperimentRigPoseState, local: Float32Array, out: Float32Array, s: MotionSample = neutralMotion()) {
+    updateBonePalette(state, s);
+    syncCpu(local, out);
+  }
+
+  function disposeGpu() {
+    boneTex.dispose();
+  }
+
+  return {
+    bones,
+    skeleton,
+    pose,
+    poseGpu,
+    syncCpu,
+    evalPoint,
+    rebindSpineY,
+    head: matrices[3],
+    boneTex,
+    skinData,
+    sitParams,
+    disposeGpu,
+  };
 }
 
 export function createExperimentContours(

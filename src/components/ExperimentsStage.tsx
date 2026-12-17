@@ -12,6 +12,8 @@ import {
   createExperimentContours,
   createExperimentMotion,
   createExperimentStageProps,
+  createGpuSkinnedPigmentMaterial,
+  createGpuSkinnedPointMaterial,
   loadExperimentCloud,
   prepareExperimentHead,
   sampleExperimentAction,
@@ -65,6 +67,8 @@ import {
   buildFemaleHairV2Data,
 } from '../engine/femaleHairV2';
 import {
+  type SoraGpuHairWig,
+  type SoraGpuWardrobePiece,
   buildSoraNativeCharacter,
   loadSoraNativeAssets,
 } from '../engine/soraNativeAdapter';
@@ -297,7 +301,11 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
     })();
 
     const scene = new THREE.Scene();
-    const renderer = new THREE.WebGLRenderer({ antialias: !isSoftwareGl, preserveDrawingBuffer: false });
+    const renderer = new THREE.WebGLRenderer({
+      antialias: !isSoftwareGl,
+      preserveDrawingBuffer: false,
+      powerPreference: 'high-performance',
+    });
     renderer.setClearColor(0x22222c);
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.domElement.style.display = 'block';
@@ -315,23 +323,7 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
     const contours = createExperimentContours(renderer, scene, camera);
     const stageProps = createExperimentStageProps(scene);
 
-    const pointMat = new THREE.ShaderMaterial({
-      uniforms: { scale: { value: 1 } },
-      vertexShader: `attribute float diameter; attribute vec3 pigment; uniform float scale; varying vec3 ink;
-      void main(){
-        ink=pigment;
-        gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
-        gl_PointSize=max(1.8,diameter*scale+0.65);
-      }`,
-      fragmentShader: `varying vec3 ink;
-      void main(){
-        vec2 uv=gl_PointCoord-.5;
-        if(dot(uv,uv)>.25) discard;
-        gl_FragColor=vec4(ink,1.);
-      }`,
-    });
-
-    const disposables: Array<{ dispose: () => void }> = [pointMat, contours, stageProps];
+    const disposables: Array<{ dispose: () => void }> = [contours, stageProps];
     let animActive = true;
     let cleanupListeners: (() => void) | null = null;
 
@@ -361,30 +353,10 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
         const n = detail.start;
         setPointCount(n);
 
-        const xyz = rest.slice();
+        // Lazy CPU posed vertex buffer — only allocated & synced on-demand for 3D brush painting or PLY export
+        let cpuXyz: Float32Array | null = null;
+        let cpuPoseDirty = true;
         const rgb = base.slice();
-
-        const bodyGeo = new THREE.BufferGeometry();
-        bodyGeo.setAttribute('position', new THREE.BufferAttribute(xyz, 3));
-        bodyGeo.setAttribute('pigment', new THREE.BufferAttribute(rgb, 3, true));
-        bodyGeo.setAttribute('diameter', new THREE.BufferAttribute(size, 1));
-        const bodyPoints = new THREE.Points(bodyGeo, pointMat);
-        bodyPoints.frustumCulled = false;
-        scene.add(bodyPoints);
-        disposables.push(bodyGeo);
-
-        scene.add(features.mesh);
-        disposables.push(features.mesh.geometry, features.mesh.material);
-
-        const fingersGeo = new THREE.BufferGeometry();
-        fingersGeo.setIndex(detail.extra.indices);
-        fingersGeo.setAttribute('position', new THREE.BufferAttribute(xyz.subarray(3 * n), 3));
-        fingersGeo.setAttribute('pigment', new THREE.BufferAttribute(rgb.subarray(3 * n), 3, true));
-        const extMat = features.mesh.material.clone();
-        const extremities = new THREE.Mesh(fingersGeo, extMat);
-        extremities.frustumCulled = false;
-        scene.add(extremities);
-        disposables.push(fingersGeo, extMat);
 
         const rig = createExperimentMotion(
           rest,
@@ -399,6 +371,44 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           Boolean(activeProfile.photoHuman)
         );
         scene.add(rig.bones[0]);
+        disposables.push({ dispose: () => rig.disposeGpu() });
+
+        const pointMat = createGpuSkinnedPointMaterial(rig.boneTex, rig.sitParams);
+        disposables.push(pointMat);
+
+        const bodyGeo = new THREE.BufferGeometry();
+        bodyGeo.setAttribute('position', new THREE.BufferAttribute(rest, 3));
+        bodyGeo.setAttribute('pigment', new THREE.BufferAttribute(rgb, 3, true));
+        bodyGeo.setAttribute('diameter', new THREE.BufferAttribute(size, 1));
+        bodyGeo.setAttribute('aSkin', new THREE.BufferAttribute(rig.skinData, 4));
+        const bodyPoints = new THREE.Points(bodyGeo, pointMat);
+        bodyPoints.frustumCulled = false;
+        scene.add(bodyPoints);
+        disposables.push(bodyGeo);
+
+        scene.add(features.mesh);
+        disposables.push(features.mesh.geometry, features.mesh.material);
+
+        const fingersGeo = new THREE.BufferGeometry();
+        fingersGeo.setIndex(detail.extra.indices);
+        fingersGeo.setAttribute('position', new THREE.BufferAttribute(rest.subarray(3 * n), 3));
+        fingersGeo.setAttribute('pigment', new THREE.BufferAttribute(rgb.subarray(3 * n), 3, true));
+        fingersGeo.setAttribute('aSkin', new THREE.BufferAttribute(rig.skinData.subarray(4 * n), 4));
+        const extMat = createGpuSkinnedPigmentMaterial(rig.boneTex, rig.sitParams);
+        const extremities = new THREE.Mesh(fingersGeo, extMat);
+        extremities.frustumCulled = false;
+        scene.add(extremities);
+        disposables.push(fingersGeo, extMat);
+
+        const ensureCpuPoseSynced = () => {
+          if (!cpuXyz) cpuXyz = new Float32Array(rest.length);
+          if (cpuPoseDirty) {
+            rig.syncCpu(rest, cpuXyz);
+            features.syncWorldXyz(rig.head);
+            cpuPoseDirty = false;
+          }
+          return cpuXyz;
+        };
 
         const visibleArr: number[] = [];
         for (let i = 0; i < size.length; i++) if (size[i] > 0) visibleArr.push(i);
@@ -502,10 +512,12 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
             activeProfile.useFemaleWardrobeV2 ||
             activeProfile.useSoraNative
         );
-        let wardrobePieces: Array<BoundElfWardrobePiece | BoundMaleWardrobeV2Piece | BoundFemaleWardrobeV2Piece> = [];
-        let hairWig: BoundElfHair | BoundMaleHair | BoundFemaleHair | null = null;
+        let wardrobePieces: Array<
+          BoundElfWardrobePiece | SoraGpuWardrobePiece | BoundMaleWardrobeV2Piece | BoundFemaleWardrobeV2Piece
+        > = [];
+        let hairWig: BoundElfHair | SoraGpuHairWig | BoundMaleHair | BoundFemaleHair | null = null;
         if (soraBuilt) {
-          wardrobePieces = soraBuilt.wardrobePieces;
+          wardrobePieces = soraBuilt.bindWardrobeGpu(rig.boneTex, rig.sitParams);
           hairWig = soraBuilt.hairWig;
           for (const p of wardrobePieces) disposables.push(p);
           disposables.push(hairWig);
@@ -767,6 +779,7 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
         wireGeo.setIndex(wireIndices);
         const wireMat = new THREE.LineBasicMaterial({ color: 0x275362, transparent: true, opacity: 0.72 });
         const lines = new THREE.LineSegments(wireGeo, wireMat);
+        lines.matrixAutoUpdate = false;
         lines.frustumCulled = false;
         lines.visible = false;
         scene.add(lines);
@@ -930,8 +943,8 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
               const wr = rig.bones[handSide === 1 ? 6 : 9].matrixWorld.elements;
               return new THREE.Vector3(wr[12], wr[13] - (activeProfile.photoHuman ? 0.072 : 0.04), wr[14]);
             }
-            const i = 3 * (n + part.start + Math.floor((part.end - part.start) / 2) + 8);
-            return new THREE.Vector3(xyz[i], xyz[i + 1], xyz[i + 2]);
+            const ptIdx = n + part.start + Math.floor((part.end - part.start) / 2) + 8;
+            return rig.evalPoint(ptIdx, rest, new THREE.Vector3());
           }
           if (detailView === 'zipper') {
             const [tx, ty, tz] = sampleFemaleJacketZipperTabCenter(lastZipOpen, lastZipTilt);
@@ -956,6 +969,11 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           trackZ = z;
           trackY = y;
         }
+
+        let lastHudSyncMs = 0;
+        let lastSitOut: boolean | null = null;
+        let lastHidePlay: boolean | null = null;
+        let lastSliderSyncMs = 0;
 
         function apply() {
           const sampleSec =
@@ -1002,7 +1020,10 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
             toeCurl: state.toeCurl,
             zipOpen: state.zipOpen,
           };
-          rig.pose(rigPoseState, rest, xyz, movement);
+          // 100% GPU bone-palette skinning (uploads 20 KB DataTexture instead of 12.5 MB vertex buffers!)
+          rig.poseGpu(rigPoseState, movement);
+          cpuPoseDirty = true;
+
           if (isFemaleUnified) {
             if (femaleOutfitCur === 'social') {
               for (const p of wardrobePieces) p.pose(rigPoseState, movement);
@@ -1033,19 +1054,32 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
             track(movement.travel - movement.back * (currentAction === 'tiptoe' ? 0.32 : 0.5), 0);
           }
 
-          setSeconds(currentSeconds);
-          setTimeRatio(duration() > 0 ? currentSeconds / duration() : 0);
+          // Throttle React HUD state updates during continuous animation (~10 Hz) to avoid 60 Hz DOM reconciliation
+          const nowMs = performance.now();
+          if (!isPlaying || nowMs - lastHudSyncMs >= 100) {
+            lastHudSyncMs = nowMs;
+            setSeconds(currentSeconds);
+            setTimeRatio(duration() > 0 ? currentSeconds / duration() : 0);
+          }
           const sitOut = currentAction === 'sit' && currentSeconds >= 2;
-          setSitLabel(sitOut ? 'Levantar' : 'Sentar');
-          setHidePlayBtn(currentAction === 'sit' && !isPlaying && (currentSeconds >= 2 || currentSeconds <= 0));
+          if (sitOut !== lastSitOut) {
+            lastSitOut = sitOut;
+            setSitLabel(sitOut ? 'Levantar' : 'Sentar');
+          }
+          const hidePlay = currentAction === 'sit' && !isPlaying && (currentSeconds >= 2 || currentSeconds <= 0);
+          if (hidePlay !== lastHidePlay) {
+            lastHidePlay = hidePlay;
+            setHidePlayBtn(hidePlay);
+          }
 
+          // Face runs head transform on GPU and skips vertex rebuild whenever expressions are unchanged
           features.update(poseState, rig.head);
-          for (const [i, c] of facePaint) features.colors.set(c, i);
-          bodyGeo.attributes.position.needsUpdate = true;
-          bodyGeo.attributes.pigment.needsUpdate = true;
-          features.mesh.geometry.attributes.pigment.needsUpdate = true;
-          fingersGeo.attributes.position.needsUpdate = true;
-          fingersGeo.attributes.pigment.needsUpdate = true;
+          lines.matrix.copy(rig.head);
+          lines.matrixWorldNeedsUpdate = true;
+          if (facePaint.size > 0) {
+            for (const [i, c] of facePaint) features.colors.set(c, i);
+            features.mesh.geometry.attributes.pigment.needsUpdate = true;
+          }
           dirty = true;
         }
 
@@ -1174,6 +1208,7 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
             pause();
             speak(false);
             setRotate(false);
+            ensureCpuPoseSynced();
           }
           controls.enabled = !on;
           renderer.domElement.style.cursor = on ? 'crosshair' : 'grab';
@@ -1207,6 +1242,7 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
         }
 
         function dab(e: PointerEvent) {
+          const xyz = ensureCpuPoseSynced();
           const rect = renderer.domElement.getBoundingClientRect();
           const ray = new THREE.Raycaster();
           ray.setFromCamera(
@@ -1231,9 +1267,9 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
               depth = t;
             }
           }
-          fingersGeo.boundingSphere = null;
           features.mesh.geometry.boundingSphere = null;
-          const hit = ray.intersectObjects([features.mesh, extremities], false)[0];
+          features.mesh.updateMatrixWorld(true);
+          const hit = ray.intersectObjects([features.mesh], false)[0];
           if (hit) depth = Math.min(depth, hit.distance);
           if (!Number.isFinite(depth)) return;
           const p = ray.ray.at(depth, new THREE.Vector3());
@@ -1254,7 +1290,10 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
             for (let j = 0; j < 3; j++) col[i + j] += (ink[j] - col[i + j]) * 0.84 * w;
             facePaint.set(i, col.slice(i, i + 3));
           }
-          apply();
+          bodyGeo.attributes.pigment.needsUpdate = true;
+          fingersGeo.attributes.pigment.needsUpdate = true;
+          features.mesh.geometry.attributes.pigment.needsUpdate = true;
+          dirty = true;
         }
 
         let drag = false;
@@ -1322,7 +1361,11 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           state.open = (0.28 + 0.64 * Math.pow(Math.sin(10 * tSec), 2)) * (pulse(1, 0.6) + pulse(2.1, 0.42) + pulse(4.8, 0.48));
           state.raise = 0.82 * (1 - Math.cos(phase)) * 0.5;
           state.bend = 1.2 * (1 - Math.cos(phase * 2)) * 0.5;
-          syncSliderInputsFromState();
+          const nowMs = performance.now();
+          if (nowMs - lastSliderSyncMs >= 100) {
+            lastSliderSyncMs = nowMs;
+            syncSliderInputsFromState();
+          }
           apply();
         };
 
@@ -1571,9 +1614,14 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
               const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
               const group = new THREE.Group();
               const colorHelper = new THREE.Color();
-              for (const { mesh } of sourcePieces) {
+              for (const pieceItem of sourcePieces) {
+                const { mesh } = pieceItem;
                 if (!mesh.visible) continue;
                 const g = mesh.geometry.clone();
+                if ('bakeCurrentPose' in pieceItem && typeof pieceItem.bakeCurrentPose === 'function') {
+                  g.setAttribute('position', new THREE.BufferAttribute(pieceItem.bakeCurrentPose(), 3));
+                  g.deleteAttribute('aSkin');
+                }
                 const pigment = g.attributes.pigment as THREE.BufferAttribute;
                 const linearRgb = new Float32Array(pigment.count * 3);
                 for (let i = 0; i < pigment.count; i++) {
@@ -1608,6 +1656,10 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
               for (const { mesh } of hairWig.pieces) {
                 if (!mesh.visible) continue;
                 const g = mesh.geometry.clone();
+                if ('bakePiecePose' in hairWig && typeof hairWig.bakePiecePose === 'function') {
+                  g.setAttribute('position', new THREE.BufferAttribute(hairWig.bakePiecePose(mesh), 3));
+                  g.deleteAttribute('aBobWeight');
+                }
                 const pigment = g.attributes.pigment as THREE.BufferAttribute;
                 const linearRgb = new Float32Array(pigment.count * 3);
                 for (let i = 0; i < pigment.count; i++) {
@@ -1726,6 +1778,9 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
                 rgb.set(orig, i);
               }
             }
+            bodyGeo.attributes.pigment.needsUpdate = true;
+            fingersGeo.attributes.pigment.needsUpdate = true;
+            features.mesh.geometry.attributes.pigment.needsUpdate = true;
             apply();
           },
           applyTestMark: () => {
@@ -1738,10 +1793,13 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
                 tint(i, 0.95, [33, 125, 137]);
               }
             }
+            bodyGeo.attributes.pigment.needsUpdate = true;
+            fingersGeo.attributes.pigment.needsUpdate = true;
             apply();
             setInfoText('A marca na bochecha e a faixa no braço acompanham a pose. Desfaça em Pintar.');
           },
           savePly: () => {
+            const xyz = ensureCpuPoseSynced();
             const sel: number[] = [];
             for (let i = 0; i < visible.length; i++) {
               const idx = visible[i];
@@ -1822,9 +1880,19 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
         apply();
         setLoading(false);
 
+        let pageHidden = document.hidden;
         let prev = 0;
+        const onVisibilityChange = () => {
+          pageHidden = document.hidden;
+          if (!pageHidden) {
+            prev = 0;
+            dirty = true;
+          }
+        };
+        document.addEventListener('visibilitychange', onVisibilityChange);
+
         renderer.setAnimationLoop((t) => {
-          if (!animActive || disposed) return;
+          if (!animActive || disposed || pageHidden) return;
           const dt = prev ? Math.min(0.1, (t - prev) * 0.001) : 0;
           if (isTalking) {
             voiceTime += dt;
@@ -1882,6 +1950,7 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
         });
 
         cleanupListeners = () => {
+          document.removeEventListener('visibilitychange', onVisibilityChange);
           window.removeEventListener('resize', resize);
           controls.removeEventListener('start', onControlsStart);
           controls.removeEventListener('change', onControlsChange);

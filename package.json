@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
-    "build": "node scripts/verify-no-burla.mjs && vite build",
+    "build": "node scripts/verify-no-burla.mjs && node scripts/build-space-painted.mjs && vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "verify": "node scripts/verify-no-burla.mjs",

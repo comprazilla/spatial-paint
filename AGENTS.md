@@ -13,12 +13,14 @@ Este repositório contém o **Female Base Studio V2**, um estúdio interativo 3D
 >   3. **Gerador de Personagem (`docs/12`)**: engine genérica que fornece o **código universal de Rig (80 ossos)** compartilhado entre as engines (mudando apenas a UI).
 >   4. **Importados**: recebe malhas, personagens completos ou objetos externos (`.GLB/.GLTF/.OBJ/.JSON`).
 > - **O Que É Universal / Compartilhado:** Pincéis, DoG, Depth, Landmarker, materiais/assets, Outfit contextual (`docs/13`), Construtor de Cabelo contextual (`docs/14`) e **Rig/Expressão Universal enxuto em todas as engines: apenas `Andar`, `Falar` e `Abaixar / Subir os Braços`**. Tudo gerado até a **Procedural V2** permanece arquivado como **`Legacy (≤ Procedural V2)`**.
+> - **Linha de Produção `Experiments` (V1 vs. V2 — `docs/00` §5):** **V1** para **personagens originais** (corpo próprio direto das folhas, sem adaptar manequim pronto); **V2** direto para **personagens secundários** e para vestir **roupas/cabelos 3D em malha poligonal modular** por cima de um corpo V1. Exportação `.GLB` não é prioridade no momento.
 >
 > **DOCUMENTAÇÃO DE APOIO POR CONTEXTO (LER CONFORME A ENGINE ATIVA):**
-> - `docs/00_REGRA_UNICA_ANTI_BURLA_E_ENGINES.md` — **Regra Única Anti-Burla, Isolamento das Engines, Rig Universal e Marco Legacy**.
+> - `docs/00_REGRA_UNICA_ANTI_BURLA_E_ENGINES.md` — **Regra Única Anti-Burla, Isolamento das Engines, Rig Universal, Marco Legacy e Divisão Experiments V1/V2**.
 > - `docs/10_ENGINE_DE_PINTURA_3D.md` · `docs/11_ENGINE_SDF_3D_SORA_APROVADA.md` · `docs/12_GERADOR_DE_PERSONAGEM_GENERICO.md`
 > - `docs/13_OUTFIT_REGATA_E_SHORTS.md` (Roupa contextual) · `docs/14_CONSTRUTOR_DE_CABELO_AFRO.md` (Cabelo contextual)
 > - `docs/15_PROVAS_E_REFERENCIAS_SDF_E_PINTURA_3D.md` — **Provas Visuais & Imagens de Referência (Sora no SDF; Índigo e Lebrom na Pintura Procedural)**.
+> - `docs/16_PIPELINE_COMPLETO_PERSONAGEM_ORIGINAL_DO_ZERO.md` — **Pipeline Completo e Matemático para Criar Personagem Original 3D 100% Do Zero Sem Malha Base (PCHIP, Catmull-Rom Fechado, Binário 10B, Extremidades, Escultura Facial, Roupas/Cabelo V2, Rig 90 Ossos + IK/CCD e Shader Anime 2D)**.
 > - Histórico técnico detalhado (Legacy): `docs/01` a `docs/09`.
 
 

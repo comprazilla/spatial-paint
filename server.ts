@@ -206,6 +206,75 @@ async function startServer() {
     })
   );
 
+  // Serve Space Painted 2.5.3D viewers without duplicating heavy binaries
+  const spacePaintedBundlesDir = path.resolve(ROOT_DIR, 'public', 'space-painted');
+  const spacePaintedSourceDir = path.resolve(ROOT_DIR, 'space-painted-2.5.3d');
+  const srcImagesDir = path.resolve(ROOT_DIR, 'src', 'assets', 'images');
+  const sharedMayaPigmentPath = path.resolve(
+    ROOT_DIR,
+    'public',
+    'assets',
+    'experiments',
+    'maya-pigment.bin'
+  );
+
+  // Serve plain /src/assets/images/* requests directly (skip Vite ?import/?url/?raw module queries)
+  const srcImagesStatic = express.static(srcImagesDir, {
+    etag: true,
+    maxAge: 0,
+    setHeaders: (res) => {
+      res.setHeader('Cache-Control', 'no-cache');
+    },
+  });
+  app.use('/src/assets/images', (req: Request, res: Response, next: NextFunction) => {
+    if (Object.keys(req.query).length > 0) {
+      next();
+      return;
+    }
+    srcImagesStatic(req, res, next);
+  });
+
+  // Dedicated alias under /space-painted/assets for Space Painted reference sheets (zero duplication)
+  app.use('/space-painted/assets', srcImagesStatic);
+
+  app.get('/space-painted/experiments/maya-pigment/pigment.bin', (_req: Request, res: Response) => {
+    res.sendFile(sharedMayaPigmentPath);
+  });
+
+  // Zero-duplication aliases for Sora Índigo native ExperimentsStage loader
+  const soraManequimDir = path.join(spacePaintedSourceDir, 'experiments', 'sora-manequim');
+  app.get('/assets/experiments/sora-pigment.bin', (_req: Request, res: Response) => {
+    res.sendFile(path.join(soraManequimDir, 'pigment.bin'));
+  });
+  app.get('/assets/experiments/sora-groups.json', (_req: Request, res: Response) => {
+    res.sendFile(path.join(soraManequimDir, 'groups.json'));
+  });
+  app.get('/assets/experiments/sora-iris.bin', (_req: Request, res: Response) => {
+    res.sendFile(path.join(soraManequimDir, 'iris.bin'));
+  });
+
+  app.use(
+    '/space-painted',
+    express.static(spacePaintedBundlesDir, {
+      etag: true,
+      maxAge: 0,
+      setHeaders: (res) => {
+        res.setHeader('Cache-Control', 'no-cache');
+      },
+    })
+  );
+
+  app.use(
+    '/space-painted',
+    express.static(spacePaintedSourceDir, {
+      etag: true,
+      maxAge: 0,
+      setHeaders: (res) => {
+        res.setHeader('Cache-Control', 'no-cache');
+      },
+    })
+  );
+
   app.get('/api/characters', async (_req: Request, res: Response) => {
     try {
       const characters = await readManifest();
@@ -312,7 +381,11 @@ async function startServer() {
   if (IS_PROD) {
     const distDir = path.resolve(ROOT_DIR, 'dist');
     app.use(express.static(distDir));
-    app.get('*', (_req: Request, res: Response) => {
+    app.get('*', (req: Request, res: Response) => {
+      if (req.path.startsWith('/space-painted') || req.path.startsWith('/api')) {
+        res.status(404).end();
+        return;
+      }
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {

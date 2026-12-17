@@ -15,16 +15,69 @@ import {
   loadExperimentCloud,
   prepareExperimentHead,
   sampleExperimentAction,
+  sampleFemaleJacketZipperTabCenter,
   sculptExperimentFace,
 } from '../engine/experimentIdentityEngine';
-import { ArrowLeft, Eye, EyeOff, RotateCcw } from 'lucide-react';
+import {
+  GLB_HAND_CLIPS,
+  GLB_HAND_CLIP_LIST,
+  type GlbHandClipId,
+} from '../engine/glbHandRetarget';
+import {
+  type BoundElfWardrobePiece,
+  bindElfWardrobeV2,
+  buildElfWardrobeV2Data,
+} from '../engine/elfWardrobeV2';
+import {
+  type BoundElfHair,
+  type ElfHairMode,
+  bindElfHairV2,
+  buildElfHairV2Data,
+} from '../engine/elfHairV2';
+import {
+  type BoundMaleWardrobePiece,
+  bindMaleWardrobeV1,
+  buildMaleWardrobeV1Data,
+} from '../engine/maleWardrobeV1';
+import {
+  type BoundMaleWardrobeV2Piece,
+  bindMaleWardrobeV2,
+  buildMaleWardrobeV2Data,
+} from '../engine/maleWardrobeV2';
+import {
+  type BoundMaleHair,
+  bindMaleHairV2,
+  buildMaleHairV2Data,
+} from '../engine/maleHairV2';
+import {
+  type BoundFemaleWardrobeV1Piece,
+  bindFemaleWardrobeV1,
+  buildFemaleWardrobeV1Data,
+} from '../engine/femaleWardrobeV1';
+import {
+  type BoundFemaleWardrobeV2Piece,
+  bindFemaleWardrobeV2,
+  buildFemaleWardrobeV2Data,
+} from '../engine/femaleWardrobeV2';
+import {
+  type BoundFemaleHair,
+  bindFemaleHairV2,
+  buildFemaleHairV2Data,
+} from '../engine/femaleHairV2';
+import {
+  buildSoraNativeCharacter,
+  loadSoraNativeAssets,
+} from '../engine/soraNativeAdapter';
+import { ArrowLeft, Download, Eye, EyeOff, RotateCcw } from 'lucide-react';
 
 interface ExperimentsStageProps {
-  onClose: () => void;
+  onClose?: () => void;
   initialCharacter?: ExperimentCharacterId;
+  onOpenSpacePainted?: (studyId: string) => void;
 }
 
-type DetailView = null | 'hands' | 'feet';
+type DetailView = null | 'hands' | 'feet' | 'zipper';
+type FemaleOutfitMode = 'social' | 'casual' | 'mannequin';
 
 interface SlidersState {
   gaze: number;
@@ -34,12 +87,18 @@ interface SlidersState {
   head: number;
   raise: number;
   bend: number;
+  armTwist: number;
+  forearmTwist: number;
   closeLegs: number;
+  tiptoe: number;
+  toeCurl: number;
+  zipOpen: number;
 }
 
 interface OutfitLayersState {
   hair: boolean;
   shirt: boolean;
+  blazer: boolean;
   skort: boolean;
   bracelet: boolean;
   boots: boolean;
@@ -53,12 +112,18 @@ const DEFAULT_SLIDERS: SlidersState = {
   head: 0,
   raise: 0,
   bend: 0,
+  armTwist: 0,
+  forearmTwist: 0,
   closeLegs: 0,
+  tiptoe: 0,
+  toeCurl: 0,
+  zipOpen: 0,
 };
 
 const ALL_LAYERS_ON: OutfitLayersState = {
   hair: true,
   shirt: true,
+  blazer: true,
   skort: true,
   bracelet: true,
   boots: true,
@@ -67,6 +132,7 @@ const ALL_LAYERS_ON: OutfitLayersState = {
 const ALL_LAYERS_OFF: OutfitLayersState = {
   hair: false,
   shirt: false,
+  blazer: false,
   skort: false,
   bracelet: false,
   boots: false,
@@ -75,9 +141,11 @@ const ALL_LAYERS_OFF: OutfitLayersState = {
 interface EngineController {
   focus: (faceView: boolean, part?: DetailView) => void;
   setViewDeg: (deg: number) => void;
+  setTopView: () => void;
   toggleHands: () => void;
   toggleSpin: () => void;
   setAction: (next: ExperimentAction) => void;
+  setGlbHandClip: (clipId: GlbHandClipId) => void;
   togglePlay: () => void;
   scrubTime: (ratio01: number) => void;
   resetRest: () => void;
@@ -86,11 +154,20 @@ interface EngineController {
   updateSliders: (next: SlidersState) => void;
   toggleLayer: (key: keyof OutfitLayersState) => void;
   setAllLayers: (on: boolean) => void;
+  setFemaleOutfit: (mode: FemaleOutfitMode) => void;
+  setHairMode: (mode: ElfHairMode) => void;
+  toggleHairFlow: () => void;
+  toggleIsolateClothes: () => void;
+  toggleIsolateHair: () => void;
+  exportClothesGlb: () => void;
+  exportHairGlb: () => void;
   toggleHideArms: () => void;
   toggleEdges: () => void;
+  toggleAnime2d: () => void;
   toggleClay: () => void;
   toggleWire: () => void;
   toggleBones: () => void;
+  toggleAnimeFps: () => void;
   togglePaint: () => void;
   undoPaint: () => void;
   applyTestMark: () => void;
@@ -102,22 +179,42 @@ interface EngineController {
 
 export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
   onClose,
-  initialCharacter = 'maya',
+  initialCharacter,
+  onOpenSpacePainted,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const ctrlRef = useRef<EngineController | null>(null);
 
-  const [characterId, setCharacterId] = useState<ExperimentCharacterId>(initialCharacter);
+  const [characterId, setCharacterId] = useState<ExperimentCharacterId>(() => {
+    if (initialCharacter) return initialCharacter;
+    try {
+      const saved = window.localStorage.getItem('fbs_experiments_char_v4');
+      if (saved === 'female1' || saved === 'female2') return 'female';
+      if (saved && saved in EXPERIMENT_PROFILES) return saved as ExperimentCharacterId;
+    } catch {
+      // ignore storage errors
+    }
+    return 'male1';
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('fbs_experiments_char_v4', characterId);
+    } catch {
+      // ignore storage errors
+    }
+  }, [characterId]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [pointCount, setPointCount] = useState(0);
   const [showRefSheet, setShowRefSheet] = useState(false);
 
-  const [focusMode, setFocusMode] = useState<'whole' | 'face' | 'hands' | 'feet'>('whole');
-  const [activeDeg, setActiveDeg] = useState<number | null>(0);
+  const [focusMode, setFocusMode] = useState<'whole' | 'face' | 'hands' | 'feet' | 'zipper'>('whole');
+  const [activeDeg, setActiveDeg] = useState<number | 'top' | null>(0);
   const [spin, setSpin] = useState(false);
 
   const [action, setAction] = useState<ExperimentAction>('idle');
+  const [glbHandClip, setGlbHandClipState] = useState<GlbHandClipId>('openClose');
   const [playing, setPlaying] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [timeRatio, setTimeRatio] = useState(0);
@@ -127,12 +224,19 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
 
   const [talking, setTalking] = useState(false);
   const [sliders, setSliders] = useState<SlidersState>(DEFAULT_SLIDERS);
+  const [femaleOutfit, setFemaleOutfitState] = useState<FemaleOutfitMode>('social');
   const [layers, setLayers] = useState<OutfitLayersState>(ALL_LAYERS_ON);
+  const [hairMode, setHairModeState] = useState<ElfHairMode>('full');
+  const [hairFlow, setHairFlow] = useState(true);
+  const [isolateClothes, setIsolateClothes] = useState(false);
+  const [isolateHair, setIsolateHair] = useState(false);
   const [hiddenArms, setHiddenArms] = useState(false);
   const [showEdges, setShowEdges] = useState(true);
+  const [anime2d, setAnime2d] = useState(true);
   const [clay, setClay] = useState(false);
   const [wire, setWire] = useState(false);
   const [showBones, setShowBones] = useState(false);
+  const [animeFps, setAnimeFps] = useState(false);
   const [paintOn, setPaintOn] = useState(false);
   const [inkColor, setInkColor] = useState('#b14456');
   const [brushRadius, setBrushRadius] = useState(14);
@@ -147,6 +251,7 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
     let disposed = false;
 
     const initCloseLegs = Math.round((EXPERIMENT_PROFILES[characterId].defaultCloseLegs ?? 0) * 100);
+    if (!EXPERIMENT_PROFILES[characterId].referenceUrl) setShowRefSheet(false);
     setLoading(true);
     setErrorMsg(null);
     setFocusMode('whole');
@@ -161,12 +266,20 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
     setHidePlayBtn(false);
     setTalking(false);
     setSliders({ ...DEFAULT_SLIDERS, closeLegs: initCloseLegs });
+    setFemaleOutfitState('social');
     setLayers(ALL_LAYERS_ON);
+    setHairModeState('full');
+    setHairFlow(true);
+    setIsolateClothes(false);
+    setIsolateHair(false);
     setHiddenArms(false);
     setShowEdges(true);
+    const defaultAnime2d = !EXPERIMENT_PROFILES[characterId].photoHuman;
+    setAnime2d(defaultAnime2d);
     setClay(false);
     setWire(false);
     setShowBones(false);
+    setAnimeFps(false);
     setPaintOn(false);
     setInfoText('Arraste para girar a câmera. Use os controles para ajustar a pose.');
 
@@ -220,17 +333,29 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
 
     const disposables: Array<{ dispose: () => void }> = [pointMat, contours, stageProps];
     let animActive = true;
+    let cleanupListeners: (() => void) | null = null;
 
     (async () => {
       try {
         const activeProfile = EXPERIMENT_PROFILES[characterId];
-        const loaded = await loadExperimentCloud(activeProfile);
-        if (disposed) return;
+        let soraBuilt: ReturnType<typeof buildSoraNativeCharacter> | null = null;
+        let detail: ReturnType<typeof attachExperimentDetails>;
+        let features: ReturnType<typeof sculptExperimentFace> | ReturnType<typeof buildSoraNativeCharacter>['features'];
 
-        cleanExperimentPalette(loaded.rest, loaded.base, loaded.groups, activeProfile);
-        const detail = attachExperimentDetails(loaded.rest, loaded.base, loaded.size, loaded.groups, activeProfile);
-        const Z = prepareExperimentHead(detail.rest, detail.base, detail.bones, detail.size, activeProfile);
-        const features = sculptExperimentFace(Z, activeProfile);
+        if (activeProfile.useSoraNative) {
+          const soraAssets = await loadSoraNativeAssets();
+          if (disposed) return;
+          soraBuilt = buildSoraNativeCharacter(scene, soraAssets);
+          detail = soraBuilt.detail;
+          features = soraBuilt.features;
+        } else {
+          const loaded = await loadExperimentCloud(activeProfile);
+          if (disposed) return;
+          cleanExperimentPalette(loaded.rest, loaded.base, loaded.groups, activeProfile);
+          detail = attachExperimentDetails(loaded.rest, loaded.base, loaded.size, loaded.groups, activeProfile);
+          const Z = prepareExperimentHead(detail.rest, detail.base, detail.bones, detail.size, activeProfile);
+          features = sculptExperimentFace(Z, activeProfile);
+        }
 
         const { rest, base, size } = detail;
         const n = detail.start;
@@ -266,7 +391,12 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           detail.bones,
           activeProfile.arm,
           activeProfile.leg,
-          activeProfile.maxLegAdduction ?? 0
+          activeProfile.maxLegAdduction ?? 0,
+          activeProfile.faceOffsetY ?? 0,
+          Boolean(activeProfile.isMecha),
+          Boolean(activeProfile.hasTacticalRobotics),
+          activeProfile.customFingerOffsets,
+          Boolean(activeProfile.photoHuman)
         );
         scene.add(rig.bones[0]);
 
@@ -282,30 +412,80 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
         const armCa = Math.cos(armAngle);
         const armSa = Math.sin(armAngle);
 
+        if (soraBuilt) {
+          underMask.set(soraBuilt.underMask);
+        }
+
         for (const [tag, a, b] of detail.bones) {
           if (/^(Braços|Dedo)/.test(tag) || tag === 'Roupa · Camiseta · mangas' || tag === 'Roupa · Bracelete') {
             isArm.fill(1, a, b);
           }
-          if (activeProfile.hasOutfitLayers) {
+          if (activeProfile.useSoraNative) continue;
+          if (activeProfile.hasOutfitLayers && activeProfile.useMaleWardrobeV2) {
+            if (tag === 'Tronco' || tag === 'Flancos' || tag === 'Costas') {
+              for (let i = a; i < b; i++) {
+                const ax = Math.abs(rest[3 * i]) / EXPERIMENT_UNIT;
+                const y = activeProfile.floor - rest[3 * i + 1] / EXPERIMENT_UNIT;
+                const z = rest[3 * i + 2] / EXPERIMENT_UNIT;
+                if (y > 292 && y < 548) underMask[i] |= 1;
+                if (y >= 544) underMask[i] |= 2;
+                if (y > 256 && y < 548 && (tag !== 'Tronco' || z < 16 || ax > 28)) underMask[i] |= 8;
+              }
+            } else if (tag.startsWith('Braços')) {
+              for (let i = a; i < b; i++) {
+                const y = activeProfile.floor - rest[3 * i + 1] / EXPERIMENT_UNIT;
+                if (y > 292 && y < 350) underMask[i] |= 1;
+                if (y > 266 && y < 544) underMask[i] |= 8;
+              }
+            } else if (tag.startsWith('Pernas')) {
+              for (let i = a; i < b; i++) {
+                const y = activeProfile.floor - rest[3 * i + 1] / EXPERIMENT_UNIT;
+                if (y > 544 && y < 1026) underMask[i] |= 2;
+                if (y > 1004) underMask[i] |= 4;
+              }
+            }
+          } else if (activeProfile.hasOutfitLayers && activeProfile.useFemaleWardrobeV2) {
+            if (tag === 'Tronco' || tag === 'Flancos' || tag === 'Costas') {
+              for (let i = a; i < b; i++) {
+                const ax = Math.abs(rest[3 * i]) / EXPERIMENT_UNIT;
+                const y = activeProfile.floor - rest[3 * i + 1] / EXPERIMENT_UNIT;
+                const z = rest[3 * i + 2] / EXPERIMENT_UNIT;
+                if (y > 264 && y < 496 && (y > 358 || ax < 32)) underMask[i] |= 1;
+                if (y >= 474 && y < 650) underMask[i] |= 2;
+                if (y > 258 && y < 464 && (tag !== 'Tronco' || z < 20 || ax > 24)) underMask[i] |= 8;
+              }
+            } else if (tag.startsWith('Braços')) {
+              for (let i = a; i < b; i++) {
+                const y = activeProfile.floor - rest[3 * i + 1] / EXPERIMENT_UNIT;
+                if (y > 274 && y < 538) underMask[i] |= 8;
+              }
+            } else if (tag.startsWith('Pernas')) {
+              for (let i = a; i < b; i++) {
+                const y = activeProfile.floor - rest[3 * i + 1] / EXPERIMENT_UNIT;
+                if (y > 498 && y < 692) underMask[i] |= 2;
+                if (y > 936) underMask[i] |= 4;
+              }
+            }
+          } else if (activeProfile.hasOutfitLayers && !activeProfile.useMaleWardrobeV1 && !activeProfile.useFemaleWardrobeV1) {
             if (tag === 'Cabelo') layerTag.fill(1, a, b);
             else if (tag === 'Roupa · Camiseta' || tag === 'Roupa · Camiseta · mangas') layerTag.fill(2, a, b);
             else if (tag === 'Roupa · Shorts' || tag === 'Roupa · Saia') layerTag.fill(3, a, b);
             else if (tag === 'Roupa · Bracelete') layerTag.fill(4, a, b);
             else if (tag === 'Roupa · Botas') layerTag.fill(5, a, b);
-            else if (tag === 'Tronco' || tag === 'Flancos' || tag === 'Costas') {
+            else if (!activeProfile.photoHuman && (tag === 'Tronco' || tag === 'Flancos' || tag === 'Costas')) {
               for (let i = a; i < b; i++) {
                 const y = activeProfile.floor - rest[3 * i + 1] / EXPERIMENT_UNIT;
                 if (y > 332 && y < 498) underMask[i] |= 1;
                 if (y > 514 && y < 658) underMask[i] |= 2;
               }
-            } else if (tag.startsWith('Braços')) {
+            } else if (!activeProfile.photoHuman && tag.startsWith('Braços')) {
               for (let i = a; i < b; i++) {
                 const gx = Math.abs(rest[3 * i]) / EXPERIMENT_UNIT;
                 const gy = activeProfile.floor - rest[3 * i + 1] / EXPERIMENT_UNIT;
                 const uy = armAngle ? armPy + (gx - armPx) * armSa + (gy - armPy) * armCa : gy;
                 if (uy < 382) underMask[i] |= 1;
               }
-            } else if (tag.startsWith('Pernas')) {
+            } else if (!activeProfile.photoHuman && tag.startsWith('Pernas')) {
               for (let i = a; i < b; i++) {
                 const y = activeProfile.floor - rest[3 * i + 1] / EXPERIMENT_UNIT;
                 if (y > 514 && y < 658) underMask[i] |= 2;
@@ -315,24 +495,123 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           }
         }
 
+        // Optional gerador-v2 triangulated 3D mesh wardrobe & layered spring-physics hair wig
+        const hasV2WardrobeOrHair = Boolean(
+          activeProfile.useMeshWardrobeV2 ||
+            activeProfile.useMaleWardrobeV2 ||
+            activeProfile.useFemaleWardrobeV2 ||
+            activeProfile.useSoraNative
+        );
+        let wardrobePieces: Array<BoundElfWardrobePiece | BoundMaleWardrobeV2Piece | BoundFemaleWardrobeV2Piece> = [];
+        let hairWig: BoundElfHair | BoundMaleHair | BoundFemaleHair | null = null;
+        if (soraBuilt) {
+          wardrobePieces = soraBuilt.wardrobePieces;
+          hairWig = soraBuilt.hairWig;
+          for (const p of wardrobePieces) disposables.push(p);
+          disposables.push(hairWig);
+        } else if (activeProfile.useMeshWardrobeV2) {
+          wardrobePieces = bindElfWardrobeV2(
+            scene,
+            buildElfWardrobeV2Data(),
+            activeProfile.arm,
+            activeProfile.leg,
+            activeProfile.maxLegAdduction ?? 0
+          );
+          hairWig = bindElfHairV2(scene, buildElfHairV2Data());
+          for (const p of wardrobePieces) disposables.push(p);
+          disposables.push(hairWig);
+        } else if (activeProfile.useMaleWardrobeV2) {
+          wardrobePieces = bindMaleWardrobeV2(
+            scene,
+            buildMaleWardrobeV2Data(),
+            activeProfile.arm,
+            activeProfile.leg,
+            activeProfile.maxLegAdduction ?? 0,
+            activeProfile.faceOffsetY ?? 0
+          );
+          hairWig = bindMaleHairV2(scene, buildMaleHairV2Data());
+          for (const p of wardrobePieces) disposables.push(p);
+          disposables.push(hairWig);
+        } else if (activeProfile.useFemaleWardrobeV2) {
+          wardrobePieces = bindFemaleWardrobeV2(
+            scene,
+            buildFemaleWardrobeV2Data(),
+            activeProfile.arm,
+            activeProfile.leg,
+            activeProfile.maxLegAdduction ?? 0,
+            activeProfile.faceOffsetY ?? 0
+          );
+          hairWig = bindFemaleHairV2(scene, buildFemaleHairV2Data());
+          for (const p of wardrobePieces) disposables.push(p);
+          disposables.push(hairWig);
+        }
+
+        // Separate 3D triangulated cloth layers for V1 (loose sporty/athletic garments)
+        let v1WardrobePieces: Array<BoundMaleWardrobePiece | BoundFemaleWardrobeV1Piece> = [];
+        if (activeProfile.useMaleWardrobeV1) {
+          v1WardrobePieces = bindMaleWardrobeV1(
+            scene,
+            buildMaleWardrobeV1Data(),
+            activeProfile.arm,
+            activeProfile.leg,
+            activeProfile.maxLegAdduction ?? 0,
+            activeProfile.faceOffsetY ?? 0
+          );
+          for (const p of v1WardrobePieces) disposables.push(p);
+        } else if (activeProfile.useFemaleWardrobeV1) {
+          v1WardrobePieces = bindFemaleWardrobeV1(
+            scene,
+            buildFemaleWardrobeV1Data(),
+            activeProfile.arm,
+            activeProfile.leg,
+            activeProfile.maxLegAdduction ?? 0,
+            activeProfile.faceOffsetY ?? 0
+          );
+          for (const p of v1WardrobePieces) disposables.push(p);
+        }
+
         const baseBodyPoints = visible.filter((i) => i < n);
         const allTipsSource = Array.from(fingersGeo.index!.array as ArrayLike<number>);
+        const isFemaleUnified = Boolean(activeProfile.supportsFemaleOutfitSwitch);
+        let femaleOutfitCur: FemaleOutfitMode = 'social';
         const layerState: OutfitLayersState = { ...ALL_LAYERS_ON };
+        let hairModeCur: ElfHairMode = 'full';
+        let hairFlowOn = true;
+        let isolateClothesOn = false;
+        let isolateHairOn = false;
 
         const isPointVisible = (idx: number): boolean => {
           if (armsHidden && isArm[idx]) return false;
           if (!activeProfile.hasOutfitLayers) return true;
           const lt = layerTag[idx];
+          if (activeProfile.photoHuman && isolateClothesOn) {
+            if (lt === 2) return layerState.shirt;
+            if (lt === 3) return layerState.skort;
+            return false;
+          }
           if (lt === 1) return layerState.hair;
           if (lt === 2) return layerState.shirt;
           if (lt === 3) return layerState.skort;
           if (lt === 4) return layerState.bracelet;
           if (lt === 5) return layerState.boots;
-          const um = underMask[idx];
-          if ((um & 1) && layerState.shirt) return false;
-          if ((um & 2) && layerState.skort) return false;
-          if ((um & 4) && layerState.boots) return false;
+          if (!isFemaleUnified || femaleOutfitCur === 'social') {
+            const um = underMask[idx];
+            if ((um & 1) && layerState.shirt) return false;
+            if ((um & 2) && layerState.skort) return false;
+            if ((um & 4) && layerState.boots) return false;
+            if ((um & 8) && layerState.blazer) return false;
+          }
           return true;
+        };
+
+        const slotEnabled = (
+          slot: BoundElfWardrobePiece['slot'] | BoundMaleWardrobeV2Piece['slot'] | BoundFemaleWardrobeV2Piece['slot']
+        ): boolean => {
+          if (slot === 'top' || slot === 'shirt') return layerState.shirt;
+          if (slot === 'blazer') return layerState.blazer;
+          if (slot === 'shorts' || slot === 'skort') return layerState.skort;
+          if (slot === 'bracelet') return layerState.bracelet;
+          return layerState.boots;
         };
 
         const rebuildVisibility = () => {
@@ -343,7 +622,14 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           }
           bodyGeo.setIndex(new THREE.BufferAttribute(new Uint32Array(pts), 1));
 
-          const hideBareFeet = Boolean(activeProfile.hasOutfitLayers && layerState.boots);
+          const hideBareFeet = Boolean(
+            activeProfile.hasOutfitLayers &&
+            !activeProfile.photoHuman &&
+            !activeProfile.useSoraNative &&
+            (isFemaleUnified
+              ? femaleOutfitCur === 'social' && layerState.boots
+              : !activeProfile.useMaleWardrobeV1 && !activeProfile.useFemaleWardrobeV1 && layerState.boots)
+          );
           const tips: number[] = [];
           for (let k = 0; k < allTipsSource.length; k += 3) {
             const a = allTipsSource[k];
@@ -353,6 +639,114 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
             tips.push(a, allTipsSource[k + 1], allTipsSource[k + 2]);
           }
           fingersGeo.setIndex(new THREE.BufferAttribute(new Uint32Array(tips), 1));
+
+          if (isFemaleUnified) {
+            const anyCloth =
+              femaleOutfitCur === 'social'
+                ? layerState.shirt || layerState.blazer || layerState.skort || layerState.boots
+                : femaleOutfitCur === 'casual'
+                  ? layerState.shirt || layerState.skort
+                  : false;
+            if (!anyCloth && isolateClothesOn) {
+              isolateClothesOn = false;
+              setIsolateClothes(false);
+            }
+            if (hairModeCur === 'off' && isolateHairOn) {
+              isolateHairOn = false;
+              setIsolateHair(false);
+            }
+            const isolateAny = isolateClothesOn || isolateHairOn;
+            bodyPoints.visible = !isolateAny;
+            extremities.visible = !isolateAny;
+            features.mesh.visible = !isolateAny;
+            if (isolateAny && lines.visible) {
+              lines.visible = false;
+              setWire(false);
+            }
+            for (const p of wardrobePieces) {
+              p.mesh.visible =
+                femaleOutfitCur === 'social' &&
+                !isolateHairOn &&
+                slotEnabled(p.slot) &&
+                !(armsHidden && p.zone === 'Braços');
+            }
+            for (const p of v1WardrobePieces) {
+              p.mesh.visible =
+                femaleOutfitCur === 'casual' &&
+                !isolateHairOn &&
+                (p.slot === 'shirt' ? layerState.shirt : layerState.skort);
+            }
+            hairWig?.show(isolateClothesOn ? 'off' : hairModeCur, hairFlowOn);
+            return;
+          }
+
+          if (hasV2WardrobeOrHair) {
+            const anyCloth = activeProfile.useSoraNative
+              ? layerState.shirt || layerState.skort
+              : layerState.shirt ||
+                layerState.skort ||
+                layerState.boots ||
+                (activeProfile.useMaleWardrobeV2 || activeProfile.useFemaleWardrobeV2 ? layerState.blazer : layerState.bracelet);
+            if (!anyCloth && isolateClothesOn) {
+              isolateClothesOn = false;
+              setIsolateClothes(false);
+            }
+            if (hairModeCur === 'off' && isolateHairOn) {
+              isolateHairOn = false;
+              setIsolateHair(false);
+            }
+            const isolateAny = isolateClothesOn || isolateHairOn;
+            bodyPoints.visible = !isolateAny;
+            extremities.visible = !isolateAny;
+            features.mesh.visible = !isolateAny;
+            if (isolateAny && lines.visible) {
+              lines.visible = false;
+              setWire(false);
+            }
+            for (const p of wardrobePieces) {
+              p.mesh.visible = !isolateHairOn && slotEnabled(p.slot) && !(armsHidden && p.zone === 'Braços');
+            }
+            hairWig?.show(isolateClothesOn ? 'off' : hairModeCur, hairFlowOn);
+          }
+
+          if (activeProfile.useMaleWardrobeV1 || activeProfile.useFemaleWardrobeV1) {
+            const anyCloth = layerState.shirt || layerState.skort;
+            if (!anyCloth && isolateClothesOn) {
+              isolateClothesOn = false;
+              setIsolateClothes(false);
+            }
+            bodyPoints.visible = !isolateClothesOn;
+            extremities.visible = !isolateClothesOn;
+            features.mesh.visible = !isolateClothesOn;
+            if (isolateClothesOn && lines.visible) {
+              lines.visible = false;
+              setWire(false);
+            }
+            for (const p of v1WardrobePieces) {
+              p.mesh.visible = p.slot === 'shirt' ? layerState.shirt : layerState.skort;
+            }
+          }
+
+          if (activeProfile.photoHuman) {
+            const anyCloth = layerState.shirt || layerState.skort;
+            if (!anyCloth && isolateClothesOn) {
+              isolateClothesOn = false;
+              setIsolateClothes(false);
+              const ptsAll: number[] = [];
+              for (let k = 0; k < baseBodyPoints.length; k++) {
+                const idx = baseBodyPoints[k];
+                if (isPointVisible(idx)) ptsAll.push(idx);
+              }
+              bodyGeo.setIndex(new THREE.BufferAttribute(new Uint32Array(ptsAll), 1));
+            }
+            bodyPoints.visible = true;
+            extremities.visible = !isolateClothesOn;
+            features.mesh.visible = !isolateClothesOn;
+            if (isolateClothesOn && lines.visible) {
+              lines.visible = false;
+              setWire(false);
+            }
+          }
         };
 
         // Wireframe diagnostic grid for facial sculpted strips
@@ -382,13 +776,89 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
         features.mesh.material.polygonOffsetFactor = 1;
         features.mesh.material.polygonOffsetUnits = 1;
 
+        // X-ray full anatomical skeleton overlay (rendered cleanly after contour post-process)
+        const boneOverlayScene = new THREE.Scene();
         const helper = new THREE.SkeletonHelper(rig.bones[0]);
         const helperMat = helper.material as THREE.LineBasicMaterial;
         helperMat.depthTest = false;
-        helper.renderOrder = 10;
+        helperMat.depthWrite = false;
+        helperMat.transparent = true;
+        helperMat.opacity = 0.94;
+        helper.renderOrder = 50;
         helper.visible = false;
-        scene.add(helper);
+        boneOverlayScene.add(helper);
         disposables.push(helper);
+
+        // Circular joint markers for all 72 anatomical bones (uses THREE.Points shader — zero primitives)
+        const boneCount = rig.bones.length;
+        const jointPositions = new Float32Array(boneCount * 3);
+        const jointColors = new Float32Array(boneCount * 3);
+        const jointSizes = new Float32Array(boneCount);
+        for (let bi = 0; bi < boneCount; bi++) {
+          const bName = rig.bones[bi].name || '';
+          const isFingerOrToe = /Polegar|Indicador|Médio|Anelar|Mínimo|Mindinho|DedosPé/.test(bName);
+          const isMidJoint = /Antebraço|Palma|Mandíbula|TopoCabeça|Metatarso|Calcanhar/.test(bName);
+          if (isFingerOrToe) {
+            jointColors[3 * bi] = 0.48;
+            jointColors[3 * bi + 1] = 0.96;
+            jointColors[3 * bi + 2] = 0.78;
+            jointSizes[bi] = 5.4;
+          } else if (isMidJoint) {
+            jointColors[3 * bi] = 0.44;
+            jointColors[3 * bi + 1] = 0.90;
+            jointColors[3 * bi + 2] = 1.0;
+            jointSizes[bi] = 7.4;
+          } else {
+            jointColors[3 * bi] = 1.0;
+            jointColors[3 * bi + 1] = 0.81;
+            jointColors[3 * bi + 2] = 0.42;
+            jointSizes[bi] = 9.4;
+          }
+        }
+        const jointGeo = new THREE.BufferGeometry();
+        jointGeo.setAttribute('position', new THREE.BufferAttribute(jointPositions, 3));
+        jointGeo.setAttribute('jColor', new THREE.BufferAttribute(jointColors, 3));
+        jointGeo.setAttribute('jSize', new THREE.BufferAttribute(jointSizes, 1));
+        const jointMat = new THREE.ShaderMaterial({
+          uniforms: { dpr: { value: renderer.getPixelRatio() } },
+          depthTest: false,
+          depthWrite: false,
+          transparent: true,
+          vertexShader: `attribute vec3 jColor; attribute float jSize; uniform float dpr; varying vec3 vCol;
+          void main(){
+            vCol = jColor;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            gl_PointSize = jSize * dpr;
+          }`,
+          fragmentShader: `varying vec3 vCol;
+          void main(){
+            vec2 uv = gl_PointCoord - 0.5;
+            float r = length(uv);
+            if(r > 0.5) discard;
+            float rim = smoothstep(0.32, 0.48, r);
+            vec3 col = mix(vCol, vec3(0.08, 0.09, 0.14), rim * 0.88);
+            gl_FragColor = vec4(col, 0.96);
+          }`,
+        });
+        const jointPoints = new THREE.Points(jointGeo, jointMat);
+        jointPoints.frustumCulled = false;
+        jointPoints.renderOrder = 51;
+        jointPoints.visible = false;
+        boneOverlayScene.add(jointPoints);
+        disposables.push(jointGeo, jointMat);
+
+        const syncBoneOverlay = () => {
+          if (!helper.visible) return;
+          rig.bones[0].updateMatrixWorld(true);
+          for (let bi = 0; bi < boneCount; bi++) {
+            const e = rig.bones[bi].matrixWorld.elements;
+            jointPositions[3 * bi] = e[12];
+            jointPositions[3 * bi + 1] = e[13];
+            jointPositions[3 * bi + 2] = e[14];
+          }
+          jointGeo.attributes.position.needsUpdate = true;
+          jointMat.uniforms.dpr.value = renderer.getPixelRatio();
+        };
 
         // Mutable loop state
         let handSide = 1;
@@ -406,7 +876,9 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
         let trackY = 0;
         let armsHidden = false;
         let edgesOn = true;
+        let anime2dOn = !activeProfile.photoHuman;
         let clayOn = false;
+        let animeFpsOn = false;
         let isTalking = false;
         let voiceTime = 0;
         let inkHex = '#b14456';
@@ -415,18 +887,59 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
         const facePaint = new Map<number, Uint8Array>();
 
         const defaultClose = activeProfile.defaultCloseLegs ?? 0;
-        const state = { blink: 0, gaze: 0, open: 0, smile: 0, head: 0, raise: 0, bend: 0, closeLegs: defaultClose };
+        const state = {
+          blink: 0,
+          gaze: 0,
+          open: 0,
+          smile: 0,
+          head: 0,
+          raise: 0,
+          bend: 0,
+          armTwist: 0,
+          forearmTwist: 0,
+          closeLegs: defaultClose,
+          tiptoe: 0,
+          toeCurl: 0,
+          zipOpen: 0,
+        };
         const pivot = rig.bones[3].getWorldPosition(new THREE.Vector3());
         const tracked = new THREE.Vector3();
-        const duration = () => (currentAction === 'walk' ? EXPERIMENT_PERIOD * 4 : 2);
+        let lastZipOpen = 0;
+        let lastZipTilt = 0;
+        let currentGlbHandClip: GlbHandClipId = 'openClose';
+        const duration = () =>
+          currentAction === 'walk'
+            ? EXPERIMENT_PERIOD * 4
+            : currentAction === 'tiptoe'
+              ? 6.0
+              : currentAction === 'zipper'
+                ? 5.6
+                : currentAction === 'handsGlb'
+                  ? GLB_HAND_CLIPS[currentGlbHandClip].duration
+                  : 2;
 
-        const factor = (k: keyof SlidersState) => (k === 'head' || k === 'raise' || k === 'bend' ? Math.PI / 180 : 0.01);
+        const factor = (k: keyof SlidersState) =>
+          k === 'head' || k === 'raise' || k === 'bend' || k === 'armTwist' || k === 'forearmTwist' || k === 'toeCurl'
+            ? Math.PI / 180
+            : 0.01;
 
         function detailCenter() {
           if (detailView === 'hands') {
-            const part = detail.extra.parts.find((p) => p.side === handSide && p.name === 'palma')!;
+            const part = detail.extra.parts.find((p) => p.side === handSide && p.name === 'palma');
+            if (!part) {
+              const wr = rig.bones[handSide === 1 ? 6 : 9].matrixWorld.elements;
+              return new THREE.Vector3(wr[12], wr[13] - (activeProfile.photoHuman ? 0.072 : 0.04), wr[14]);
+            }
             const i = 3 * (n + part.start + Math.floor((part.end - part.start) / 2) + 8);
             return new THREE.Vector3(xyz[i], xyz[i + 1], xyz[i + 2]);
+          }
+          if (detailView === 'zipper') {
+            const [tx, ty, tz] = sampleFemaleJacketZipperTabCenter(lastZipOpen, lastZipTilt);
+            return new THREE.Vector3(
+              tx * EXPERIMENT_UNIT * 0.45,
+              (activeProfile.floor - (ty - 4)) * EXPERIMENT_UNIT,
+              tz * EXPERIMENT_UNIT
+            );
           }
           const a = rig.bones[12].matrixWorld.elements;
           const b = rig.bones[15].matrixWorld.elements;
@@ -445,13 +958,68 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
         }
 
         function apply() {
-          const movement = sampleExperimentAction(currentAction, currentSeconds, activeProfile.arm);
+          const sampleSec =
+            animeFpsOn && isPlaying && currentAction !== 'idle'
+              ? Math.floor(currentSeconds * 12) / 12
+              : currentSeconds;
+          const movement = sampleExperimentAction(
+            currentAction,
+            sampleSec,
+            activeProfile.arm,
+            activeProfile.leg,
+            currentGlbHandClip
+          );
+          lastZipOpen = movement.zipOpen ?? state.zipOpen ?? 0;
+          lastZipTilt = movement.zipPullTilt ?? 0;
           stageProps.setAction(currentAction);
+          const fo = movement.faceOverride;
+          const poseState = isTalking
+            ? {
+                ...state,
+                open: 0.07 + 0.89 * Math.pow(Math.sin(voiceTime * 10), 2) * (0.61 + 0.39 * Math.pow(Math.cos(voiceTime * 3), 2)),
+                blink: Math.max(0, 1 - Math.abs((voiceTime % 3.1) - 2.45) / 0.14),
+              }
+            : fo
+              ? {
+                  ...state,
+                  blink: Math.min(1, Math.max(state.blink, fo.blink ?? 0)),
+                  gaze: THREE.MathUtils.clamp(state.gaze + (fo.gaze ?? 0), -1, 1),
+                  open: Math.min(1, Math.max(state.open, fo.open ?? 0)),
+                  smile: Math.min(1, Math.max(state.smile, fo.smile ?? 0)),
+                }
+              : state;
           const effectiveClose =
             (activeProfile.maxLegAdduction ?? 0) > 0 && currentAction !== 'idle'
               ? Math.max(state.closeLegs, 0.92)
               : state.closeLegs;
-          rig.pose({ ...state, closeLegs: effectiveClose }, rest, xyz, movement);
+          const rigPoseState = {
+            ...state,
+            closeLegs: effectiveClose,
+            armTwist: state.armTwist,
+            forearmTwist: state.forearmTwist,
+            jawOpen: poseState.open,
+            tiptoe: state.tiptoe,
+            toeCurl: state.toeCurl,
+            zipOpen: state.zipOpen,
+          };
+          rig.pose(rigPoseState, rest, xyz, movement);
+          if (isFemaleUnified) {
+            if (femaleOutfitCur === 'social') {
+              for (const p of wardrobePieces) p.pose(rigPoseState, movement);
+            } else if (femaleOutfitCur === 'casual') {
+              for (const p of v1WardrobePieces) p.pose(rigPoseState, movement);
+            }
+            hairWig?.pose(rigPoseState, movement, rig);
+          } else {
+            if (hasV2WardrobeOrHair) {
+              for (const p of wardrobePieces) p.pose(rigPoseState, movement);
+              hairWig?.pose(rigPoseState, movement, rig);
+            }
+            if (activeProfile.useMaleWardrobeV1 || activeProfile.useFemaleWardrobeV1) {
+              for (const p of v1WardrobePieces) p.pose(rigPoseState, movement);
+            }
+          }
+          syncBoneOverlay();
           const neck = rig.bones[3].matrixWorld.elements;
           if (detailView) {
             const center = detailCenter();
@@ -462,7 +1030,7 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           } else if (face) {
             track(neck[14] - pivot.z, neck[13] - pivot.y);
           } else {
-            track(movement.travel - movement.back * 0.5, 0);
+            track(movement.travel - movement.back * (currentAction === 'tiptoe' ? 0.32 : 0.5), 0);
           }
 
           setSeconds(currentSeconds);
@@ -471,13 +1039,6 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           setSitLabel(sitOut ? 'Levantar' : 'Sentar');
           setHidePlayBtn(currentAction === 'sit' && !isPlaying && (currentSeconds >= 2 || currentSeconds <= 0));
 
-          const poseState = isTalking
-            ? {
-                ...state,
-                open: 0.07 + 0.89 * Math.pow(Math.sin(voiceTime * 10), 2) * (0.61 + 0.39 * Math.pow(Math.cos(voiceTime * 3), 2)),
-                blink: Math.max(0, 1 - Math.abs((voiceTime % 3.1) - 2.45) / 0.14),
-              }
-            : state;
           features.update(poseState, rig.head);
           for (const [i, c] of facePaint) features.colors.set(c, i);
           bodyGeo.attributes.position.needsUpdate = true;
@@ -496,12 +1057,23 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           const aspect = w / hPx;
           const h =
             detailView === 'hands'
-              ? Math.max(0.138, 0.128 / aspect)
-              : detailView === 'feet'
-                ? Math.max(0.205, 0.24 / aspect)
-                : face
-                  ? Math.max(0.215, 0.165 / aspect)
-                  : Math.max(1.04, 0.46 / aspect);
+              ? Math.max(activeProfile.isMecha ? 0.22 : 0.138, (activeProfile.isMecha ? 0.18 : 0.128) / aspect)
+              : detailView === 'zipper'
+                ? Math.max(0.245, 0.21 / aspect)
+                : detailView === 'feet'
+                  ? Math.max(activeProfile.isMecha ? 0.34 : 0.205, (activeProfile.isMecha ? 0.36 : 0.24) / aspect)
+                  : face
+                    ? Math.max(
+                        activeProfile.hasTacticalRobotics ? 0.30 : activeProfile.isMecha ? 0.48 : 0.215,
+                        (activeProfile.hasTacticalRobotics ? 0.24 : activeProfile.isMecha ? 0.42 : 0.165) / aspect
+                      )
+                    : currentAction === 'tiptoe'
+                      ? Math.max(1.22, 0.54 / aspect)
+                      : currentAction === 'zipper'
+                        ? Math.max(0.68, 0.42 / aspect)
+                        : currentAction === 'handsGlb'
+                          ? Math.max(0.56, 0.36 / aspect)
+                          : Math.max(activeProfile.isMecha ? 1.12 : 1.04, (activeProfile.isMecha ? 0.72 : 0.46) / aspect);
           camera.clearViewOffset();
           camera.left = -h * aspect;
           camera.right = h * aspect;
@@ -515,9 +1087,28 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           const a = (deg * Math.PI) / 180;
           trackZ = 0;
           trackY = 0;
-          controls.target.set(0, face ? 1.543 : 0.84, 0);
+          controls.target.set(
+            0,
+            face
+              ? (activeProfile.headFocusY ?? 1.543)
+              : currentAction === 'tiptoe'
+                ? 0.98
+                : currentAction === 'zipper'
+                  ? 1.24
+                  : currentAction === 'handsGlb'
+                    ? 1.26
+                    : 0.84,
+            0
+          );
           if (detailView) controls.target.copy(tracked.copy(detailCenter()));
-          const up = detailView === 'feet' ? 2.75 : detailView === 'hands' ? (currentAction === 'sit' && currentSeconds > 1 ? 5 : 0.38) : 0;
+          const up =
+            detailView === 'feet'
+              ? 2.75
+              : detailView === 'hands'
+                ? (currentAction === 'sit' && currentSeconds > 1 ? 5 : 0.38)
+                : detailView === 'zipper'
+                  ? 0.32
+                  : 0;
           camera.position.copy(controls.target).add(new THREE.Vector3(4 * Math.sin(a), up, 4 * Math.cos(a)));
           camera.zoom = 1;
           controls.update();
@@ -526,11 +1117,36 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           setActiveDeg(deg);
         }
 
+        function viewTop() {
+          trackZ = 0;
+          trackY = 0;
+          detailView = null;
+          face = false;
+          setFocusMode('whole');
+          controls.target.set(0, 1.12, 0.02);
+          camera.position.copy(controls.target).add(new THREE.Vector3(0, 3.85, 0.82));
+          camera.zoom = 1.45;
+          controls.update();
+          resize();
+          apply();
+          setActiveDeg('top');
+        }
+
         function focus(faceView: boolean, part: DetailView = null) {
           detailView = part;
           face = faceView;
           setFocusMode(part ?? (faceView ? 'face' : 'whole'));
-          view(part === 'hands' ? (currentAction === 'sit' && currentSeconds > 1 ? 12 : 180) : part === 'feet' ? 24 : 0);
+          const defaultHandDeg =
+            activeProfile.useMaleExtremities || activeProfile.useFemaleExtremities || activeProfile.photoHuman ? 0 : 180;
+          view(
+            part === 'hands'
+              ? (currentAction === 'sit' && currentSeconds > 1 ? 12 : defaultHandDeg)
+              : part === 'zipper'
+                ? 22
+                : part === 'feet'
+                  ? 24
+                  : 0
+          );
         }
 
         function pause() {
@@ -664,9 +1280,14 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
 
         const onControlsStart = () => setRotate(false);
         const onControlsChange = () => {
-          const az = controls.getAzimuthalAngle();
-          const match = [0, 40, 90, 180].find((deg) => Math.cos(az - (deg * Math.PI) / 180) > 0.999) ?? null;
-          setActiveDeg(match);
+          const polar = controls.getPolarAngle();
+          if (polar < 0.38) {
+            setActiveDeg('top');
+          } else {
+            const az = controls.getAzimuthalAngle();
+            const match = [0, 40, 90, 180].find((deg) => Math.cos(az - (deg * Math.PI) / 180) > 0.999) ?? null;
+            setActiveDeg(match);
+          }
           dirty = true;
         };
         controls.addEventListener('start', onControlsStart);
@@ -682,7 +1303,12 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
             head: Math.round(state.head / factor('head')),
             raise: Math.round(state.raise / factor('raise')),
             bend: Math.round(state.bend / factor('bend')),
+            armTwist: Math.round(state.armTwist / factor('armTwist')),
+            forearmTwist: Math.round(state.forearmTwist / factor('forearmTwist')),
             closeLegs: Math.round(state.closeLegs / factor('closeLegs')),
+            tiptoe: Math.round(state.tiptoe / factor('tiptoe')),
+            toeCurl: Math.round(state.toeCurl / factor('toeCurl')),
+            zipOpen: Math.round(state.zipOpen / factor('zipOpen')),
           });
         };
 
@@ -706,6 +1332,10 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
             setRotate(false);
             view(deg);
           },
+          setTopView: () => {
+            setRotate(false);
+            viewTop();
+          },
           toggleHands: () => {
             if (armsHidden) controller.toggleHideArms();
             setRotate(false);
@@ -719,18 +1349,61 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           },
           setAction: (next) => {
             const reverse = next === 'sit' && currentAction === 'sit' && currentSeconds >= 2;
+            const keepDetailFocus =
+              (detailView === 'feet' && (next === 'walk' || next === 'tiptoe')) ||
+              (detailView === 'hands' && next === 'tiptoe') ||
+              (detailView === 'zipper' && next === 'zipper');
             currentAction = next;
             setAction(next);
             rate = reverse ? -1 : 1;
             currentSeconds = reverse ? 2 : 0;
             setRotate(false);
+            if (next === 'zipper' && isFemaleUnified) {
+              if (femaleOutfitCur !== 'social') {
+                femaleOutfitCur = 'social';
+                setFemaleOutfitState('social');
+              }
+              if (!layerState.blazer) {
+                layerState.blazer = true;
+                setLayers({ ...layerState });
+              }
+              if (!layerState.shirt) {
+                layerState.shirt = true;
+                setLayers({ ...layerState });
+              }
+              rebuildVisibility();
+            }
             if (!reverse) {
               state.raise = 0;
               state.bend = 0;
+              state.armTwist = 0;
+              state.forearmTwist = 0;
+              if (next === 'tiptoe') state.tiptoe = 0;
+              if (next === 'zipper') state.zipOpen = 0;
               syncSliderInputsFromState();
-              focus(false);
-              view(67);
+              if (keepDetailFocus) {
+                view(detailView === 'zipper' ? 22 : detailView === 'hands' ? 18 : 52);
+              } else {
+                focus(false);
+                view(next === 'tiptoe' ? 38 : next === 'zipper' ? 18 : next === 'handsGlb' ? 14 : 67);
+              }
             }
+            apply();
+            begin();
+          },
+          setGlbHandClip: (clipId) => {
+            currentGlbHandClip = clipId;
+            setGlbHandClipState(clipId);
+            if (currentAction !== 'handsGlb') {
+              currentAction = 'handsGlb';
+              setAction('handsGlb');
+              focus(false);
+              view(14);
+            }
+            currentSeconds = 0;
+            rate = 1;
+            const clip = GLB_HAND_CLIPS[clipId];
+            setInfoText(`Mãos GLB: ${clip.label} (${clip.source})`);
             apply();
             begin();
           },
@@ -759,6 +1432,7 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
             setSliders({ ...DEFAULT_SLIDERS, closeLegs: Math.round(defaultClose * 100) });
             speak(false);
             pause();
+            focus(false);
             apply();
           },
           toggleTalk: () => {
@@ -787,26 +1461,183 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
             state.head = next.head * factor('head');
             state.raise = next.raise * factor('raise');
             state.bend = next.bend * factor('bend');
+            state.armTwist = next.armTwist * factor('armTwist');
+            state.forearmTwist = next.forearmTwist * factor('forearmTwist');
             state.closeLegs = next.closeLegs * factor('closeLegs');
+            state.tiptoe = next.tiptoe * factor('tiptoe');
+            state.toeCurl = next.toeCurl * factor('toeCurl');
+            state.zipOpen = next.zipOpen * factor('zipOpen');
             apply();
           },
           toggleLayer: (key) => {
             layerState[key] = !layerState[key];
+            if (key === 'hair' && hasV2WardrobeOrHair) {
+              hairModeCur = layerState.hair ? 'full' : 'off';
+              setHairModeState(hairModeCur);
+            }
             setLayers({ ...layerState });
             rebuildVisibility();
-            dirty = true;
+            apply();
           },
           setAllLayers: (on) => {
+            if (isFemaleUnified) {
+              controller.setFemaleOutfit(on ? (femaleOutfitCur === 'casual' ? 'casual' : 'social') : 'mannequin');
+              return;
+            }
             Object.assign(layerState, on ? ALL_LAYERS_ON : ALL_LAYERS_OFF);
+            if (
+              hasV2WardrobeOrHair ||
+              activeProfile.useMaleWardrobeV1 ||
+              activeProfile.useFemaleWardrobeV1 ||
+              activeProfile.photoHuman
+            ) {
+              if (hasV2WardrobeOrHair) {
+                hairModeCur = on ? 'full' : 'off';
+                setHairModeState(hairModeCur);
+              }
+              isolateClothesOn = false;
+              isolateHairOn = false;
+              setIsolateClothes(false);
+              setIsolateHair(false);
+            }
             setLayers({ ...layerState });
             rebuildVisibility();
-            dirty = true;
+            apply();
+          },
+          setFemaleOutfit: (mode) => {
+            if (!isFemaleUnified) return;
+            femaleOutfitCur = mode;
+            setFemaleOutfitState(mode);
+            isolateClothesOn = false;
+            isolateHairOn = false;
+            setIsolateClothes(false);
+            setIsolateHair(false);
+            if (mode === 'mannequin') {
+              Object.assign(layerState, ALL_LAYERS_OFF);
+              hairModeCur = 'off';
+            } else {
+              Object.assign(layerState, ALL_LAYERS_ON);
+              if (hairModeCur === 'off') hairModeCur = 'full';
+              layerState.hair = true;
+            }
+            setHairModeState(hairModeCur);
+            setLayers({ ...layerState });
+            rebuildVisibility();
+            apply();
+          },
+          setHairMode: (mode) => {
+            hairModeCur = mode;
+            layerState.hair = mode !== 'off';
+            setHairModeState(mode);
+            setLayers({ ...layerState });
+            rebuildVisibility();
+            apply();
+          },
+          toggleHairFlow: () => {
+            hairFlowOn = !hairFlowOn;
+            setHairFlow(hairFlowOn);
+            rebuildVisibility();
+            apply();
+          },
+          toggleIsolateClothes: () => {
+            isolateClothesOn = !isolateClothesOn;
+            if (isolateClothesOn) {
+              isolateHairOn = false;
+              setIsolateHair(false);
+            }
+            setIsolateClothes(isolateClothesOn);
+            rebuildVisibility();
+            apply();
+          },
+          toggleIsolateHair: () => {
+            isolateHairOn = !isolateHairOn;
+            if (isolateHairOn) {
+              isolateClothesOn = false;
+              setIsolateClothes(false);
+            }
+            setIsolateHair(isolateHairOn);
+            rebuildVisibility();
+            apply();
+          },
+          exportClothesGlb: () => {
+            const sourcePieces =
+              isFemaleUnified && femaleOutfitCur === 'casual'
+                ? v1WardrobePieces
+                : wardrobePieces.length
+                  ? wardrobePieces
+                  : v1WardrobePieces;
+            if (!sourcePieces.length) return;
+            void (async () => {
+              const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
+              const group = new THREE.Group();
+              const colorHelper = new THREE.Color();
+              for (const { mesh } of sourcePieces) {
+                if (!mesh.visible) continue;
+                const g = mesh.geometry.clone();
+                const pigment = g.attributes.pigment as THREE.BufferAttribute;
+                const linearRgb = new Float32Array(pigment.count * 3);
+                for (let i = 0; i < pigment.count; i++) {
+                  colorHelper.fromBufferAttribute(pigment, i).convertSRGBToLinear().toArray(linearRgb, 3 * i);
+                }
+                g.setAttribute('color', new THREE.BufferAttribute(linearRgb, 3));
+                g.deleteAttribute('pigment');
+                const piece = new THREE.Mesh(
+                  g,
+                  new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })
+                );
+                piece.name = mesh.name;
+                group.add(piece);
+              }
+              if (!group.children.length) return;
+              const data = (await new GLTFExporter().parseAsync(group, { binary: true })) as ArrayBuffer;
+              const url = URL.createObjectURL(new Blob([data], { type: 'model/gltf-binary' }));
+              const link = document.createElement('a');
+              link.href = url;
+              link.download = `${activeProfile.id}-${isFemaleUnified ? femaleOutfitCur : 'roupa'}.glb`;
+              link.click();
+              setTimeout(() => URL.revokeObjectURL(url), 30000);
+              setInfoText('GLB das peças de roupa visíveis exportado na pose atual.');
+            })();
+          },
+          exportHairGlb: () => {
+            if (!hairWig) return;
+            void (async () => {
+              const { GLTFExporter } = await import('three/examples/jsm/exporters/GLTFExporter.js');
+              const group = new THREE.Group();
+              const colorHelper = new THREE.Color();
+              for (const { mesh } of hairWig.pieces) {
+                if (!mesh.visible) continue;
+                const g = mesh.geometry.clone();
+                const pigment = g.attributes.pigment as THREE.BufferAttribute;
+                const linearRgb = new Float32Array(pigment.count * 3);
+                for (let i = 0; i < pigment.count; i++) {
+                  colorHelper.fromBufferAttribute(pigment, i).convertSRGBToLinear().toArray(linearRgb, 3 * i);
+                }
+                g.setAttribute('color', new THREE.BufferAttribute(linearRgb, 3));
+                g.deleteAttribute('pigment');
+                const piece = new THREE.Mesh(
+                  g,
+                  new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })
+                );
+                piece.name = mesh.name;
+                group.add(piece);
+              }
+              if (!group.children.length) return;
+              const data = (await new GLTFExporter().parseAsync(group, { binary: true })) as ArrayBuffer;
+              const url = URL.createObjectURL(new Blob([data], { type: 'model/gltf-binary' }));
+              const link = document.createElement('a');
+              link.href = url;
+              link.download = `${activeProfile.id}-cabelo-v2.glb`;
+              link.click();
+              setTimeout(() => URL.revokeObjectURL(url), 30000);
+              setInfoText('GLB do cabelo em camadas exportado na pose atual.');
+            })();
           },
           toggleHideArms: () => {
             armsHidden = !armsHidden;
             setHiddenArms(armsHidden);
             rebuildVisibility();
-            dirty = true;
+            apply();
           },
           toggleEdges: () => {
             if (clayOn) {
@@ -815,6 +1646,24 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
             }
             edgesOn = !edgesOn;
             setShowEdges(edgesOn);
+            dirty = true;
+          },
+          toggleAnime2d: () => {
+            if (clayOn) {
+              clayOn = false;
+              setClay(false);
+            }
+            anime2dOn = !anime2dOn;
+            setAnime2d(anime2dOn);
+            if (anime2dOn && !edgesOn) {
+              edgesOn = true;
+              setShowEdges(true);
+            }
+            setInfoText(
+              anime2dOn
+                ? 'Acabamento Anime 2D ligado (cel-shading direcional, sombras projetadas, linha colorida iro-tore e rim light).'
+                : 'Modo contorno clássico restaurado.'
+            );
             dirty = true;
           },
           toggleClay: () => {
@@ -836,9 +1685,29 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
             dirty = true;
           },
           toggleBones: () => {
-            helper.visible = !helper.visible;
-            setShowBones(helper.visible);
+            const nextVis = !helper.visible;
+            helper.visible = nextVis;
+            jointPoints.visible = nextVis;
+            setShowBones(nextVis);
+            if (nextVis) {
+              syncBoneOverlay();
+              setInfoText(
+                `Esqueleto completo ligado (${boneCount} ossos: coluna, clavículas, mãos com 30 falanges e pés com 10 dedos).`
+              );
+            } else {
+              setInfoText('Arraste para girar a câmera. Use os controles para ajustar a pose.');
+            }
             dirty = true;
+          },
+          toggleAnimeFps: () => {
+            animeFpsOn = !animeFpsOn;
+            setAnimeFps(animeFpsOn);
+            setInfoText(
+              animeFpsOn
+                ? 'Cadência Anime 12 fps (on 2s) ativada nas animações — câmera 3D continua fluida.'
+                : 'Cadência fluida 60 fps restaurada.'
+            );
+            apply();
           },
           togglePaint: () => setBrush(!painting),
           undoPaint: () => {
@@ -880,7 +1749,18 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
               else if (idx >= n) {
                 const handPt = isArm[idx] === 1;
                 if (handPt && !armsHidden) sel.push(idx);
-                else if (!handPt && !(activeProfile.hasOutfitLayers && layerState.boots)) sel.push(idx);
+                else if (
+                  !handPt &&
+                  !(
+                    activeProfile.hasOutfitLayers &&
+                    !activeProfile.useSoraNative &&
+                    (isFemaleUnified
+                      ? femaleOutfitCur === 'social' && layerState.boots
+                      : !activeProfile.useMaleWardrobeV1 && !activeProfile.useFemaleWardrobeV1 && layerState.boots)
+                  )
+                ) {
+                  sel.push(idx);
+                }
               }
             }
             const count = sel.length + features.xyz.length / 3;
@@ -915,7 +1795,8 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           },
           resetAll: () => {
             if (armsHidden) controller.toggleHideArms();
-            if (activeProfile.hasOutfitLayers) controller.setAllLayers(true);
+            if (isFemaleUnified) controller.setFemaleOutfit('social');
+            else if (activeProfile.hasOutfitLayers) controller.setAllLayers(true);
             if (lines.visible) controller.toggleWire();
             if (clayOn) controller.toggleClay();
             if (!edgesOn) controller.toggleEdges();
@@ -944,8 +1825,9 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
         let prev = 0;
         renderer.setAnimationLoop((t) => {
           if (!animActive || disposed) return;
+          const dt = prev ? Math.min(0.1, (t - prev) * 0.001) : 0;
           if (isTalking) {
-            voiceTime += Math.min(0.1, (t - prev) * 0.001);
+            voiceTime += dt;
             if (!isPlaying) apply();
           }
           if (isPlaying) {
@@ -954,7 +1836,13 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
             } else {
               const d = duration();
               currentSeconds = (t - startMs) * rate * 0.001;
-              if (currentAction === 'walk' && currentSeconds >= d) {
+              if (
+                (currentAction === 'walk' ||
+                  currentAction === 'tiptoe' ||
+                  currentAction === 'zipper' ||
+                  currentAction === 'handsGlb') &&
+                currentSeconds >= d
+              ) {
                 currentSeconds %= d;
                 startMs = t - currentSeconds * 1000;
               }
@@ -967,6 +1855,9 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
               apply();
             }
           }
+          if (hairWig && dt > 0 && hairWig.tick(dt)) {
+            dirty = true;
+          }
           if (spinning) {
             camera.position
               .sub(controls.target)
@@ -976,14 +1867,21 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           }
           prev = t;
           if (!dirty) return;
+          const pointUnit = activeProfile.unit ?? EXPERIMENT_UNIT;
           pointMat.uniforms.scale.value =
-            activeProfile.scale * EXPERIMENT_UNIT * renderer.domElement.height * camera.zoom / (camera.top - camera.bottom);
-          if ((edgesOn || clayOn) && !lines.visible) contours.render(clayOn);
+            activeProfile.scale * pointUnit * renderer.domElement.height * camera.zoom / (camera.top - camera.bottom);
+          if ((edgesOn || clayOn) && !lines.visible) contours.render(clayOn, anime2dOn, Boolean(activeProfile.photoHuman));
           else renderer.render(scene, camera);
+          if (helper.visible) {
+            renderer.autoClear = false;
+            renderer.clearDepth();
+            renderer.render(boneOverlayScene, camera);
+            renderer.autoClear = true;
+          }
           dirty = false;
         });
 
-        return () => {
+        cleanupListeners = () => {
           window.removeEventListener('resize', resize);
           controls.removeEventListener('start', onControlsStart);
           controls.removeEventListener('change', onControlsChange);
@@ -993,12 +1891,15 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           renderer.domElement.removeEventListener('pointercancel', onPointerUp);
           renderer.domElement.removeEventListener('lostpointercapture', onPointerUp);
         };
+        if (disposed) {
+          cleanupListeners();
+          cleanupListeners = null;
+        }
       } catch (err) {
         if (!disposed) {
           setErrorMsg(err instanceof Error ? err.message : 'Erro ao montar cena do experimento.');
           setLoading(false);
         }
-        return undefined;
       }
     })();
 
@@ -1006,10 +1907,16 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
       disposed = true;
       animActive = false;
       ctrlRef.current = null;
+      if (cleanupListeners) {
+        cleanupListeners();
+        cleanupListeners = null;
+      }
       renderer.setAnimationLoop(null);
       controls.dispose();
       disposables.forEach((d) => d.dispose());
+      disposables.length = 0;
       renderer.dispose();
+      renderer.forceContextLoss();
       if (renderer.domElement.parentNode === container) container.removeChild(renderer.domElement);
     };
   }, [characterId]);
@@ -1028,14 +1935,16 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
       {/* Top Left Header & Character Switcher */}
       <div className="fixed top-3 left-3 z-10 flex flex-col gap-2 max-w-[340px]">
         <div className="flex items-center gap-2 rounded-2xl bg-[#22222ce8] border border-white/12 px-3 py-2 shadow-lg">
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold bg-[#343540] hover:bg-[#f2be96] hover:text-[#251e24] border border-white/10 transition-colors cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Showroom</span>
-          </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold bg-[#343540] hover:bg-[#f2be96] hover:text-[#251e24] border border-white/10 transition-colors cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Showroom</span>
+            </button>
+          )}
           <div className="min-w-0">
             <div className="text-[10px] uppercase tracking-[0.16em] text-[#d5b397]">
               Experiments · {profile.study}
@@ -1045,6 +1954,13 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#22222ce8] border border-white/12 px-2.5 py-2 shadow-lg">
+          <button
+            type="button"
+            onClick={() => setCharacterId('sora')}
+            className={btnClass(characterId === 'sora')}
+          >
+            Sora · Índigo
+          </button>
           <button
             type="button"
             onClick={() => setCharacterId('maya')}
@@ -1075,16 +1991,98 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setShowRefSheet((v) => !v)}
-            className={btnClass(showRefSheet)}
-            title="Comparar com a folha de referência"
+            onClick={() => setCharacterId('male1')}
+            className={btnClass(characterId === 'male1')}
           >
-            {showRefSheet ? <EyeOff className="w-3.5 h-3.5 inline mr-1" /> : <Eye className="w-3.5 h-3.5 inline mr-1" />}
-            Ref
+            Masculino (Folha 1)
           </button>
+          <button
+            type="button"
+            onClick={() => setCharacterId('male2')}
+            className={btnClass(characterId === 'male2')}
+          >
+            Masculino (Folha 2)
+          </button>
+          <button
+            type="button"
+            onClick={() => setCharacterId('female')}
+            className={btnClass(characterId === 'female')}
+          >
+            Aria (Sem Ref.)
+          </button>
+          <button
+            type="button"
+            onClick={() => setCharacterId('mecha')}
+            className={btnClass(characterId === 'mecha')}
+          >
+            Mecha Amarelo
+          </button>
+          <button
+            type="button"
+            onClick={() => setCharacterId('mecha2')}
+            className={btnClass(characterId === 'mecha2')}
+          >
+            Mecha Tático V2
+          </button>
+          <button
+            type="button"
+            onClick={() => setCharacterId('humanTex')}
+            className={btnClass(characterId === 'humanTex')}
+          >
+            Humano (PBR 3D)
+          </button>
+          {profile.referenceUrl && (
+            <button
+              type="button"
+              onClick={() => setShowRefSheet((v) => !v)}
+              className={btnClass(showRefSheet)}
+              title="Comparar com a folha de referência"
+            >
+              {showRefSheet ? <EyeOff className="w-3.5 h-3.5 inline mr-1" /> : <Eye className="w-3.5 h-3.5 inline mr-1" />}
+              Ref
+            </button>
+          )}
         </div>
 
-        {showRefSheet && (
+        {onOpenSpacePainted && (
+          <div className="flex flex-col gap-1.5 rounded-2xl bg-[#22222ce8] border border-white/12 px-2.5 py-2 shadow-lg">
+            <div className="text-[10px] uppercase tracking-[0.14em] text-[#d5b397] px-0.5">
+              Space Painted · Oficinas
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => onOpenSpacePainted('mecha-industrial')}
+                className={btnClass(false)}
+              >
+                Oficina · Industrial
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenSpacePainted('mecha-atlas')}
+                className={btnClass(false)}
+              >
+                Oficina · Atlas
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenSpacePainted('masculino')}
+                className={btnClass(false)}
+              >
+                Masculino 2.5.3D
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenSpacePainted('gallery')}
+                className={btnClass(false)}
+              >
+                Galeria 2.5.3D
+              </button>
+            </div>
+          </div>
+        )}
+
+        {showRefSheet && profile.referenceUrl && (
           <div className="rounded-2xl bg-[#22222ce8] border border-white/15 p-2 shadow-xl max-w-[230px]">
             <div className="text-[10px] text-[#d5b397] mb-1 truncate">{profile.referenceLabel}</div>
             <img
@@ -1102,11 +2100,16 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           Corpo
         </button>
         <button type="button" onClick={() => ctrlRef.current?.focus(true)} className={btnClass(focusMode === 'face')}>
-          Rosto
+          {profile.hasTacticalRobotics ? 'Cabeça' : profile.isMecha ? 'Visor' : 'Rosto'}
         </button>
         <button type="button" onClick={() => ctrlRef.current?.toggleHands()} className={btnClass(focusMode === 'hands')}>
           Mãos
         </button>
+        {profile.useFemaleWardrobeV2 && (
+          <button type="button" onClick={() => ctrlRef.current?.focus(false, 'zipper')} className={btnClass(focusMode === 'zipper')}>
+            Zíper
+          </button>
+        )}
         <button type="button" onClick={() => ctrlRef.current?.focus(false, 'feet')} className={btnClass(focusMode === 'feet')}>
           Pés
         </button>
@@ -1122,6 +2125,9 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
         </button>
         <button type="button" onClick={() => ctrlRef.current?.setViewDeg(180)} className={btnClass(activeDeg === 180)}>
           Costas
+        </button>
+        <button type="button" onClick={() => ctrlRef.current?.setTopView()} className={btnClass(activeDeg === 'top')}>
+          Topo
         </button>
         <button type="button" onClick={() => ctrlRef.current?.toggleSpin()} className={btnClass(spin)}>
           Girar
@@ -1139,17 +2145,28 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           )}
         </div>
 
-        {(
-          [
-            ['Olhar', 'gaze', -100, 100],
-            ['Piscar', 'blink', 0, 100],
-            ['Abrir a boca', 'open', 0, 100],
-            ['Sorrir', 'smile', 0, 100],
-            ['Virar a cabeça', 'head', -35, 35],
-            ['Erguer braços', 'raise', -15, 66],
-            ['Dobrar cotovelos', 'bend', 0, 105],
-            ...((profile.maxLegAdduction ?? 0) > 0 ? ([['Fechar pernas', 'closeLegs', 0, 100]] as const) : []),
-          ] as const
+        {(profile.isMecha
+          ? ([
+              [profile.hasTacticalRobotics ? 'Virar a cabeça' : 'Girar torso', 'head', -45, 45],
+              ['Erguer braços', 'raise', -15, 135],
+              ['Dobrar cotovelos', 'bend', 0, 120],
+              ['Girar braço', 'armTwist', -60, 60],
+              [profile.hasTacticalRobotics ? 'Girar antebraço' : 'Girar pulso', 'forearmTwist', -85, 85],
+            ] as const)
+          : ([
+              ['Olhar', 'gaze', -100, 100],
+              ['Piscar', 'blink', 0, 100],
+              ['Abrir a boca', 'open', 0, 100],
+              ['Sorrir', 'smile', 0, 100],
+              ['Virar a cabeça', 'head', -35, 35],
+              ['Erguer braços', 'raise', -15, 150],
+              ['Dobrar cotovelos', 'bend', 0, 135],
+              ['Girar braço', 'armTwist', -75, 90],
+              ['Girar antebraço', 'forearmTwist', -85, 95],
+              ['Ponta dos pés', 'tiptoe', 0, 100],
+              ['Dedos do pé', 'toeCurl', -35, 45],
+              ...((profile.maxLegAdduction ?? 0) > 0 ? ([['Fechar pernas', 'closeLegs', 0, 100]] as const) : []),
+            ] as const)
         ).map(([label, key, min, max]) => (
           <label key={key} className="block space-y-0.5 text-[11px] text-[#fff4e6]">
             <div className="flex justify-between">
@@ -1170,30 +2187,237 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           </label>
         ))}
 
-        {profile.hasOutfitLayers && (
-          <div className="border-t border-white/10 pt-1.5 space-y-1">
+        {profile.hasOutfitLayers && profile.supportsFemaleOutfitSwitch ? (
+          <div className="border-t border-white/10 pt-1.5 space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] uppercase tracking-[0.14em] text-[#d5b397]">Camadas 3D</span>
-              <button
-                type="button"
-                onClick={() => {
-                  const anyOn = Object.values(layers).some(Boolean);
-                  ctrlRef.current?.setAllLayers(!anyOn);
-                }}
-                className="text-[10px] text-[#f2be96] hover:underline cursor-pointer"
-              >
-                {Object.values(layers).some(Boolean) ? 'Manequim' : 'Completa'}
-              </button>
+              <span className="text-[10px] uppercase tracking-[0.14em] text-[#d5b397]">Outfit</span>
             </div>
             <div className="flex flex-wrap gap-1">
               {(
                 [
-                  ['Cabelo', 'hair'],
-                  ['Camiseta', 'shirt'],
-                  ['Shorts-Saia', 'skort'],
-                  ['Bracelete', 'bracelet'],
-                  ['Botas', 'boots'],
+                  ['Completo', 'social'],
+                  ['Casual', 'casual'],
+                  ['Manequim', 'mannequin'],
                 ] as const
+              ).map(([label, mode]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  onClick={() => ctrlRef.current?.setFemaleOutfit(mode)}
+                  className={btnClass(femaleOutfit === mode)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {femaleOutfit !== 'mannequin' && (
+              <>
+                <div className="flex flex-wrap gap-1">
+                  {(femaleOutfit === 'social'
+                    ? ([
+                        ['Top', 'shirt'],
+                        ['Jaqueta', 'blazer'],
+                        ['Saia', 'skort'],
+                        ['Botas', 'boots'],
+                      ] as const)
+                    : ([
+                        ['Regata', 'shirt'],
+                        ['Shorts', 'skort'],
+                      ] as const)
+                  ).map(([label, key]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => ctrlRef.current?.toggleLayer(key)}
+                      className={btnClass(layers[key])}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {femaleOutfit === 'social' && layers.blazer && (
+                  <label className="block space-y-0.5 text-[11px] text-[#fff4e6] pt-0.5">
+                    <div className="flex justify-between">
+                      <span>Zíper jaqueta</span>
+                      <span className="font-mono text-[#d5b397]">{sliders.zipOpen}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Zíper jaqueta"
+                      min={0}
+                      max={100}
+                      value={sliders.zipOpen}
+                      onChange={(e) => {
+                        const next = { ...sliders, zipOpen: Number(e.target.value) };
+                        ctrlRef.current?.updateSliders(next);
+                      }}
+                      className="w-full accent-[#efb18d] cursor-pointer"
+                    />
+                  </label>
+                )}
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    onClick={() => ctrlRef.current?.toggleIsolateClothes()}
+                    disabled={
+                      femaleOutfit === 'social'
+                        ? !layers.shirt && !layers.blazer && !layers.skort && !layers.boots
+                        : !layers.shirt && !layers.skort
+                    }
+                    className={`${btnClass(isolateClothes)} disabled:opacity-40`}
+                  >
+                    Isolar roupa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => ctrlRef.current?.exportClothesGlb()}
+                    disabled={
+                      femaleOutfit === 'social'
+                        ? !layers.shirt && !layers.blazer && !layers.skort && !layers.boots
+                        : !layers.shirt && !layers.skort
+                    }
+                    className={`${btnClass(false)} inline-flex items-center gap-1 disabled:opacity-40`}
+                    title="Baixar malhas de roupa visíveis em GLB"
+                  >
+                    <Download className="w-3 h-3" />
+                    Roupa GLB
+                  </button>
+                </div>
+              </>
+            )}
+
+            <div className="border-t border-white/10 pt-1.5 space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] uppercase tracking-[0.14em] text-[#d5b397]">Cabelo 3D</span>
+                <button
+                  type="button"
+                  onClick={() => ctrlRef.current?.toggleHairFlow()}
+                  disabled={hairMode === 'off' || hairMode === 'cap'}
+                  className={`text-[10px] cursor-pointer disabled:opacity-40 ${hairFlow ? 'text-[#f2be96]' : 'text-[#dbcbbb]/60'}`}
+                >
+                  {hairFlow ? 'Movimento ON' : 'Movimento OFF'}
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {(
+                  [
+                    ['Completo', 'full'],
+                    ['Curto', 'short'],
+                    ['Touca', 'cap'],
+                    ['Off', 'off'],
+                  ] as const
+                ).map(([label, mode]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => ctrlRef.current?.setHairMode(mode)}
+                    className={btnClass(hairMode === mode)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => ctrlRef.current?.toggleIsolateHair()}
+                  disabled={hairMode === 'off'}
+                  className={`${btnClass(isolateHair)} disabled:opacity-40`}
+                >
+                  Isolar cabelo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => ctrlRef.current?.exportHairGlb()}
+                  disabled={hairMode === 'off'}
+                  className={`${btnClass(false)} inline-flex items-center gap-1 disabled:opacity-40`}
+                  title="Baixar peruca 3D em GLB"
+                >
+                  <Download className="w-3 h-3" />
+                  Cabelo GLB
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : profile.hasOutfitLayers && (
+          <div className="border-t border-white/10 pt-1.5 space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] uppercase tracking-[0.14em] text-[#d5b397]">
+                {profile.useSoraNative
+                  ? 'Camadas · Sora'
+                  : profile.useMeshWardrobeV2 || profile.useMaleWardrobeV2 || profile.useFemaleWardrobeV2
+                    ? 'Guarda-roupa V2'
+                    : 'Camadas 3D'}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const anyOn =
+                    profile.useSoraNative
+                      ? layers.shirt || layers.skort || hairMode !== 'off'
+                      : profile.useMaleWardrobeV1 || profile.useFemaleWardrobeV1 || profile.photoHuman
+                        ? layers.shirt || layers.skort
+                        : profile.useMaleWardrobeV2 || profile.useFemaleWardrobeV2
+                          ? layers.shirt || layers.blazer || layers.skort || layers.boots || hairMode !== 'off'
+                          : Object.values(layers).some(Boolean);
+                  ctrlRef.current?.setAllLayers(!anyOn);
+                }}
+                className="text-[10px] text-[#f2be96] hover:underline cursor-pointer"
+              >
+                {(profile.useSoraNative
+                  ? layers.shirt || layers.skort || hairMode !== 'off'
+                  : profile.useMaleWardrobeV1 || profile.useFemaleWardrobeV1 || profile.photoHuman
+                    ? layers.shirt || layers.skort
+                    : profile.useMaleWardrobeV2 || profile.useFemaleWardrobeV2
+                      ? layers.shirt || layers.blazer || layers.skort || layers.boots || hairMode !== 'off'
+                      : Object.values(layers).some(Boolean))
+                  ? 'Manequim'
+                  : 'Completa'}
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {(profile.useSoraNative
+                ? ([
+                    ['Regata', 'shirt'],
+                    ['Shorts', 'skort'],
+                  ] as const)
+                : profile.photoHuman
+                ? ([
+                    ['Top', 'shirt'],
+                    ['Shorts', 'skort'],
+                  ] as const)
+                : profile.useMaleWardrobeV1
+                  ? ([
+                      ['Regata', 'shirt'],
+                      ['Bermuda', 'skort'],
+                    ] as const)
+                  : profile.useFemaleWardrobeV1
+                    ? ([
+                        ['Regata', 'shirt'],
+                        ['Shorts', 'skort'],
+                      ] as const)
+                    : profile.useMaleWardrobeV2
+                      ? ([
+                          ['Camiseta', 'shirt'],
+                          ['Blazer', 'blazer'],
+                          ['Calça', 'skort'],
+                          ['Sapatênis', 'boots'],
+                        ] as const)
+                      : profile.useFemaleWardrobeV2
+                        ? ([
+                            ['Top', 'shirt'],
+                            ['Jaqueta', 'blazer'],
+                            ['Saia', 'skort'],
+                            ['Botas', 'boots'],
+                          ] as const)
+                        : ([
+                            ...(!profile.useMeshWardrobeV2 ? ([['Cabelo', 'hair']] as const) : []),
+                            ['Camiseta', 'shirt'],
+                            ['Shorts-Saia', 'skort'],
+                            ['Bracelete', 'bracelet'],
+                            ['Botas', 'boots'],
+                          ] as const)
               ).map(([label, key]) => (
                 <button
                   key={key}
@@ -1204,7 +2428,109 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
                   {label}
                 </button>
               ))}
+              {(profile.useMaleWardrobeV1 || profile.useFemaleWardrobeV1 || profile.photoHuman) && (
+                <button
+                  type="button"
+                  onClick={() => ctrlRef.current?.toggleIsolateClothes()}
+                  disabled={!layers.shirt && !layers.skort}
+                  className={`${btnClass(isolateClothes)} disabled:opacity-40`}
+                >
+                  Isolar roupa
+                </button>
+              )}
             </div>
+
+            {(profile.useMeshWardrobeV2 || profile.useMaleWardrobeV2 || profile.useFemaleWardrobeV2 || profile.useSoraNative) && (
+              <>
+                <div className="flex flex-wrap gap-1">
+                  <button
+                    type="button"
+                    onClick={() => ctrlRef.current?.toggleIsolateClothes()}
+                    disabled={
+                      profile.useSoraNative
+                        ? !layers.shirt && !layers.skort
+                        : !layers.shirt &&
+                          !layers.skort &&
+                          !layers.boots &&
+                          !(profile.useMaleWardrobeV2 || profile.useFemaleWardrobeV2 ? layers.blazer : layers.bracelet)
+                    }
+                    className={`${btnClass(isolateClothes)} disabled:opacity-40`}
+                  >
+                    Isolar roupa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => ctrlRef.current?.exportClothesGlb()}
+                    disabled={
+                      profile.useSoraNative
+                        ? !layers.shirt && !layers.skort
+                        : !layers.shirt &&
+                          !layers.skort &&
+                          !layers.boots &&
+                          !(profile.useMaleWardrobeV2 || profile.useFemaleWardrobeV2 ? layers.blazer : layers.bracelet)
+                    }
+                    className={`${btnClass(false)} inline-flex items-center gap-1 disabled:opacity-40`}
+                    title="Baixar malhas de roupa visíveis em GLB"
+                  >
+                    <Download className="w-3 h-3" />
+                    Roupa GLB
+                  </button>
+                </div>
+
+                <div className="border-t border-white/10 pt-1.5 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] uppercase tracking-[0.14em] text-[#d5b397]">Cabelo 3D</span>
+                    <button
+                      type="button"
+                      onClick={() => ctrlRef.current?.toggleHairFlow()}
+                      disabled={hairMode === 'off' || hairMode === 'cap'}
+                      className={`text-[10px] cursor-pointer disabled:opacity-40 ${hairFlow ? 'text-[#f2be96]' : 'text-[#dbcbbb]/60'}`}
+                    >
+                      {hairFlow ? 'Movimento ON' : 'Movimento OFF'}
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    {(
+                      [
+                        ['Completo', 'full'],
+                        ['Curto', 'short'],
+                        ['Touca', 'cap'],
+                        ['Off', 'off'],
+                      ] as const
+                    ).map(([label, mode]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => ctrlRef.current?.setHairMode(mode)}
+                        className={btnClass(hairMode === mode)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-1">
+                    <button
+                      type="button"
+                      onClick={() => ctrlRef.current?.toggleIsolateHair()}
+                      disabled={hairMode === 'off'}
+                      className={`${btnClass(isolateHair)} disabled:opacity-40`}
+                    >
+                      Isolar cabelo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => ctrlRef.current?.exportHairGlb()}
+                      disabled={hairMode === 'off'}
+                      className={`${btnClass(false)} inline-flex items-center gap-1 disabled:opacity-40`}
+                      title="Baixar peruca 3D em GLB"
+                    >
+                      <Download className="w-3 h-3" />
+                      Cabelo GLB
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         )}
 
@@ -1225,6 +2551,14 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
         </div>
 
         <div className="border-t border-white/10 pt-1.5 flex flex-wrap gap-1">
+          <button
+            type="button"
+            onClick={() => ctrlRef.current?.toggleAnime2d()}
+            className={btnClass(anime2d && showEdges && !clay)}
+            title="Acabamento 2D anime (cel-shading + sombra projetada + linha colorida)"
+          >
+            Anime 2D
+          </button>
           <button type="button" onClick={() => ctrlRef.current?.toggleEdges()} className={btnClass(showEdges)}>
             Contorno
           </button>
@@ -1236,6 +2570,14 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           </button>
           <button type="button" onClick={() => ctrlRef.current?.toggleBones()} className={btnClass(showBones)}>
             Ossos
+          </button>
+          <button
+            type="button"
+            onClick={() => ctrlRef.current?.toggleAnimeFps()}
+            className={btnClass(animeFps)}
+            title="Alternar cadência estilo anime (12 fps / on 2s)"
+          >
+            Anime 12fps
           </button>
           <button type="button" onClick={() => ctrlRef.current?.togglePaint()} className={btnClass(paintOn)}>
             Pintar
@@ -1279,9 +2621,37 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
         <button type="button" onClick={() => ctrlRef.current?.setAction('walk')} className={btnClass(action === 'walk')}>
           Andar
         </button>
+        <button type="button" onClick={() => ctrlRef.current?.setAction('tiptoe')} className={btnClass(action === 'tiptoe')}>
+          Esticar / Equilíbrio
+        </button>
+        {profile.useFemaleWardrobeV2 && (
+          <button type="button" onClick={() => ctrlRef.current?.setAction('zipper')} className={btnClass(action === 'zipper')}>
+            Abrir Zíper
+          </button>
+        )}
+        {(!profile.isMecha || profile.hasTacticalRobotics) && (
+          <button type="button" onClick={() => ctrlRef.current?.setAction('handsGlb')} className={btnClass(action === 'handsGlb')}>
+            Mãos GLB
+          </button>
+        )}
         <button type="button" onClick={() => ctrlRef.current?.setAction('sit')} className={btnClass(action === 'sit')}>
           {sitLabel}
         </button>
+        {action === 'handsGlb' && (
+          <div className="w-full flex flex-wrap items-center justify-center gap-1 pt-1 border-t border-white/10">
+            {GLB_HAND_CLIP_LIST.map((clip) => (
+              <button
+                key={clip.id}
+                type="button"
+                onClick={() => ctrlRef.current?.setGlbHandClip(clip.id)}
+                className={btnClass(glbHandClip === clip.id)}
+                title={clip.source}
+              >
+                {clip.label}
+              </button>
+            ))}
+          </div>
+        )}
         {action !== 'idle' && (
           <div className="flex items-center gap-2 bg-[#31303d] px-2.5 py-1 rounded-xl text-xs">
             <input
@@ -1325,8 +2695,12 @@ export const ExperimentsStage: React.FC<ExperimentsStageProps> = ({
           <div className="max-w-md rounded-2xl bg-[#343540] border border-red-400/35 p-4 space-y-3 text-sm">
             <div className="font-semibold text-red-200">Erro no Experiment 05</div>
             <p className="text-xs text-[#dbcbbb]">{errorMsg}</p>
-            <button type="button" onClick={onClose} className={btnClass(false)}>
-              Voltar ao Showroom
+            <button
+              type="button"
+              onClick={onClose ?? (() => setErrorMsg(null))}
+              className={btnClass(false)}
+            >
+              {onClose ? 'Voltar ao Showroom' : 'Fechar aviso'}
             </button>
           </div>
         </div>

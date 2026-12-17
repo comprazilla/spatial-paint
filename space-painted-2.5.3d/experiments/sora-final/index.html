@@ -45,6 +45,10 @@ body{background:#22222c;color:#fff4e6;font:14px system-ui}
 <output id="progress" role="status"></output>
 <p><a href="/src/assets/images/sora_datasheet_3views_1797003051879.jpg" target="_blank" rel="noopener">Corpo ↗</a>　<a href="/src/assets/images/sora_hair_headsheet_3views_1797003054452.jpg" target="_blank" rel="noopener">Cabelo ↗</a></p>
 </details>
+<script>
+window.addEventListener('error',function(e){var s=document.getElementById('status');if(s&&e&&e.message)s.textContent='Erro ao carregar: '+e.message;});
+window.addEventListener('unhandledrejection',function(e){var s=document.getElementById('status');if(s)s.textContent='Erro ao carregar: '+((e&&e.reason&&e.reason.message)||String(e&&e.reason||'desconhecido'));});
+</script>
 <script type="module" src="./viewer.js"></script>
 </body>
 </html>

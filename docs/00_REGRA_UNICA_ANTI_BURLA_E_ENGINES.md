@@ -57,3 +57,17 @@ Para não reescrever código nem gastar tokens à toa, apenas estes recursos tra
 - **Organização na Interface:**
   - A barra rápida mostra apenas **até os 3 últimos personagens gerados por cada engine** para acesso imediato.
   - Todo o restante (personagens anteriores e versões `Legacy ≤ Procedural V2`) fica guardado na **Gaveta Legacy**.
+
+---
+
+## 5. Divisão Oficial de Produção — Experiments (`Gerador V1` vs. `Gerador V2`)
+
+Os dois pipelines da aba **Experiments** trabalham juntos com papéis bem definidos:
+
+| Pipeline | Quando Usar | Como Funciona |
+| :--- | :--- | :--- |
+| **Gerador V1 (`src/experiment/gerador-v1`)** | **Personagens Originais / Protagonistas** | Constrói o personagem com **seu próprio corpo, rosto e proporções exclusivas** diretamente das folhas de referência, sem adaptar nem reaproveitar um corpo pronto. |
+| **Gerador V2 (`src/experiment/gerador-v2`)** | **Personagens Secundários & Roupas/Cabelo 3D Modulares** | Vai direto no fluxo V2 de **malhas poligonais trianguladas por trilhos** (*rail lofting*) para roupas/calçados e **fitas poligonais com física de mola** (*hair ribbons*) para cabelo em 3 camadas — podendo ser usado direto para secundários ou acoplado por cima de um corpo original criado no V1 (como validado na **Elfa Folha 2**). |
+
+- **Foco atual:** priorizar fidelidade visual, encaixe limpo das camadas e movimentação em tempo real no estúdio. **Exportação `.GLB` não é prioridade no momento.**
+

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Oficina mecânica · Space Painted 3D</title>
+<style>
+*{box-sizing:border-box}body{margin:0;display:flex;height:100dvh;background:#f4f3ee;color:#24252a;font:14px system-ui}
+aside{width:272px;padding:30px 22px;background:#faf9f5;border-right:1px solid #dcdbd7;overflow:auto}
+main{position:relative;flex:1;min-width:0;background:radial-gradient(ellipse at center,#fff 16%,#ecebe7)}
+canvas{position:absolute;inset:0;cursor:grab}canvas:active{cursor:grabbing}
+a{color:inherit;text-decoration:none}a,small,label,output{font:12px monospace}
+h1{font-size:27px;letter-spacing:-1px;margin:35px 0 22px}
+nav{display:flex;flex-wrap:wrap;gap:5px;margin:9px 0 22px}
+button{cursor:pointer;border:1px solid #d4d4d1;background:transparent;flex:1 0 44%;border-radius:7px;font:500 13px system-ui;padding:10px 5px;color:inherit}
+button:hover{background:#f1ede3}button.on{color:white;background:#282a30;border-color:#282a30}
+#models button.on{background:#ffbf26;color:#24252a;border-color:#ffbf26}
+input{width:100%;accent-color:#24252a;margin:14px 0}output{display:block;color:#696962}p{font-size:12px;line-height:1.6;color:#696962}
+#save{width:100%;margin-top:24px}#shadow{position:absolute;width:39%;height:2%;top:93%;left:30.5%;background:radial-gradient(ellipse,#34291750,transparent 70%);filter:blur(4px)}
+@media(max-width:720px){body{flex-direction:column-reverse}aside{width:100%;padding:10px 14px;max-height:43vh}h1,p,small{display:none}nav{margin:6px 0}button{flex:1;padding:6px}input{margin:5px 0}#save{width:auto;float:right;margin:0}a,output{font-size:11px}}
+
+main{overflow:hidden}
+h1{margin:12px 0;font-size:22px}aside{padding:18px; width:286px}
+nav{margin:6px 0 13px}button{padding:7px 3px}
+#motion button{flex:1 0 38%}
+#actions button{flex:1}
+input{margin:8px 0}
+#save{margin:12px 0 7px}
+select{width:100%;padding:7px;font:inherit;background:white;border:1px solid #ccc;border-radius:6px;margin:5px 0 10px}
+#links{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
+#links line{stroke:#243347;stroke-width:2.5}
+#links circle{pointer-events:auto;cursor:pointer;fill:white;stroke:#243347;stroke-width:2.5}
+#links circle.active{fill:#05d9c9;stroke-width:3}
+#links circle:hover{fill:#ffbf26}
+#model-controls{border-block:1px solid #ddd;padding:10px 0;margin-bottom:10px}
+#motion button.on{background:#235852}
+#actions button.on{background:#235852}
+#angleValue{float:right}
+button:disabled{opacity:.5;cursor:default}
+@media(max-width:720px){aside{width:100%;padding:10px 14px}#motion button{flex:1 0 18%}#save{margin:0 0 8px}#views button{flex:1 0 26%}}
+</style>
+<aside>
+<a href="../../">← SPACE PAINTED 3D</a>
+<h1>Oficina mecânica</h1>
+<nav id="models"><button data-id="industrial">Industrial</button><button data-id="atlas">Atlas</button></nav>
+<small>ENQUADRAMENTO</small>
+<nav id="views"><button data-view="front">Frente</button><button data-view="side">Perfil</button><button data-view="rear">Costas</button><button data-view="three">¾</button><button data-view="detail">Detalhe</button><button id="spin">Girar</button></nav>
+<div id="model-controls">
+<label>SPACE PAINTED RIG</label>
+<nav id="motion"><button data-mode="rest" class="on">Repouso</button><button data-mode="walk">Marcha</button><button data-mode="inspect">Inspeção</button><button data-mode="manual">Ajustar</button></nav>
+<nav id="actions"><button id="pause" disabled>Pausar</button><button id="mold" aria-pressed="false">Molde</button><button id="soft" aria-pressed="false">Flexível</button></nav>
+<div id="timeline" hidden><label for="phase">CICLO</label><input type="range" id="phase" min="0" max="1000" value="0"></div>
+<div id="editor" hidden>
+<label for="part">ARTICULAÇÃO</label>
+<select id="part"></select>
+<label for="angle">ÂNGULO <b id="angleValue"></b></label>
+<input type="range" id="angle" min="-90" max="90" value="0">
+<nav><button id="storeA">Marcar A</button><button id="storeB">Marcar B</button><button id="blend" disabled>Animar A ↔ B</button></nav>
+</div>
+</div>
+<label for="amount">DENSIDADE · <span>100%</span></label>
+<input type="range" id="amount" min="1" max="100" value="100">
+<button id="save" disabled>Baixar pose PLY ↓</button><output aria-live="polite">Carregando…</output>
+<p>Arraste para girar. Use a roda para aproximar e o botão direito para deslocar. Em Ajustar, selecione uma junta do molde. Marque duas poses para animar a transição. O PLY salva os pontos visíveis.</p>
+</aside>
+<main><svg id="links" style="display:none"></svg><div id="shadow"></div></main>
+<script type="module" src="./viewer.js"></script>
+</html>

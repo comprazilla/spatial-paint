@@ -1,0 +1,26 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Maya · Pintura espacial</title><link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#22222c;color:#fff4e6;font:14px system-ui;overflow:hidden}canvas{display:block;touch-action:none}
+header,nav,aside,footer{position:fixed;z-index:1}header{left:24px;top:22px;pointer-events:none}h1{font:normal 32px Georgia;margin:0 0 7px}
+small{color:#d5b397;text-transform:uppercase;font-size:10px;letter-spacing:2px}
+nav,footer{display:flex;gap:5px;flex-wrap:wrap;align-items:center;justify-content:center;left:50%;transform:translateX(-50%);width:max-content;max-width:97vw}nav{top:20px}footer{bottom:12px;background:#22222cda;padding:6px 11px;border-radius:22px}
+button,aside{background:#343540;color:inherit;border:1px solid #ffffff18;border-radius:16px}
+button{padding:9px 14px;font:inherit;cursor:pointer}button:hover,button.on{background:#f2be96;color:#251e24}
+aside{right:20px;top:90px;width:188px;padding:15px}label{display:block;margin:10px 0}input{accent-color:#efb18d;vertical-align:middle;max-width:100%}
+aside input{width:100%}#amount{width:200px}#read{font-variant-numeric:tabular-nums;min-width:118px}
+p{font-size:12px;line-height:1.5;color:#dbcbbb;margin-bottom:0}
+@media(max-width:900px){header{display:none}button{font-size:12px;padding:7px 9px}aside{width:145px;top:65px;right:6px;padding:8px}aside p{display:none}nav{top:8px}footer{bottom:6px}#amount{width:105px}}
+</style>
+<header><small>Estudo 02 · Pigmento</small><h1>Maya</h1></header>
+<nav><button id="whole" class="on">Corpo</button><button id="face">Rosto</button><button data-a="0">Frente</button><button data-a="40">¾</button><button data-a="90">Perfil</button><button data-a="180">Costas</button><button id="spin">Girar</button></nav>
+<aside><small>Volume 3D</small><label><button id="brush">Spray livre</button></label>
+<div id="tools" hidden><label>Cor<input id="ink" type="color" value="#bf5961"></label>
+<label>Raio<input id="radius" type="range" min="2" max="26" value="8"></label>
+<label>Profundidade<input id="depth" type="range" min="-110" max="120" value="85"></label>
+<button id="undo">Desfazer</button>
+<p>Arraste para depositar tinta. A profundidade posiciona o spray no eixo da câmera.</p></div>
+<p id="hint">Arraste para girar. Use a roda para aproximar. A pintura mantém as cores da folha, sem luz de cena.</p>
+<label><button id="save">Exportar PLY</button></label></aside>
+<footer><button id="grow">Recriar</button><label>Tinta <input id="amount" type="range" min="0" max="1000" value="1000"></label><span id="read"></span><button id="empty">Zerar Maya</button><button id="all">Completa</button></footer>
+<script type="module" src="./viewer.js"></script></html>

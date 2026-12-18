@@ -52,10 +52,8 @@ npm run dev
 - `npm run test:gallery` compila, abre uma prévia local temporária e captura os visualizadores do acervo. Use Chromium em /usr/bin/chromium ou defina CHROMIUM para esse teste.
 - `npm run build` cria a galeria estática em dist. `npm run preview` serve a versão compilada na mesma porta do servidor de desenvolvimento. Use um servidor por vez.
 
-## Antes de publicar
 
-O projeto está marcado como privado no npm. O diretório dist inclui folhas de referência que os visualizadores usam em tempo de execução. A publicação da galeria exporia essas imagens. Revise as permissões de redistribuição de imagens, personagens, fontes e demais recursos, defina a licença do projeto e confira os arquivos de distribuição antes de publicar. A galeria usa caminhos a partir da raiz do domínio.
-
+se voce quiser o rig tradicional > https://huggingface.co/datasets/gbionics/cmu-fbx/viewer/default/train
 ## Pintura mecânica
 
 A [oficina](experiments/mechas/README.md) aplica o método aos robôs Industrial e Atlas. Veja o [painel de 12 vistas](experiments/mechas/painel.jpg) ou abra [a versão portátil](experiments/mechas/oficina.html).

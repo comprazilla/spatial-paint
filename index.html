@@ -1,29 +1,47 @@
 <!doctype html>
 <html lang="pt-BR">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Female Base Studio — V2 2D</title>
-    <meta
-      name="description"
-      content="Estúdio interativo de renderização 2D estilizada com malha estrutural real de 1.650 vértices (Female Base), morphs anatômicos, 5 ações, folha de 6 ângulos e extrator estrutural de arquivos .GLB."
-    />
-    <meta property="og:title" content="Female Base Studio — V2 2D" />
-    <meta
-      property="og:description"
-      content="Estúdio interativo de renderização 2D estilizada com malha estrutural real de 1.650 vértices (Female Base), morphs anatômicos, 5 ações e extrator de .GLB."
-    />
-    <meta property="og:type" content="website" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
-  </body>
-</html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Space Painted · Estúdio 3D</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/experiments/studio/studio.css">
+</head>
+<body>
+<header>
+<strong><svg width="33" height="33" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="5"><ellipse cx="18" cy="18" rx="9" ry="16" transform="rotate(42 18 18)"/><path d="M2 24 Q15 28 34 11" stroke-width="3"/></svg>Space Painted</strong>
+<nav id="tabs"></nav>
+<div class="row"><button id="archive">Acervo</button><button id="capture">Capturar</button></div>
+</header>
+<main>
+<section id="stage">
+<div id="paper"></div>
+<div id="label"><small id="number"></small><h1 id="title"></h1></div>
+<div id="tools"></div>
+<div id="loading" role="status">Preparando a pintura…</div>
+<div id="transport">
+<button id="play"></button>
+<button id="action"></button>
+<input type="range" min="0" max="1000" value="0" id="time" aria-label="Posição da animação">
+<output id="clock"></output>
+<button id="speed" title="Velocidade de reprodução">1×</button>
+</div>
+</section>
+<aside><div id="panel"></div></aside>
+</main>
+<dialog><form method="dialog"><b>Acervo de estudos</b><button>Fechar ×</button></form><div id="collection">
+<article><a href="experiments/maya-identidade/"><span class="cover maya"></span><span class="row">Maya<span>↗</span></span></a>
+<small>01 / Identidade facial</small><nav><a href="experiments/maya-pigment/">Pigmentos</a><a href="experiments/maya-pigment-rig/">Rig</a></nav></article>
+<article><a href="experiments/sora-final/"><span class="cover sora"></span><span class="row">Sora<span>↗</span></span></a>
+<small>02 / Cabelo e vestuário</small><nav><a href="experiments/sora-manequim/">Manequim</a><a href="experiments/sora-final/">Camadas</a></nav></article>
+<article><a href="experiments/masculino/"><span class="cover homem"></span><span class="row">Masculino<span>↗</span></span></a>
+<small>03 / Corpo e visual</small><nav><a href="experiments/masculino/">Duas folhas</a><a href="experiments/masculino/painel.jpg">20 vistas</a></nav></article>
+<article><a href="experiments/luna/"><span class="cover luna"></span><span class="row">Luna<span>↗</span></span></a>
+<small>04 / Rig e expressões</small><nav><a href="experiments/luna-impacto/index.html">Soco 3D</a><a href="experiments/luna-impacto/impacto.mp4">Ver golpe</a><a href="experiments/luna-movimento/index.html">Caminhada 3D</a><a href="experiments/luna-movimento/caminhada.mp4">Vídeo</a><a href="experiments/luna/rosto.jpg">Rosto</a><a href="experiments/luna/extremos.jpg">Mãos e pés</a><a href="experiments/luna-leve/index.html">Luna leve</a><a href="experiments/luna/anatomia.jpg">Anatomia</a><a href="experiments/luna/pecas.jpg">Peças</a><a href="experiments/luna/painel.jpg">20 vistas</a></nav></article>
+<article class="machines"><a href="experiments/mechas/"><img src="experiments/mechas/dupla.jpg" alt="Robô industrial amarelo e Atlas de armadura branca"></a>
+<div><small>05 — 06 / Pintura mecânica</small><h2><a href="experiments/mechas/">Industrial e Atlas ↗</a></h2>
+<p>Mova as articulações, marque duas poses e anime a nuvem de pontos com o Space Painted Rig.</p>
+<nav><a href="experiments/mechas/">Industrial</a><a href="experiments/mechas/#atlas">Atlas</a><a href="experiments/mechas/painel.jpg">12 vistas</a></nav></div></article>
+</div></dialog>
+<script type="module" src="/experiments/studio/app.js"></script>
+</body></html>

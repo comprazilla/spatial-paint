@@ -1,0 +1,1049 @@
+{
+  "altura_m_estimada": 1.68,
+  "guia": [
+    498,
+    896
+  ],
+  "origem": "canto superior esquerdo",
+  "unidade": "px da guia. Para pixels nativos multiplicar por escala_xy.",
+  "mundo": "s=1.68/(piso-coroa), X=(u-249)*s na frente e invertido nas costas, Y=(piso-v)*s, Z=(225-u)*s no perfil esquerdo",
+  "pose": "A baixa, dedos abertos. No perfil o braço recua. Na vista posterior a cabeça gira para a direita.",
+  "diferencas": "Na linha 635, contornos dos joelhos nas frentes diferem até 1 px. Tornozelos nas costas 7 e 14 px mais externos. Barra do short posterior cerca de 7 px abaixo.",
+  "intervalos": "Da esquerda para a direita. Até 420 braço, tronco, braço. Em 479 mão, pernas, mão. Abaixo, pernas. Perfil corpo sem braço e depois braço quando presente.",
+  "vistas": {
+    "Frente": {
+      "arquivo": "luna frente careca",
+      "resolucao": [
+        1600,
+        2880
+      ],
+      "escala_xy": [
+        3.21285140562249,
+        3.2142857142857144
+      ],
+      "piso": 891,
+      "coroa": 34,
+      "origem_coroa": "observada",
+      "m_por_px": 0.0019603267211201867,
+      "corpo": [
+        69,
+        34,
+        427,
+        892
+      ],
+      "cabeca": [
+        199,
+        34,
+        300,
+        168
+      ],
+      "oculto": "calcanhares, nuca, costas, solas",
+      "marcos_observados": {
+        "olhos": [
+          [
+            227,
+            117
+          ],
+          [
+            270,
+            116
+          ]
+        ],
+        "queixo": [
+          [
+            249,
+            168
+          ]
+        ],
+        "pescoco": [
+          [
+            250,
+            181
+          ]
+        ],
+        "claviculas": [
+          [
+            219,
+            195
+          ],
+          [
+            277,
+            195
+          ]
+        ],
+        "ombros": [
+          [
+            181,
+            218
+          ],
+          [
+            319,
+            218
+          ]
+        ],
+        "cotovelos": [
+          [
+            161,
+            330
+          ],
+          [
+            339,
+            330
+          ]
+        ],
+        "punhos": [
+          [
+            119,
+            444
+          ],
+          [
+            378,
+            444
+          ]
+        ],
+        "nos": [
+          [
+            105,
+            479
+          ],
+          [
+            392,
+            479
+          ]
+        ],
+        "torax": [
+          [
+            248,
+            262
+          ]
+        ],
+        "cintura": [
+          [
+            248,
+            336
+          ]
+        ],
+        "pelve": [
+          [
+            249,
+            416
+          ]
+        ],
+        "joelhos": [
+          [
+            198,
+            635
+          ],
+          [
+            301,
+            635
+          ]
+        ],
+        "maleolos": [
+          [
+            187,
+            812
+          ],
+          [
+            311,
+            812
+          ]
+        ],
+        "pontas": [
+          [
+            178,
+            888
+          ],
+          [
+            322,
+            888
+          ]
+        ]
+      },
+      "marcos_estimados": {
+        "calcanhares": [
+          [
+            190,
+            859
+          ],
+          [
+            309,
+            859
+          ]
+        ]
+      },
+      "intervalos": {
+        "215": [
+          [
+            163,
+            188
+          ],
+          [
+            189,
+            310
+          ],
+          [
+            311,
+            338
+          ]
+        ],
+        "260": [
+          [
+            159,
+            183
+          ],
+          [
+            184,
+            312
+          ],
+          [
+            313,
+            341
+          ]
+        ],
+        "336": [
+          [
+            142,
+            176
+          ],
+          [
+            202,
+            294
+          ],
+          [
+            323,
+            357
+          ]
+        ],
+        "366": [
+          [
+            131,
+            167
+          ],
+          [
+            189,
+            308
+          ],
+          [
+            332,
+            367
+          ]
+        ],
+        "420": [
+          [
+            116,
+            140
+          ],
+          [
+            168,
+            330
+          ],
+          [
+            359,
+            382
+          ]
+        ],
+        "479": [
+          [
+            85,
+            120
+          ],
+          [
+            160,
+            242
+          ],
+          [
+            254,
+            338
+          ],
+          [
+            377,
+            408
+          ]
+        ],
+        "635": [
+          [
+            174,
+            220
+          ],
+          [
+            278,
+            324
+          ]
+        ],
+        "812": [
+          [
+            174,
+            202
+          ],
+          [
+            296,
+            326
+          ]
+        ]
+      },
+      "estimativas": "separação braço/tronco em 215 e 260, contorno sob cabelo, dorso em perfil até 366 e articulações internas"
+    },
+    "Frente com cabelo": {
+      "arquivo": "luna frente cabelo.webp",
+      "resolucao": [
+        498,
+        896
+      ],
+      "escala_xy": [
+        1.0,
+        1.0
+      ],
+      "piso": 889,
+      "coroa": 34,
+      "origem_coroa": "estimada",
+      "m_por_px": 0.0019649122807017545,
+      "corpo": [
+        71,
+        7,
+        425,
+        890
+      ],
+      "cabeca": [
+        199,
+        33,
+        300,
+        169
+      ],
+      "oculto": "coroa, orelhas, nuca, costas, solas",
+      "marcos_observados": {
+        "olhos": [
+          [
+            226,
+            118
+          ],
+          [
+            269,
+            117
+          ]
+        ],
+        "queixo": [
+          [
+            248,
+            169
+          ]
+        ],
+        "pescoco": [
+          [
+            250,
+            181
+          ]
+        ],
+        "claviculas": [
+          [
+            219,
+            195
+          ],
+          [
+            277,
+            195
+          ]
+        ],
+        "ombros": [
+          [
+            181,
+            218
+          ],
+          [
+            319,
+            218
+          ]
+        ],
+        "cotovelos": [
+          [
+            161,
+            330
+          ],
+          [
+            337,
+            330
+          ]
+        ],
+        "punhos": [
+          [
+            120,
+            444
+          ],
+          [
+            376,
+            444
+          ]
+        ],
+        "nos": [
+          [
+            105,
+            479
+          ],
+          [
+            392,
+            479
+          ]
+        ],
+        "torax": [
+          [
+            248,
+            262
+          ]
+        ],
+        "cintura": [
+          [
+            248,
+            336
+          ]
+        ],
+        "pelve": [
+          [
+            249,
+            416
+          ]
+        ],
+        "joelhos": [
+          [
+            198,
+            635
+          ],
+          [
+            301,
+            635
+          ]
+        ],
+        "maleolos": [
+          [
+            188,
+            812
+          ],
+          [
+            310,
+            812
+          ]
+        ],
+        "pontas": [
+          [
+            178,
+            886
+          ],
+          [
+            321,
+            886
+          ]
+        ]
+      },
+      "marcos_estimados": {
+        "calcanhares": [
+          [
+            190,
+            859
+          ],
+          [
+            309,
+            859
+          ]
+        ]
+      },
+      "intervalos": {
+        "215": [
+          [
+            163,
+            188
+          ],
+          [
+            189,
+            310
+          ],
+          [
+            311,
+            338
+          ]
+        ],
+        "260": [
+          [
+            159,
+            183
+          ],
+          [
+            184,
+            312
+          ],
+          [
+            313,
+            341
+          ]
+        ],
+        "336": [
+          [
+            142,
+            176
+          ],
+          [
+            202,
+            293
+          ],
+          [
+            322,
+            353
+          ]
+        ],
+        "366": [
+          [
+            132,
+            167
+          ],
+          [
+            189,
+            307
+          ],
+          [
+            330,
+            366
+          ]
+        ],
+        "420": [
+          [
+            117,
+            140
+          ],
+          [
+            168,
+            329
+          ],
+          [
+            357,
+            381
+          ]
+        ],
+        "479": [
+          [
+            86,
+            120
+          ],
+          [
+            160,
+            242
+          ],
+          [
+            254,
+            337
+          ],
+          [
+            376,
+            407
+          ]
+        ],
+        "635": [
+          [
+            175,
+            220
+          ],
+          [
+            278,
+            323
+          ]
+        ],
+        "812": [
+          [
+            173,
+            204
+          ],
+          [
+            295,
+            325
+          ]
+        ]
+      },
+      "estimativas": "separação braço/tronco em 215 e 260, contorno sob cabelo, dorso em perfil até 366 e articulações internas"
+    },
+    "Costas": {
+      "arquivo": "luna costa.webp",
+      "resolucao": [
+        1600,
+        2880
+      ],
+      "escala_xy": [
+        3.21285140562249,
+        3.2142857142857144
+      ],
+      "piso": 886,
+      "coroa": 38,
+      "origem_coroa": "estimada",
+      "m_por_px": 0.001981132075471698,
+      "corpo": [
+        72,
+        12,
+        427,
+        886
+      ],
+      "cabeca": [
+        199,
+        37,
+        303,
+        170
+      ],
+      "oculto": "rosto, braço e ombro esquerdos da imagem sob a cauda, pontas dos pés e solas",
+      "marcos_observados": {
+        "pescoco": [
+          [
+            251,
+            180
+          ]
+        ],
+        "punhos": [
+          [
+            126,
+            445
+          ],
+          [
+            374,
+            445
+          ]
+        ],
+        "nos": [
+          [
+            108,
+            477
+          ],
+          [
+            391,
+            477
+          ]
+        ],
+        "torax": [
+          [
+            248,
+            262
+          ]
+        ],
+        "cintura": [
+          [
+            252,
+            336
+          ]
+        ],
+        "pelve": [
+          [
+            249,
+            420
+          ]
+        ],
+        "joelhos": [
+          [
+            193,
+            635
+          ],
+          [
+            306,
+            635
+          ]
+        ],
+        "maleolos": [
+          [
+            180,
+            812
+          ],
+          [
+            325,
+            812
+          ]
+        ],
+        "calcanhares": [
+          [
+            178,
+            884
+          ],
+          [
+            326,
+            884
+          ]
+        ]
+      },
+      "marcos_estimados": {
+        "claviculas": [
+          [
+            218,
+            193
+          ],
+          [
+            283,
+            193
+          ]
+        ],
+        "ombros": [
+          [
+            179,
+            219
+          ],
+          [
+            318,
+            219
+          ]
+        ],
+        "cotovelos": [
+          [
+            165,
+            337
+          ],
+          [
+            335,
+            337
+          ]
+        ],
+        "pontas": [
+          [
+            151,
+            870
+          ],
+          [
+            353,
+            870
+          ]
+        ]
+      },
+      "intervalos": {
+        "215": [
+          [
+            162,
+            188
+          ],
+          [
+            189,
+            311
+          ],
+          [
+            312,
+            336
+          ]
+        ],
+        "260": [
+          [
+            159,
+            191
+          ],
+          [
+            192,
+            306
+          ],
+          [
+            307,
+            339
+          ]
+        ],
+        "336": [
+          [
+            145,
+            180
+          ],
+          [
+            208,
+            296
+          ],
+          [
+            319,
+            353
+          ]
+        ],
+        "366": [
+          [
+            135,
+            168
+          ],
+          [
+            197,
+            305
+          ],
+          [
+            328,
+            364
+          ]
+        ],
+        "420": [
+          [
+            122,
+            145
+          ],
+          [
+            170,
+            328
+          ],
+          [
+            355,
+            377
+          ]
+        ],
+        "479": [
+          [
+            93,
+            128
+          ],
+          [
+            160,
+            241
+          ],
+          [
+            255,
+            338
+          ],
+          [
+            372,
+            407
+          ]
+        ],
+        "635": [
+          [
+            170,
+            216
+          ],
+          [
+            283,
+            329
+          ]
+        ],
+        "812": [
+          [
+            167,
+            193
+          ],
+          [
+            312,
+            337
+          ]
+        ]
+      },
+      "estimativas": "separação braço/tronco em 215 e 260, contorno sob cabelo, dorso em perfil até 366 e articulações internas"
+    },
+    "Perfil esquerdo": {
+      "arquivo": "luna lateral.webp",
+      "resolucao": [
+        498,
+        896
+      ],
+      "escala_xy": [
+        1.0,
+        1.0
+      ],
+      "piso": 887,
+      "coroa": 36,
+      "origem_coroa": "estimada",
+      "m_por_px": 0.001974148061104583,
+      "corpo": [
+        166,
+        10,
+        444,
+        888
+      ],
+      "cabeca": [
+        180,
+        34,
+        294,
+        165
+      ],
+      "oculto": "olho, braço e perna distantes, dorso sob braço e cabelo, solas",
+      "marcos_observados": {
+        "olhos": [
+          [
+            214,
+            109
+          ]
+        ],
+        "queixo": [
+          [
+            210,
+            163
+          ]
+        ],
+        "pescoco": [
+          [
+            251,
+            173
+          ]
+        ],
+        "ombros": [
+          [
+            274,
+            212
+          ]
+        ],
+        "cotovelos": [
+          [
+            292,
+            330
+          ]
+        ],
+        "punhos": [
+          [
+            322,
+            442
+          ]
+        ],
+        "nos": [
+          [
+            336,
+            476
+          ]
+        ],
+        "torax": [
+          [
+            210,
+            262
+          ]
+        ],
+        "cintura": [
+          [
+            221,
+            336
+          ]
+        ],
+        "pelve": [
+          [
+            236,
+            418
+          ]
+        ],
+        "joelhos": [
+          [
+            245,
+            635
+          ]
+        ],
+        "maleolos": [
+          [
+            261,
+            819
+          ]
+        ],
+        "calcanhares": [
+          [
+            283,
+            878
+          ]
+        ],
+        "pontas": [
+          [
+            170,
+            872
+          ]
+        ]
+      },
+      "marcos_estimados": {
+        "claviculas": [
+          [
+            232,
+            196
+          ]
+        ]
+      },
+      "intervalos": {
+        "215": [
+          [
+            207,
+            270
+          ],
+          [
+            249,
+            296
+          ]
+        ],
+        "260": [
+          [
+            166,
+            270
+          ],
+          [
+            258,
+            298
+          ]
+        ],
+        "336": [
+          [
+            185,
+            253
+          ],
+          [
+            277,
+            311
+          ]
+        ],
+        "366": [
+          [
+            182,
+            256
+          ],
+          [
+            284,
+            319
+          ]
+        ],
+        "420": [
+          [
+            186,
+            294
+          ],
+          [
+            305,
+            328
+          ]
+        ],
+        "479": [
+          [
+            184,
+            281
+          ],
+          [
+            312,
+            354
+          ]
+        ],
+        "635": [
+          [
+            213,
+            272
+          ]
+        ],
+        "812": [
+          [
+            228,
+            277
+          ]
+        ]
+      },
+      "estimativas": "separação braço/tronco em 215 e 260, contorno sob cabelo, dorso em perfil até 366 e articulações internas",
+      "z_frente_fundo_px": {
+        "215": [
+          18,
+          -45
+        ],
+        "260": [
+          59,
+          -45
+        ],
+        "336": [
+          40,
+          -28
+        ],
+        "366": [
+          43,
+          -31
+        ],
+        "420": [
+          39,
+          -69
+        ],
+        "479": [
+          41,
+          -56
+        ],
+        "635": [
+          12,
+          -47
+        ],
+        "812": [
+          -3,
+          -52
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "timestamps": true,
+  "method": "XYZ e regiões de Luna com pesos e poses sintéticos de wasm.mjs. Latência no relógio do navegador do início da codificação até a confirmação da fila. Mediana de 9 execuções após 3 aquecimentos, dados residentes. Leitura de validação fora do tempo. medianMs por lote. medianGpuMs por execução, quando disponível. Sem renderização.",
+  "sourcePoints": 3208454,
+  "attempts": [
+    {
+      "mode": "default",
+      "args": [],
+      "messages": [
+        "Failed to create WebGPU Context Provider"
+      ],
+      "status": "no-adapter"
+    },
+    {
+      "mode": "vulkan",
+      "args": [
+        "--enable-gpu",
+        "--use-angle=vulkan",
+        "--enable-features=Vulkan"
+      ],
+      "messages": [],
+      "status": "ok",
+      "info": {
+        "vendor": "amd",
+        "architecture": "rdna-1",
+        "device": "",
+        "description": "",
+        "isFallbackAdapter": false
+      },
+      "isSoftware": false,
+      "results": [
+        {
+          "n": 100000,
+          "batch": 8,
+          "maxErrorM": 1.7465041723951913e-7,
+          "medianMs": 2.699999999254942,
+          "timesMs": [
+            2.7000000029802322,
+            2.599999997764826,
+            2.600000001490116,
+            2.699999999254942,
+            2.699999999254942,
+            2.600000001490116,
+            2.7000000029802322,
+            2.699999999254942,
+            2.699999999254942
+          ],
+          "gpuTimesMs": [
+            0.032768,
+            0.032768,
+            0.032768,
+            0.024576,
+            0.04096,
+            0.032768,
+            0.032768,
+            0.032768,
+            0.032768
+          ],
+          "medianGpuMs": 0.032768
+        },
+        {
+          "n": 300000,
+          "batch": 8,
+          "maxErrorM": 2.3452898911813236e-7,
+          "medianMs": 2.7000000029802322,
+          "timesMs": [
+            2.599999997764826,
+            2.699999999254942,
+            2.7000000029802322,
+            2.599999997764826,
+            2.800000000745058,
+            2.800000000745058,
+            2.800000000745058,
+            2.5,
+            2.7999999970197678
+          ],
+          "gpuTimesMs": [
+            0.090112,
+            0.090112,
+            0.090112,
+            0.090112,
+            0.106496,
+            0.098304,
+            0.090112,
+            0.090112,
+            0.08192
+          ],
+          "medianGpuMs": 0.090112
+        }
+      ]
+    }
+  ],
+  "chromium": "159.0.8154.107"
+}

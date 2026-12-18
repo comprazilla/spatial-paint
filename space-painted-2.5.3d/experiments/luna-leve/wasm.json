@@ -1,0 +1,39 @@
+{
+  "chromium": "159.0.8154.107",
+  "sourcePoints": 3208454,
+  "method": "CPU, mediana de 9 lotes após 4 aquecimentos. XYZ e região da Luna. Pesos de duas juntas e rotações sintéticos. Sem desenho ou transferência por quadro.",
+  "kernelBytes": 446,
+  "maxErrorM": 2.384185791015625e-7,
+  "results": [
+    {
+      "n": 500,
+      "batch": 1200,
+      "jsMs": 0.02466666666480402,
+      "wasmMs": 0.01033333333209157
+    },
+    {
+      "n": 3000,
+      "batch": 200,
+      "jsMs": 0.14200000001117588,
+      "wasmMs": 0.05800000000745058
+    },
+    {
+      "n": 50000,
+      "batch": 12,
+      "jsMs": 2.3249999998758235,
+      "wasmMs": 0.966666666790843
+    },
+    {
+      "n": 100000,
+      "batch": 6,
+      "jsMs": 4.449999999875824,
+      "wasmMs": 1.7333333330849807
+    },
+    {
+      "n": 300000,
+      "batch": 2,
+      "jsMs": 14,
+      "wasmMs": 5.800000000745058
+    }
+  ]
+}

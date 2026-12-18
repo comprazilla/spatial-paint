@@ -1,0 +1,67 @@
+{
+  "method": "XYZ e regiões de Luna com pesos e poses sintéticos de wasm.mjs. Latência no relógio do navegador do início da codificação até a confirmação da fila. Mediana de 9 execuções após 3 aquecimentos, dados residentes. Leitura de validação fora do tempo. Sem renderização.",
+  "sourcePoints": 3208454,
+  "attempts": [
+    {
+      "mode": "default",
+      "args": [],
+      "messages": [
+        "Failed to create WebGPU Context Provider"
+      ],
+      "status": "no-adapter"
+    },
+    {
+      "mode": "vulkan",
+      "args": [
+        "--enable-gpu",
+        "--use-angle=vulkan",
+        "--enable-features=Vulkan"
+      ],
+      "messages": [],
+      "status": "ok",
+      "info": {
+        "vendor": "amd",
+        "architecture": "rdna-1",
+        "device": "",
+        "description": "",
+        "isFallbackAdapter": false
+      },
+      "isSoftware": false,
+      "results": [
+        {
+          "n": 100000,
+          "maxErrorM": 1.7465041723951913e-7,
+          "medianMs": 0.5,
+          "timesMs": [
+            2.699999999254942,
+            2.7000000029802322,
+            2.599999997764826,
+            0.5,
+            0.4000000022351742,
+            0.29999999701976776,
+            0.5,
+            0.4000000022351742,
+            2.5
+          ]
+        },
+        {
+          "n": 300000,
+          "maxErrorM": 2.3452898911813236e-7,
+          "medianMs": 2.600000001490116,
+          "timesMs": [
+            2.600000001490116,
+            2.599999997764826,
+            2.800000000745058,
+            2.5,
+            2.699999999254942,
+            2.599999997764826,
+            2.600000001490116,
+            2.699999999254942,
+            2.600000001490116
+          ]
+        }
+      ]
+    }
+  ],
+  "chromium": "159.0.8154.107"
+}

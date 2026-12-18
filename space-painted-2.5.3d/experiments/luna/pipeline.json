@@ -1,0 +1,166 @@
+{
+  "id": "luna",
+  "rota": "maya",
+  "folhas": [
+    {
+      "arquivo": "src/assets/images/luna costa.webp",
+      "sha256": "e3cb5a2453ec06e69702f19b7a68a94f208a3a92d11b8fc5d9af0f0419b2e67f",
+      "largura": 1600,
+      "altura": 2880
+    },
+    {
+      "arquivo": "src/assets/images/luna frente cabelo.webp",
+      "sha256": "fa3ccb68b4f188022f975dd0edd6c5abc20f6b32d839ca7e300cc255ecd1d0f7",
+      "largura": 498,
+      "altura": 896
+    },
+    {
+      "arquivo": "src/assets/images/luna frente careca",
+      "sha256": "4609555c43fb4eb8fe9b8010067b7c5c9e24e60d060c8595d99e4974d43d0443",
+      "largura": 1600,
+      "altura": 2880
+    },
+    {
+      "arquivo": "src/assets/images/luna lateral.webp",
+      "sha256": "4b79545ce11e085d7a3e3e9b2689a6227b763fd929f1bccefd2f081d601ad2c8",
+      "largura": 498,
+      "altura": 896
+    }
+  ],
+  "historico": [
+    {
+      "etapa": "referencias",
+      "nota": "Quatro vistas em A baixa. Perfil esquerdo com oclusões e cabeça virada nas costas. Altura estimada de 1,68 m.",
+      "provas": [
+        {
+          "arquivo": "experiments/luna/mapa.jpg",
+          "sha256": "ac17096f94d2da83784e39838221df6a0f4d2223bec8e01e3f58a22745664631"
+        }
+      ]
+    },
+    {
+      "etapa": "marcos",
+      "nota": "Guia 498 × 896. Piso de trabalho arredondado para 890, coroa 34. Registro posterior local na barra e nos tornozelos.",
+      "provas": [
+        {
+          "arquivo": "experiments/luna/marcos.json",
+          "sha256": "0024a75f4ee2f617cea83ddd376f088e60ebc29c1c610b0bd431c7ec18fd2371"
+        }
+      ]
+    },
+    {
+      "etapa": "volume",
+      "nota": "Clavícula, ombro e braço contínuos até a axila. Quatro vistas em relevo.",
+      "provas": [
+        {
+          "arquivo": "experiments/luna/volume.jpg",
+          "sha256": "455b0b52569c4e73230b8de62351450a783d086c36faa352405a558fd040a0cb"
+        }
+      ]
+    },
+    {
+      "etapa": "rosto",
+      "nota": "Orelha recalibrada da Maya, nuca contínua e sorriso em arco. Linha na comissura em perfil extremo.",
+      "provas": [
+        {
+          "arquivo": "experiments/luna/rosto.jpg",
+          "sha256": "a139e3c516bcc0ef7a8540c543ac55c430b3ae9a5ced8daff1704000c2d99101"
+        },
+        {
+          "arquivo": "experiments/luna/revisao/fala-perfil.jpg",
+          "sha256": "91f052bbe8d94965670d2116a998922e499622bcf5a749bac082999503accfac"
+        }
+      ]
+    },
+    {
+      "etapa": "extremos",
+      "nota": "Trilhos da Maya adaptados à Luna. Punhos e tornozelos combinados com os membros. Pés nus estimados.",
+      "provas": [
+        {
+          "arquivo": "experiments/luna/extremos.jpg",
+          "sha256": "a95073774f95a091067e33605daa92523c12b4d68c314cccd5cedad339812c7a"
+        },
+        {
+          "arquivo": "experiments/luna/maya-luna.jpg",
+          "sha256": "120c8d04734712c26715474a6fac198f86bc105d8d59226905e51f7f3be10a04"
+        }
+      ]
+    },
+    {
+      "etapa": "pintura",
+      "nota": "Salto máximo de cor medido na faixa central da nuca caiu de 30 para 1.",
+      "provas": [
+        {
+          "arquivo": "experiments/luna/revisao/contraste.jpg",
+          "sha256": "cd50b2b91955f4a92b4852e940ab6743aae926f54332c673885c6cdcdc75aaa9"
+        },
+        {
+          "arquivo": "experiments/luna/revisao/medidas.json",
+          "sha256": "bc702759f511ca0176cc6bb67882c665909d296c4a5d7b85c57e614b06c0025f"
+        },
+        {
+          "arquivo": "experiments/luna/comparacao.jpg",
+          "sha256": "699c19910372c35f0c1b46710c67e7f6eea30cf5f185c7a69afa790ad1353bd9"
+        }
+      ]
+    },
+    {
+      "etapa": "camadas",
+      "nota": "Máscara do tênis preserva o tornozelo até a parte interna do calçado. Teste de continuidade lateral.",
+      "provas": [
+        {
+          "arquivo": "experiments/luna/pecas.jpg",
+          "sha256": "e304e6544cde04da7d7e96bfdd07f12a721a34f66a5e3ab4fb5c09a8d1aa365d"
+        },
+        {
+          "arquivo": "experiments/luna/camadas.jpg",
+          "sha256": "bec65799b79f4835224bf78d45d36d5787abd0b510f5dfc9743919c80d437981"
+        },
+        {
+          "arquivo": "experiments/luna/encaixe-tenis.jpg",
+          "sha256": "8329d9b6c8dfe4ec1fe4e2968cb1a9ca9115c994dae91ae9f42e4998269fe5a4"
+        }
+      ]
+    },
+    {
+      "etapa": "movimento",
+      "nota": "Encaixe verificado em marcha nos dois lados, com e sem calçados em repouso.",
+      "provas": [
+        {
+          "arquivo": "experiments/luna/movimento.jpg",
+          "sha256": "c95868da096b95c0d950ae0ebca363dfee610a7a3ef4222274916ae618a8e31e"
+        },
+        {
+          "arquivo": "experiments/luna/teste.json",
+          "sha256": "3613112add2f549cc4211852ed5a5f864b0fd9ca6f673afb3c55614c204c7608"
+        },
+        {
+          "arquivo": "experiments/luna/anatomia.jpg",
+          "sha256": "32bc4ffb3b5cd3a74697712f35c908bfd29ae5d14adc1deb036b305ba4d786f6"
+        }
+      ]
+    },
+    {
+      "etapa": "entrega",
+      "nota": "Correção conferida no HTML offline e servidor 5195.",
+      "provas": [
+        {
+          "arquivo": "experiments/luna/painel.jpg",
+          "sha256": "44e915a71925e8047a059ed5d9b0b310d3e51c7a5cf38db35350e811ff2e8147"
+        },
+        {
+          "arquivo": "experiments/luna/index.html",
+          "sha256": "369d36c25483230664abb07844418a4890f728bb5f981b58aaa657ae536535ff"
+        },
+        {
+          "arquivo": "experiments/luna/depositos.json",
+          "sha256": "b90be86c7b7166b1cebce9dcbda25378bc68c9abebc92f2f395c0cad0dec6037"
+        },
+        {
+          "arquivo": "experiments/luna/README.md",
+          "sha256": "bd2db471db2db01aa8e7d279c00eab984186768864be914533f6ddf00deff0b7"
+        }
+      ]
+    }
+  ]
+}

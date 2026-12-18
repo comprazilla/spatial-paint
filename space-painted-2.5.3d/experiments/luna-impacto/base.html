@@ -1,0 +1,23 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Luna · Impacto</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#382a2d;background:radial-gradient(ellipse at 60% 45%,#fffefa,#ece6dc);font:14px system-ui}
+aside{position:absolute;width:290px;padding:26px;inset:0 auto 0 0;background:#fffcf7;overflow:auto}main{position:absolute;inset:0 0 0 290px}canvas{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+h1{font:42px Georgia;margin:8px 0}small{color:#943c42;font-size:11px;font-weight:750;letter-spacing:1.8px}
+p{color:#796765;line-height:1.5;font-size:13px}label{display:block;margin:19px 0 7px}output{float:right;font-variant-numeric:tabular-nums;color:#943c42}
+input{width:100%;accent-color:#943c42;margin:0}button{font:inherit;color:inherit;cursor:pointer;border:0;border-radius:7px;padding:10px;background:#efe8df}
+nav{display:flex;gap:6px;margin:12px 0}button:hover,#play{background:#6e2833;color:white}#play{width:100%}hr{margin:24px 0;border:none;border-top:1px solid #e5dad0}
+@media(max-width:720px){main{inset:0 0 48%}aside{inset:52% 0 0;width:100%;padding:16px}h1{font-size:28px}}
+.qa aside{display:none}.qa main{inset:0}
+</style>
+<main></main><aside><small>PINTURA ESPACIAL　/　05</small><h1>Luna · Impacto</h1>
+<p>Um golpe em ciclo contínuo. Arraste para girar e use a roda para aproximar.</p>
+<button id="play">Pausar</button>
+<label for="phase">Fase do golpe <output id="pct"></output></label><input id="phase" type="range" max="1000" value="0">
+<nav><button id="hit">Impacto</button><button id="wave">Reação</button><button id="rest">Guarda</button></nav>
+<hr>
+<label for="speed">Ritmo <output id="rate"></output></label><input id="speed" type="range" min="10" max="100" value="60">
+<label for="force">Compressão alvo <output id="mm"></output></label><input id="force" type="range" max="65" value="55">
+<label for="delay">Atraso da tinta <output id="lag"></output></label><input id="delay" type="range" max="100" value="85">
+<hr><small>CÂMERA</small><nav><button id="wide">Geral</button><button id="side">Perfil</button><button id="closeup">Punho</button></nav>
+<p>Prévia a 30 fps · WebGL 2<br>Movimento procedural sem keyframes.</p>
+<select id="solo" hidden><option>Corpo</option></select></aside>

@@ -12,7 +12,8 @@
     "preview": "vite preview --host 127.0.0.1 --port 5194 --strictPort",
     "test:gallery": "npm run build && node scripts/test-gallery.mjs",
     "test:mechas": "npm run build && node scripts/test-mechas.mjs",
-    "test:rig": "node scripts/test-rig-data.mjs && node scripts/mechas-offline.mjs && node scripts/test-point-rig.mjs"
+    "test:rig": "node scripts/test-rig-data.mjs && node scripts/mechas-offline.mjs && node scripts/test-point-rig.mjs",
+    "test:studio": "node scripts/test-studio.mjs"
   },
   "dependencies": {
     "three": "0.187.0"

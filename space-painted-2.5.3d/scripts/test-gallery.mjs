@@ -19,7 +19,8 @@ try {
   await page.goto(url)
   await page.screenshot({path:join(dir,'home.jpg')})
   const links=await page.locator('a').evaluateAll(as=>[...new Set(as.map(a=>a.href).filter(x=>x.endsWith('/')))])
-  assert.equal(links.length,7)
+  assert.equal(links.length,8)
+  assert(links.includes(url+'experiments/luna/'))
   for (const link of links) {
     await page.goto(link,{waitUntil:'networkidle'})
     await page.locator('canvas:visible').first().waitFor()

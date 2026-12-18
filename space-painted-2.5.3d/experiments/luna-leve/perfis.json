@@ -1,0 +1,22 @@
+{
+  "eco": {
+    "total": 92964,
+    "bytes": 1640927,
+    "step": 3.8
+  },
+  "medio": {
+    "total": 208727,
+    "bytes": 2857643,
+    "step": 2.5
+  },
+  "alto": {
+    "total": 407707,
+    "bytes": 4844927,
+    "step": 1.75
+  },
+  "detalhe": {
+    "total": 312896,
+    "bytes": 3846479,
+    "step": 2.75
+  }
+}

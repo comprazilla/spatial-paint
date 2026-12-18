@@ -1,0 +1,153 @@
+{
+    "ok": true,
+    "pass": true,
+    "errors": [],
+    "warnings": [
+        "Saco | suspens\u00e3o: no UV map",
+        "Corpo: no UV map",
+        "Rosto: no UV map",
+        "Cabelo: no UV map",
+        "Cauda: no UV map",
+        "hidden back-to-back faces: Corpo (35 pairs) - delete to save tris",
+        "hidden back-to-back faces: Rosto<->Cabelo (2 pairs) - delete to save tris"
+    ],
+    "ground_z": -0.0,
+    "zfighting": [],
+    "floating": [],
+    "back_to_back": [
+        {
+            "where": "Corpo",
+            "tri_pairs": 35
+        },
+        {
+            "where": "Rosto<->Cabelo",
+            "tri_pairs": 2
+        }
+    ],
+    "enclosed": [],
+    "objects": {
+        "Saco | suspens\u00e3o": {
+            "verts": 21426,
+            "faces": 21576,
+            "tris": 42832,
+            "ngons": 0,
+            "boundary_edges": 0,
+            "nonmanifold_edges": 0,
+            "wire_edges": 0,
+            "loose_verts": 0,
+            "degenerate_faces": 0,
+            "zero_length_edges": 0,
+            "inconsistent_normals_edges": 0,
+            "duplicate_verts": 0,
+            "islands": 5,
+            "inside_out_islands": 0,
+            "scale": [
+                1.0,
+                1.0,
+                1.0
+            ],
+            "materials": 1,
+            "uv_maps": 0
+        },
+        "Corpo": {
+            "verts": 67916,
+            "faces": 135828,
+            "tris": 135828,
+            "ngons": 0,
+            "boundary_edges": 0,
+            "nonmanifold_edges": 0,
+            "wire_edges": 0,
+            "loose_verts": 0,
+            "degenerate_faces": 0,
+            "zero_length_edges": 0,
+            "inconsistent_normals_edges": 0,
+            "duplicate_verts": 0,
+            "islands": 1,
+            "inside_out_islands": 0,
+            "scale": [
+                1.0,
+                1.0,
+                1.0
+            ],
+            "materials": 1,
+            "unweighted_verts": 0,
+            "verts_over_4_influences": 0,
+            "uv_maps": 0
+        },
+        "Rosto": {
+            "verts": 31398,
+            "faces": 62792,
+            "tris": 62792,
+            "ngons": 0,
+            "boundary_edges": 0,
+            "nonmanifold_edges": 0,
+            "wire_edges": 0,
+            "loose_verts": 0,
+            "degenerate_faces": 0,
+            "zero_length_edges": 0,
+            "inconsistent_normals_edges": 0,
+            "duplicate_verts": 0,
+            "islands": 1,
+            "inside_out_islands": 0,
+            "scale": [
+                1.0,
+                1.0,
+                1.0
+            ],
+            "materials": 1,
+            "unweighted_verts": 0,
+            "verts_over_4_influences": 0,
+            "uv_maps": 0
+        },
+        "Cabelo": {
+            "verts": 28919,
+            "faces": 57834,
+            "tris": 57834,
+            "ngons": 0,
+            "boundary_edges": 0,
+            "nonmanifold_edges": 0,
+            "wire_edges": 0,
+            "loose_verts": 0,
+            "degenerate_faces": 0,
+            "zero_length_edges": 0,
+            "inconsistent_normals_edges": 0,
+            "duplicate_verts": 0,
+            "islands": 1,
+            "inside_out_islands": 0,
+            "scale": [
+                1.0,
+                1.0,
+                1.0
+            ],
+            "materials": 1,
+            "unweighted_verts": 0,
+            "verts_over_4_influences": 0,
+            "uv_maps": 0
+        },
+        "Cauda": {
+            "verts": 24912,
+            "faces": 49832,
+            "tris": 49832,
+            "ngons": 0,
+            "boundary_edges": 0,
+            "nonmanifold_edges": 0,
+            "wire_edges": 0,
+            "loose_verts": 0,
+            "degenerate_faces": 0,
+            "zero_length_edges": 0,
+            "inconsistent_normals_edges": 0,
+            "duplicate_verts": 0,
+            "islands": 1,
+            "inside_out_islands": 0,
+            "scale": [
+                1.0,
+                1.0,
+                1.0
+            ],
+            "materials": 1,
+            "unweighted_verts": 0,
+            "verts_over_4_influences": 0,
+            "uv_maps": 0
+        }
+    }
+}

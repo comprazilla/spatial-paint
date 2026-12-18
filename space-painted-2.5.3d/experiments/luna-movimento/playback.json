@@ -1,0 +1,30 @@
+[
+  {
+    "limit": true,
+    "frames": 90,
+    "seconds": 3.000400000002235,
+    "fps": 29.996000533239886,
+    "cpuMsPerSecond": 289.9613384879856
+  },
+  {
+    "limit": false,
+    "frames": 180,
+    "seconds": 3.00029999999702,
+    "fps": 59.994000599999595,
+    "cpuMsPerSecond": 523.2810052333299
+  },
+  {
+    "limit": false,
+    "frames": 181,
+    "seconds": 3.0015,
+    "fps": 60.3031817424621,
+    "cpuMsPerSecond": 543.0618024321175
+  },
+  {
+    "limit": true,
+    "frames": 90,
+    "seconds": 3.000599999997765,
+    "fps": 29.994001199782392,
+    "cpuMsPerSecond": 286.60934479792104
+  }
+]

@@ -1,0 +1,22 @@
+{
+  "anterior": {
+    "maior_salto_rgb_nuca": 30.0,
+    "linha_labios_px": [
+      88.0,
+      93.0,
+      95.0,
+      93.0,
+      90.0
+    ]
+  },
+  "atual": {
+    "maior_salto_rgb_nuca": 1.0,
+    "linha_labios_px": [
+      89.0,
+      91.5,
+      91.0,
+      93.0,
+      90.0
+    ]
+  }
+}

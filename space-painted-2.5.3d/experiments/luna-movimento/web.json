@@ -1,0 +1,25 @@
+{
+  "count": 302119,
+  "length": 32,
+  "gpu": "ANGLE (AMD, AMD Radeon RX 5500 XT (radeonsi navi14 ACO), OpenGL ES 3.2)",
+  "width": 640,
+  "height": 640,
+  "joints_ms": {
+    "n": 32,
+    "median": 0.2099999999627471,
+    "p95": 0.225
+  },
+  "draw_ms": {
+    "n": 96,
+    "median": 3.100000001490116,
+    "p95": 5.300000000745058
+  },
+  "cpu_ms": {
+    "n": 32,
+    "median": 12.399999998509884,
+    "p95": 18.200000002980232
+  },
+  "blank_rss_MiB": 791,
+  "loaded_rss_MiB": 963,
+  "draw_png_median_ms": 15.800000000745058
+}

@@ -153,12 +153,4 @@ orbit.addEventListener('change',render)
 orbit.addEventListener('start',()=>spin(false))
 new ResizeObserver(resize).observe(stage)
 resize()
-const initialModel = () =>
- location.hash === '#atlas' || new URLSearchParams(location.search).get('model') === 'atlas'
-  ? 'atlas'
-  : 'industrial'
-window.addEventListener('hashchange', () => {
- const next = initialModel()
- if (next !== id) load(next)
-})
-load(initialModel())
+load(location.hash==='#atlas'?'atlas':'industrial')

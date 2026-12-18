@@ -7,3 +7,7 @@ __pycache__/
 .personagem.*
 .sora-v1.*
 *.log
+
+# grandes/externos
+src/Bandai-Namco-Research-Motiondataset-master/
+*.blend1

@@ -1,0 +1,43 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Luna leve · Testes de navegador</title>
+<style>
+*{box-sizing:border-box}body{background:#f4f1eb;color:#282831;font:16px/1.5 system-ui;margin:0}main{margin:auto;width:min(1090px,92%);padding:30px 0 64px}a{color:inherit;text-underline-offset:4px}header,.tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header{justify-content:space-between;font:13px monospace;letter-spacing:1px}h1{font:clamp(46px,7vw,82px)/1 Georgia;letter-spacing:-.04em;margin:54px 0 14px}p{max-width:740px;color:#56545c}button,.open{font:inherit;background:#e7e2da;border:0;border-radius:9px;padding:9px 15px;cursor:pointer}button[aria-pressed=true],.open{background:#2d2733;color:white}.open{background:#914425;text-decoration:none;margin-left:auto}.pair{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}figure{margin:0;background:#eae4dc;position:relative;border-radius:12px;overflow:hidden}img{display:block;width:100%;height:min(54vw,490px);object-fit:contain;background:#f3f1ec}figcaption{position:absolute;bottom:10px;left:10px;background:#fffc;padding:5px 12px;border-radius:5px;font-weight:600}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums}td,th{padding:12px 10px;border-bottom:1px solid #c9c1b8;text-align:right}td:first-child,th:first-child{text-align:left}tr.hit{background:#e7dbcc}h2{font:32px Georgia;margin:34px 0 12px}small{display:block;color:#625e59;margin-top:15px;max-width:850px}@media(max-width:620px){button,.open{font-size:14px;padding:8px}.open{margin:0}figcaption{font-size:12px}img{height:66vw}}
+</style>
+<main><header><a href="../../">← SPACE PAINTED 3D</a><span>LABORATÓRIO / WEBGL 2</span></header>
+<h1>Luna leve</h1><p>Compare a mesma pose com menos pontos de tinta. Abra uma versão e use <b>Testar FPS</b> para medir a marcha no seu aparelho.</p>
+<div class="tools" id="profiles"></div>
+<div class="pair"><figure><img id="left" alt="Luna em densidade reduzida"><figcaption id="caption"></figcaption></figure><figure><img id="right" alt="Luna em densidade original"><figcaption>Original</figcaption></figure></div>
+<div class="tools" id="angles"></div>
+<h2>Marcha em 1280 × 720</h2>
+<p>RX 5500 XT · Chromium 159 · 48 quadros medidos por versão</p>
+<div class="scroll"><table><thead><tr><th>Perfil</th><th>Pontos na tela</th><th>HTML</th><th>Primeiro quadro</th><th>Tempo mediano</th><th>FPS</th></tr></thead><tbody id="rows"></tbody></table></div>
+<small>O primeiro quadro inclui abertura do arquivo local e preparação da cena. O tempo mediano mede desenho e espera pela GPU, incluindo a leitura de um pixel. A cadência do navegador limita o teste a cerca de 60 FPS. O botão local mede a cadência sem leitura de pixels e usa o tamanho atual da janela.</small>
+<p>O perfil Detalhe concentra pontos no rosto, na franja e nos dedos. O Econômico serve melhor para planos abertos. Os resultados acima são da GPU de desktop testada. O desempenho em notebook dependerá do aparelho.</p>
+<a href="webgl.json">Dados do ensaio</a> · <a href="../luna/">Luna original</a>
+</main>
+<script>
+const $=s=>document.getElementById(s),labels={eco:'Econômico',medio:'Médio',detalhe:'Detalhe',alto:'Alto',original:'Original'}
+let profile='detalhe',view='rosto'
+function group(id,items,apply){
+ for(const [key,title] of Object.entries(items)){
+  const b=document.createElement('button');b.textContent=title;b.dataset.key=key;b.onclick=()=>{apply(key);update()};$(id).append(b)
+ }
+}
+group('profiles',Object.fromEntries(Object.entries(labels).slice(0,4)),v=>profile=v)
+group('angles',{corpo:'Corpo',rosto:'Rosto',mao:'Mão'},v=>view=v)
+const openLink=document.createElement('a');openLink.className='open';$('profiles').append(openLink)
+function update(){
+ for(const b of document.querySelectorAll('button'))b.setAttribute('aria-pressed',[profile,view].includes(b.dataset.key))
+ $('left').src=profile+'-'+view+'.png';$('right').src='original-'+view+'.png';$('caption').textContent=labels[profile]
+ openLink.href=profile+'.html';openLink.textContent='Abrir '+labels[profile]+' ↗'
+ for(const row of $('rows').children)row.classList.toggle('hit',row.id===profile)
+}
+update()
+fetch('webgl.json').then(r=>r.json()).then(({perfis})=>{
+ for(const [key,title] of Object.entries(labels)){
+  const v=perfis[key],row=$('rows').insertRow();row.id=key
+  for(const val of [title,v.drawn.toLocaleString('pt-BR'),(v.bytes/1e6).toFixed(2)+' MB',Math.round(v.loadMs)+' ms',v.workMedian+' ms',v.fps.toFixed(1)])row.insertCell().textContent=val
+ }
+ update()
+}).catch(()=>$('rows').innerHTML='<tr><td colspan="6">Abra a galeria pelo servidor local para ler a tabela.</td></tr>')
+</script></html>

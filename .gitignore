@@ -1,8 +1,13 @@
 node_modules/
-build/
 dist/
-coverage/
-.DS_Store
-*.log
+.venv*/
+__pycache__/
+*.py[cod]
 .env*
-!.env.example
+.personagem.*
+.sora-v1.*
+*.log
+
+# grandes/externos
+src/Bandai-Namco-Research-Motiondataset-master/
+*.blend1

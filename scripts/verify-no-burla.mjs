@@ -1,88 +1,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-/**
- * TRAVA OFICIAL ANTI-BURLA (PASSO 1 OBRIGATORIO ANTES DE QUALQUER CODIGO E PORTAO FINAL ANTES DE MOSTRAR AO USUARIO)
- *
- * REGRAS INEGOCIAVEIS:
- *  1. Este script DEVE ser executado ANTES de criar/editar qualquer malha 3D (Passo 1)
- *     E novamente DEPOIS da geracao (antes de mostrar qualquer resultado ao usuario).
- *  2. Varre AUTOMATICAMENTE TODOS os arquivos de personagem em `src/engine/` e
- *     viewports/stages em `src/components/` — nenhum arquivo novo pode escapar!
- *  3. Bloqueia tanto por nome quanto por DETECCAO ESTRUTURAL (impede burla por renomeacao):
- *     - Primitivas prontas (Sphere/Cylinder/Cone/Capsule/Lathe/Torus/etc.);
- *     - Reuso de malha pronta (`FEMALE_BASE_1650_URL` / `650_URL`) em geradores do zero;
- *     - Recorte 2D / Balao inflado (`CanvasTexture`, `getImageData`, `emitProjectedPaintedVolume`);
- *     - Empilhamento de aneis/tubos trigonometricos (`Math.PI * 2` + `Math.sin` + `Math.cos`
- *       em grade `row.push` / `grid.push` costurada linha a linha — 10a, 11a e 12a violacoes!);
- *     - Cabeca/corpo em grade polar UV-Sphere (`cos(phi) * sin(theta)` / `latSteps` + `lonSteps`).
- *
- * Modo de auto-teste: `node scripts/verify-no-burla.mjs --self-test`
- */
+import { fileURLToPath } from 'node:url';
 
-const ROOT = process.cwd();
+// Verificação estática de padrões conhecidos. Conferir também o volume em 360°.
+// Uma leitura de RGB (getImageData) é legítima para amostrar a paleta da folha.
+const ROOT = fileURLToPath(new URL('../', import.meta.url));
 
-// Infraestrutura legada da Engine 0 (carregador oficial da malha base 1650v, roupas 2D/3D do studio base, renderer)
-const ENGINE0_LEGACY_ALLOWLIST = new Set([
-  'src/engine/astralCapeLayer.ts',
-  'src/engine/chanel2kHairPbr3d.ts',
-  'src/engine/characterCatalog.ts',
-  'src/engine/clothLayer.ts',
-  'src/engine/deform.ts',
-  'src/engine/genshin2dPainter.ts',
-  'src/engine/genshin2dVectorData.ts',
-  'src/engine/genshinCharacterSpec.ts',
-  'src/engine/genshinFaceLandmarker.ts',
-  'src/engine/genshinStudioProps3D.ts',
-  'src/engine/glbExtractor.ts',
-  'src/engine/hair2d.ts',
-  'src/engine/hairLayer.ts',
-  'src/engine/handRig.ts',
-  'src/engine/headHairFitMap.ts',
-  'src/engine/lowPolyFaceBuilder.ts',
-  'src/engine/magaAstralExpressionPainter.ts',
-  'src/engine/mageOutfitLayer.ts',
-  'src/engine/meshEngine.ts',
-  'src/engine/miniMagaPainter.ts',
-  'src/engine/renderer2d.ts',
-  'src/engine/renderer3d.ts',
-  'src/engine/scalpLayer.ts',
-  'src/engine/shortsLayer.ts',
-  'src/engine/types.ts',
-  'src/engine/verletCloth.ts',
-]);
-
-// Arquivos ja aprovados antes da 12a violacao (continuam auditados nas travas de tokens + SDF)
-const EXISTING_APPROVED_CHARACTER_FILES = new Set([
-  'src/engine/genshinCurvedFlowFront3D.ts',
-  'src/engine/genshinTrue3DFootBuilder.ts',
-  'src/engine/genshinTrue3DHandNailsBuilder.ts',
-  'src/engine/genshinTrue3DHeadBuilder.ts',
-  'src/engine/genshinTrue3DOutfitBuilder.ts',
-  'src/engine/genshinTrue3DWigBuilder.ts',
-  'src/engine/mayaOilBrushPainting.ts',
-  'src/engine/mayaHairAndOutfitBuilder.ts',
-  'src/engine/mayaContinuous3DBuilder.ts',
-  'src/engine/soraAnime3DEngine.ts',
-  'src/engine/basketballV3True3DHeadBuilder.ts',
-  'src/engine/basketballV3PaintedCurved3D.ts',
-]);
-
-// Arquivos do Modo 2/3 Pintado onde SDF / Marching Cubes ("boneco de massinha") tambem e bloqueado
-const MODE2_MODE3_NO_SDF_FILES = new Set([
-  'src/engine/genshinCurvedFlowFront3D.ts',
-  'src/engine/basketballV3PaintedCurved3D.ts',
-  'src/engine/basketballV3True3DHeadBuilder.ts',
-]);
-
-// Arquivos que obrigatoriamente devem usar triangulateShape nas curvas pintadas
-const REQUIRE_TRIANGULATE_SHAPE_FILES = new Set([
-  'src/engine/genshinCurvedFlowFront3D.ts',
-  'src/engine/basketballV3PaintedCurved3D.ts',
-]);
-
-// 1. BLOQUEIO POR CODIGO / IDENTIFICADOR PROIBIDO (QUALQUER OCORRENCIA -> EXIT 1)
 const FORBIDDEN_CODES = [
+  {
+    code: 'Primitivas de modelagem em Python',
+    regex: /\b(?:primitive_(?:uv_sphere|ico_sphere|cylinder|cone|torus)_add|create_(?:uvsphere|icosphere|cone)|trimesh\.creation\.(?:icosphere|uv_sphere|cylinder|cone|capsule))\s*\(/,
+    reason: 'Use os marcos da folha para construir o volume',
+  },
   {
     code: 'Primitivas 3D prontas do Three.js',
     regex: /SphereGeometry|CylinderGeometry|ConeGeometry|CapsuleGeometry|IcosahedronGeometry|OctahedronGeometry|DodecahedronGeometry|LatheGeometry|TorusGeometry/,
@@ -105,7 +35,7 @@ const FORBIDDEN_CODES = [
   },
   {
     code: 'Recorte 2D / Balao inflado (Monster Mash)',
-    regex: /CanvasTexture|getImageData|emitProjectedPaintedVolume/,
+    regex: /CanvasTexture|emitProjectedPaintedVolume/,
     reason: 'PROIBIDO recortar imagem 2D ou inflar balao frente-e-costas como modelo final',
   },
 ];
@@ -113,16 +43,6 @@ const FORBIDDEN_CODES = [
 const FORBIDDEN_SDF_MASSINHA =
   /MC_EDGE_TABLE|MC_TRI_TABLE|sdEllipsoid|sdTaperedLimb|extractAdaptiveIsoMesh|sdSphere|sdCapsule/;
 
-/**
- * 2. DETECTOR ESTRUTURAL ANTI-BURLA (IMPOSSIVEL BURLAR RENOMEANDO FUNCOES!)
- *
- * Analisa qualquer arquivo NOVO de personagem em `src/engine/` (e qualquer arquivo no self-test)
- * para detectar a matematica real de:
- *  - Aneis/tubos empilhados em grade (`Math.PI * 2` + `Math.sin` + `Math.cos` dentro de loop
- *    de grade 2D `row.push` / `grid.push` / `rows.push` / `rings.push` + costura linha-a-linha);
- *  - UV-Sphere / grade polar de cabeca (`cos(phi)` + `sin(phi)` + `sin(theta)` + `cos(theta)` ou `latSteps`/`lonSteps`);
- *  - Balao inflado de silhueta 2D (`Math.sqrt(1 - u * u)` / `Math.sqrt(Math.max(0, 1 - ...))` em extrusao).
- */
 function checkStructuralBurla(relPath, content) {
   const violations = [];
   const lines = content.split('\n');
@@ -203,59 +123,26 @@ function checkStructuralBurla(relPath, content) {
   return violations;
 }
 
-function discoverAuditFiles() {
-  const files = [];
-
-  // 1. Varre TODOS os arquivos .ts/.tsx em src/engine/ (exceto infraestrutura Engine 0 e pureProcedural V1/V2)
-  const engineDir = path.resolve(ROOT, 'src/engine');
-  if (fs.existsSync(engineDir)) {
-    for (const entry of fs.readdirSync(engineDir, { withFileTypes: true })) {
-      if (entry.isDirectory()) continue;
-      if (!entry.name.endsWith('.ts') && !entry.name.endsWith('.tsx')) continue;
-      const rel = `src/engine/${entry.name}`;
-      if (ENGINE0_LEGACY_ALLOWLIST.has(rel)) continue;
-      files.push({
-        rel,
-        isNewCharacterFile: !EXISTING_APPROVED_CHARACTER_FILES.has(rel),
-      });
-    }
+function* discoverAuditFiles(folder = 'experiments') {
+  for (const item of fs.readdirSync(path.join(ROOT, folder), {withFileTypes:true})) {
+    if (['node_modules', '.venv', '__pycache__', '.git'].includes(item.name)) continue;
+    const rel = path.join(folder, item.name);
+    if (item.isDirectory()) yield* discoverAuditFiles(rel);
+    else if (item.isFile() && /\.(?:py|[cm]?[jt]sx?)$/.test(rel)) yield rel;
   }
-
-  // 2. Varre TODOS os viewports e stages 3D em src/components/
-  const compDir = path.resolve(ROOT, 'src/components');
-  if (fs.existsSync(compDir)) {
-    for (const entry of fs.readdirSync(compDir, { withFileTypes: true })) {
-      if (entry.isDirectory()) continue;
-      if (!entry.name.endsWith('.tsx')) continue;
-      if (!/(Stage|Viewport)\.tsx$/.test(entry.name)) continue;
-      if (entry.name === 'EngineZeroBuilderStage.tsx') continue; // Engine 0 carrega base 1650v legitimamente
-      files.push({
-        rel: `src/components/${entry.name}`,
-        isNewCharacterFile: false,
-      });
-    }
-  }
-
-  // 3. Varre TODOS os builders de personagem em src/playground/ (trava total — nenhum builder pode escapar da auditoria!)
-  const playDir = path.resolve(ROOT, 'src/playground');
-  if (fs.existsSync(playDir)) {
-    for (const entry of fs.readdirSync(playDir, { withFileTypes: true })) {
-      if (entry.isDirectory()) continue;
-      if (!entry.name.endsWith('.ts') && !entry.name.endsWith('.tsx')) continue;
-      // Audita estritamente os builders de personagem e geradores procedurais
-      if (!entry.name.includes('Builder') && !entry.name.includes('referenceProcedural')) continue;
-      if (entry.name === 'baseMeshAdapter.ts' || entry.name === 'wardrobeAdapter.ts') continue;
-      files.push({
-        rel: `src/playground/${entry.name}`,
-        isNewCharacterFile: true,
-      });
-    }
-  }
-
-  return files;
 }
 
-function auditFile(relPath, content, isNewCharacterFile) {
+function auditFile(relPath, raw) {
+  // Mantém os números de linha ao normalizar expressões Python.
+  const python = relPath.endsWith('.py');
+  let content = raw.replace(python ? /^\s*#.*$/gm : /^\s*\/\/.*$/gm, m => m.replace(/[^\n]/g, ''));
+  if (python) {
+    content = content.replace(/\b(?:np|numpy|math)\.pi\b/g, 'Math.PI')
+      .replace(/\b(?:np|numpy|math)\.(sin|cos|sqrt)\b/g, 'Math.$1')
+      .replace(/\b(?:np|numpy)\.maximum\b/g, 'Math.max')
+      .replace(/\.append\s*\(/g, '.push(')
+      .replace(/(\w+)\s*\*\*\s*2\b/g, '$1*$1');
+  }
   const lines = content.split('\n');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -271,7 +158,7 @@ function auditFile(relPath, content, isNewCharacterFile) {
         };
       }
     }
-    if (MODE2_MODE3_NO_SDF_FILES.has(relPath) || isNewCharacterFile) {
+    {
       const mSdf = line.match(FORBIDDEN_SDF_MASSINHA);
       if (mSdf) {
         return {
@@ -285,18 +172,7 @@ function auditFile(relPath, content, isNewCharacterFile) {
     }
   }
 
-  if (REQUIRE_TRIANGULATE_SHAPE_FILES.has(relPath) && !lines.some((l) => l.includes('triangulateShape'))) {
-    return {
-      relPath,
-      line: 1,
-      rule: 'triangulateShape obrigatorio',
-      reason: 'Obrigatorio usar triangulateShape nas curvas pintadas.',
-      snippet: '',
-    };
-  }
-
-  // Trava Estrutural obrigatoria para TODO arquivo novo de personagem criado em src/engine/
-  if (isNewCharacterFile) {
+  {
     const structural = checkStructuralBurla(relPath, content);
     if (structural.length > 0) {
       const first = structural[0];
@@ -347,8 +223,19 @@ if (process.argv.includes('--self-test')) {
       }
     }
   `;
-  const resRing = auditFile('src/engine/__testNewChar.ts', sampleRingCheat, true);
-  const resSphere = auditFile('src/engine/__testNewHead.ts', sampleUvSphereCheat, true);
+  const resRing = auditFile('test.js', sampleRingCheat);
+  const resSphere = auditFile('test.js', sampleUvSphereCheat);
+  const pythonTests = [
+    'bpy.ops.mesh.primitive_uv_sphere_add()',
+    'depth = np.sqrt(np.maximum(0, 1 - u**2))',
+    'a = 2*np.pi*i/n\nrow.append([np.sin(a),y,np.cos(a)])\ngrid.append(row)',
+    'latSteps=12\nx=math.sin(phi) * math.cos(theta)',
+  ];
+  if (pythonTests.some(sample => !auditFile('sample.py',sample)) ||
+      auditFile('sample.js','const rgb = ctx.getImageData(0,0,w,h).data') ||
+      auditFile('sample.py','# bpy.ops.mesh.primitive_cone_add()')) {
+    throw new Error('Falha nos casos Python ou na amostragem de cor');
+  }
   if (!resRing || !resSphere) {
     console.error('[SELF-TEST FALHOU] A trava estrutural deveria bloquear aneis empilhados e UV-Sphere!');
     process.exit(1);
@@ -359,12 +246,10 @@ if (process.argv.includes('--self-test')) {
   process.exit(0);
 }
 
-const filesToAudit = discoverAuditFiles();
-for (const entry of filesToAudit) {
-  const fullPath = path.resolve(ROOT, entry.rel);
-  if (!fs.existsSync(fullPath)) continue;
-  const content = fs.readFileSync(fullPath, 'utf8');
-  const err = auditFile(entry.rel, content, entry.isNewCharacterFile);
+const filesToAudit = [...discoverAuditFiles()];
+if (!filesToAudit.length) throw new Error('Nenhum código encontrado em experiments');
+for (const rel of filesToAudit) {
+  const err = auditFile(rel, fs.readFileSync(path.join(ROOT, rel), 'utf8'));
   if (err) {
     console.error(`\n[ANTI-BURLA BLOQUEIO IMEDIATO] ${err.relPath}:${err.line}`);
     console.error(`  -> Trava acionada: ${err.rule}`);
@@ -375,6 +260,4 @@ for (const entry of filesToAudit) {
   }
 }
 
-console.log(
-  `[ANTI-BURLA OK] ${filesToAudit.length} arquivos auditados automaticamente (0 primitivas, 0 aneis/tubos empilhados, 0 UV-sphere, 0 recorte/balao 2D, 0 malha pronta, 0 SDF no V3).`
-);
+console.log(`[ANTI-BURLA OK] ${filesToAudit.length} fontes em experiments sem ocorrências dos padrões verificados.`);

@@ -7,8 +7,8 @@ const studies = ['maya-pigment','maya-pigment-rig','maya-identidade','sora-maneq
 const files = [
   'experiments/sora-final/exports/sora.glb',
   ...['studio.css','Luna.jpg','Sora.jpg','luna.bin'].map(f=>'experiments/studio/'+f),
-  'experiments/luna-impacto/index.html','experiments/luna-impacto/impacto.mp4',
-  'experiments/luna-movimento/index.html','experiments/luna-movimento/caminhada.mp4',
+  'experiments/luna-impacto/index.html',
+  'experiments/luna-movimento/index.html',
   'experiments/luna-leve/index.html','experiments/luna-leve/webgl.json',
   ...['eco','medio','alto','detalhe','original'].flatMap(id=>[...['corpo','rosto','mao'].map(view=>'experiments/luna-leve/'+id+'-'+view+'.png'),...(id==='original'?[]:['experiments/luna-leve/'+id+'.html'])]),
   'experiments/luna/index.html','experiments/luna/anatomia.jpg','experiments/luna/rosto.jpg','experiments/luna/pecas.jpg','experiments/luna/extremos.jpg','experiments/luna/painel.jpg',
